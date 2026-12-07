@@ -1,0 +1,53 @@
+flowchart LR
+    subgraph AppDir["app/（Nuxt 4 前端介面層）"]
+        AppPages["pages/ (auth / books / listings / orders / admin / profile)"]
+        AppComps["components/ (依模組分組 + common RWD)"]
+        AppCompStore["composables/ & stores/ (Pinia)"]
+        AppMW["middleware/ & layouts/"]
+    end
+
+    subgraph SharedDir["shared/（前後端共用契約層）"]
+        SharedTypes["types/ (領域實體與枚舉)"]
+        SharedSchemas["schemas/ (Zod DTO 驗證)"]
+        SharedConst["constants/ (12 分類 / 狀態 / 錯誤碼)"]
+    end
+
+    subgraph ServerDir["server/（Nuxt 4 Nitro 後端層）"]
+        ServerAPI["api/ (輕量 Route Handlers)"]
+        ServerMW["middleware/ & utils/guards/ (Auth / Verified / RBAC)"]
+        subgraph ServerMods["modules/（7 大垂直功能模組）"]
+            ModAcc["account/ (service / policy / repository)"]
+            ModList["listing/ (service / policy / repository / adapter)"]
+            ModBrowse["browse/ (service / repository)"]
+            ModOrder["order/ (service / state-machine / repository)"]
+            ModAfter["after-sales/ (service / policy / repository)"]
+            ModAdmin["admin/ (service / policy / repository)"]
+            ModInfra["shared-infra/ (db / storage / sharp / email / book-api / audit / clock)"]
+        end
+    end
+
+    subgraph SupaDir["supabase/（資料庫資產層）"]
+        SupaMig["migrations/ (Schema / RLS / RPC / pg_cron)"]
+        SupaSeed["seed.sql (預設管理員與系統期限)"]
+    end
+
+    subgraph TestDir["tests/（Vitest 測試層）"]
+        UnitTests["unit/ (依 7 模組分組：純 Policy 與 Service Fake 測試)"]
+        IntTests["integration/ (@nuxt/test-utils API 路由測試)"]
+    end
+
+    AppDir -->|"HTTP API 呼叫"| ServerAPI
+    AppDir -->|"共用型別與 Zod"| SharedDir
+    ServerAPI --> ServerMW
+    ServerMW -->|"僅呼叫公開 Service"| ServerMods
+    ServerDir --> SharedDir
+    ModAcc --> ModInfra
+    ModList --> ModInfra
+    ModBrowse --> ModInfra
+    ModOrder --> ModInfra
+    ModAfter --> ModInfra
+    ModAdmin --> ModInfra
+    ModInfra -->|"SQL / RPC"| SupaDir
+    UnitTests --> ServerMods
+    UnitTests --> SharedDir
+    IntTests --> ServerAPI
