@@ -24,8 +24,7 @@ classDiagram
         +String[] sellerEvidencePaths
         +DisputeRuling ruling
         +UUID ruledByAdminId
-        +String adjudicationNote
-        +DateTime ruledAt
+            +DateTime ruledAt
         +DateTime createdAt
         +DateTime updatedAt
     }
@@ -43,8 +42,6 @@ classDiagram
 
     class EvidenceAssetDto {
         +String path
-        +String signedUrl
-        +String expiresAt
     }
 
     class AfterSalesPolicy {
@@ -60,14 +57,15 @@ classDiagram
         -AfterSalesRepository repo
         -AfterSalesPolicy policy
         -OrderService orderService
-        -OrderStateMachine orderStateMachine
         -ImageUploadService imageUploadService
         -DeadlineClock clock
-        +raiseDispute(actor, input) DisputeDetailDto
+        +raiseDispute(actor, input, receivedAt) DisputeDetailDto
         +submitSellerResponse(actor, disputeId, input) DisputeDetailDto
         +getDisputeById(actor, event, disputeId) DisputeDetailDto
         +getDisputeByOrderId(actor, event, orderId) DisputeDetailDto
         +adjudicateDispute(adminActor, disputeId, input) DisputeDetailDto
+        +listDisputesForAdmin(actor, page) Page
+        +getDisputeForAdmin(actor, id) AdminDisputeDetail
         +authorizeEvidenceAccess(actor, disputeId, path) Boolean
         +hasOpenDisputesForUser(userId) Boolean
     }
@@ -77,7 +75,7 @@ classDiagram
         -AfterSalesPolicy policy
         -OrderService orderService
         -DeadlineClock clock
-        +submitReview(actor, input) ReviewDto
+        +submitReview(actor, input, receivedAt) ReviewDto
         +listReviewsForOrder(actor, event, orderId) ReviewDto[]
         +listReviewsForUser(event, userId, query) ReviewListDto
     }
@@ -115,10 +113,6 @@ classDiagram
         +getOrderContextForAfterSales(orderId) OrderAfterSalesContext
     }
 
-    class OrderStateMachine {
-        +assertTransition(from, event) OrderStatus
-    }
-
     class ImageUploadService {
         <<interface>>
         +verifyOwnedImages(params) VerifiedImageRef[]
@@ -129,11 +123,6 @@ classDiagram
         <<interface>>
         +nowUtc() Date
         +isBeforeDeadline(now, deadline) Boolean
-    }
-
-    class AuditLogService {
-        <<interface>>
-        +record(entry) void
     }
 
     class SupabaseClientProvider {
@@ -153,10 +142,8 @@ classDiagram
     DisputeService --> AfterSalesRepository
     DisputeService --> AfterSalesPolicy
     DisputeService --> OrderService
-    DisputeService --> OrderStateMachine
     DisputeService --> ImageUploadService
     DisputeService --> DeadlineClock
-    DisputeService ..> AuditLogService : atomic RPC audit
     DisputeService ..> AppError : throws
     ReviewService --> AfterSalesRepository
     ReviewService --> AfterSalesPolicy

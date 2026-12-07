@@ -22,7 +22,7 @@ sequenceDiagram
     Repo->>PG: RPC create_order_atomic(buyerB, listingId, deliveryPayload)
 
     PG->>PG: BEGIN TRANSACTION (Buyer A 先取得 listings 列鎖)
-    PG->>PG: SELECT * FROM public.listings WHERE id = p_listing_id FOR UPDATE
+    PG->>PG: 依 UUID 鎖住買賣雙方帳號，再鎖刊登並重驗
     PG->>PG: 檢核 seller_id != buyerA 與 status == 'ACTIVE'
     PG->>PG: 讀取 books 完整 7 項書目欄位＋成交價與書況說明
     PG->>PG: 讀取 system_settings.ship_deadline_hours (預設 72h, BR-012)

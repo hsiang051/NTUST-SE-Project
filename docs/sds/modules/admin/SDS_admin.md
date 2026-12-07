@@ -33,11 +33,11 @@ Admin 提供管理員專用的帳號、刊登、訂單和爭議後台，以及�
 | 主責模組 | Admin 的依賴 |
 | :--- | :--- |
 | Admin | 擁有 `public.system_settings`。維護後台端點、查閱個資的業務情境及跨模組流程。 |
-| [Account](../account/SDS_account.md) | 擁有 `users` 與帳號生命週期。沿用 `setUserActiveStatus(operatorId, targetUserId, isActive)`；補齊後台查詢、角色指定及交易內稽核的介面見 §4.4、§6.3。 |
+| [Account](../account/SDS_account.md) | 擁有 `users` 與帳號生命週期。沿用 `setUserActiveStatus(operatorId, targetUserId, isActive)`；後台查詢、角色指定及交易內稽核的介面見 §4.4、§6.3。 |
 | [Listing](../listing/SDS_listing.md) | 擁有書目、刊登、照片與刊登狀態規則。後台全量查閱及強制下架所需公開介面見 §4.4。 |
 | [Order](../order/SDS_order.md) | 擁有訂單、物流與收件資訊。沿用 `getOrderDetailForAdmin`；全量列表的唯讀介面見 §4.4。 |
-| [After-Sales](../after-sales/SDS_after_sales.md) | 擁有爭議、證據關聯及裁決。§4.4 的案件列表、詳情與裁決為提議契約。 |
-| [Shared Infra](../shared-infra/SDS_shared_infra.md) | 擁有守衛、資料庫 Client、證據簽章、共用錯誤格式、`audit_logs` 及到期排程。新增的交易內稽核入口與角色指定事件見 §6.3。 |
+| [After-Sales](../after-sales/SDS_after_sales.md) | 擁有爭議、證據關聯及裁決。§4.4 定義案件列表、詳情與裁決的公開契約。 |
+| [Shared Infra](../shared-infra/SDS_shared_infra.md) | 擁有守衛、資料庫 Client、證據簽章、共用錯誤格式、`audit_logs` 及到期排程。交易內稽核入口、稽核查詢與角色指定事件見 §6.3。 |
 | [Browse](../browse/SDS_browse.md) | 公開搜尋與詳情沿用 Listing 的 `ACTIVE` 投影。停用與強制下架的結果透過刊登狀態反映。 |
 
 ## 2. 元件設計說明（Component Design Description）
@@ -90,7 +90,7 @@ classDiagram
         <<interface>>
         +readDeadlineSettings() DeadlineSettings
         +updateDeadlineHours(actorId, kind, hours) DeadlineSettings
-        +listAuditLogs(page) Page
+        +listAuditLogs(actorId, page) Page
     }
     class AccountService
     class ListingService
@@ -119,7 +119,7 @@ classDiagram
 
 1. Nitro 取得有效的 `AuthContext`。Admin 呼叫 Account 的 `setUserActiveStatus(actor.userId, userId, isActive)` 或指定管理員介面。操作者 ID 來自伺服器端驗證結果。
 2. Account 的交易重驗操作者為有效管理員，鎖定並檢查目標使用者。目標已刪除或不存在回 `404`。停用自己，或停用後將無有效管理員，回 `409 CONFLICT`。對已處於目標活躍狀態的帳號重送停用或恢復，回成功並維持原異動紀錄。
-3. 停用時，Account 在同一筆交易更新 `users.is_active`，協調 Listing 將該使用者的 `ACTIVE` 刊登轉為 `INACTIVE`，追加一筆 `USER_SUSPEND`。該筆紀錄的對象為使用者，前後狀態記錄活躍旗標，備註或後狀態另記下架數量。與下單競爭時，先取得並完成刊登列異動的一方決定結果。已鎖定與已售出的刊登及既有訂單遵循原有流程。
+3. 停用時，Account 在同一筆交易更新 `users.is_active`，協調 Listing 將該使用者的 `ACTIVE` 刊登轉為 `INACTIVE`，追加一筆 `USER_SUSPEND`。該筆紀錄的對象為使用者，前後狀態記錄活躍旗標，備註或後狀態另記下架數量。與下單競爭時，先完成帳號與刊登鎖內異動的一方決定結果。已鎖定與已售出的刊登及既有訂單遵循原有流程。
 4. 恢復時只切回 `is_active`，寫入 `USER_RESTORE`。賣家透過既有 Listing 流程手動確認在庫、更新書況並重上架。登入與各端點對停用帳號的處置沿用 `requireAuth`。
 5. 系統初始管理員由 seed 建立。現任有效管理員可指定有效 `MEMBER` 成為 `ADMIN`；Account 在同一筆交易寫入角色變更與 `USER_ADMIN_GRANT`。重送至已有效的 `ADMIN` 回成功，停用中的目標須先恢復。角色授權只提供這個單向操作。
 
@@ -140,18 +140,18 @@ Account／Listing 的交易順序與有效管理員檢核見 §6.3。上述異�
 
 ### 3.4 爭議審閱與裁決
 
-1. Admin 透過提議的 After-Sales 介面取得案件與雙方證據引用。開啟附件時沿用 Shared Infra `GET /api/uploads/signed-url` 取得 300 秒簽章網址。簽發前須驗證路徑屬於該爭議的證據；案件與證據的對應由 After-Sales 提供。
-2. 管理員送出 `BUYER_FAVORED` 或 `SELLER_FAVORED`。After-Sales 的原子 RPC 重驗管理員與訂單 `DISPUTED` 狀態，並確認案件尚待裁決。在同一交易執行合法狀態轉移：
+1. Admin 透過 After-Sales 公開介面取得案件與雙方證據引用。開啟附件時沿用 Shared Infra `GET /api/uploads/signed-url` 取得 300 秒簽章網址。簽發前須驗證路徑屬於該爭議的證據；案件與證據的對應由 After-Sales 提供。
+2. 管理員僅送出 `BUYER_FAVORED` 或 `SELLER_FAVORED`，裁決提交後回 204。After-Sales 的原子 RPC 重驗管理員與訂單 `DISPUTED` 狀態，並確認案件尚待裁決。在同一交易執行合法狀態轉移：
    - `BUYER_FAVORED` 使訂單轉 `CANCELLED`、刊登轉 `INACTIVE`。
    - `SELLER_FAVORED` 使訂單轉 `COMPLETED`、刊登轉 `SOLD`，並快照當時的評價期限。
-3. 裁決記錄操作者、前後狀態及結果至一筆 `DISPUTE_ADJUDICATE`，與業務資料同時提交。並發裁決由列鎖及狀態重驗保證最多一次成功，已裁決回 `409`。MVP 裁決依 Q-008 無強制期限。
-4. 永久稽核範圍採 SRS 與 Issue #12。UML 交易循序圖第 54 行另標示審閱證據需留存，列為團隊待對齊項目。詳見 [UML 爭議循序原始檔](../../../uml/05_transaction_sequence_diagram.mmd#L46-L65)。
+3. 裁決記錄操作者、前後狀態與依裁決結果產生的系統備註至一筆 `DISPUTE_ADJUDICATE`，與業務資料同時提交。並發裁決由列鎖及狀態重驗保證最多一次成功，已裁決回 `409`。MVP 裁決依 Q-008 無強制期限。
+4. 依 SRS 與 Issue #12，永久稽核涵蓋裁決及顯式查閱收件資訊。一般案件或附件審閱沿用身分與案件關聯檢核。詳見 [UML 爭議循序原始檔](../../../uml/05_transaction_sequence_diagram.mmd#L46-L65)。
 
 ### 3.5 期限設定與稽核查詢
 
 1. 管理員逐項更新全站期限。Zod 驗證種類及 JSON 整數小時（1～720）；資料庫再次檢核。更新 RPC 鎖定唯一設定列，讀取舊值，寫入指定欄與 `DEADLINE_SETTING_UPDATE`。前後狀態包含期限種類及該項小時值。送出相同值回現況，當次無異動。
 2. Order 在下單、買家取貨及人工確認收貨的階段交易讀取有效設定，Shared Infra 排程於自動完成時讀取評價設定。After-Sales 裁決賣家有理亦依同一契約快照。設定提交後才可供其他交易讀取。與階段啟動重疊時，以該階段交易快照設定的讀取時點為界；已保存的各階段截止時間依原值判定。預設 72／72／336 小時，畫面以 `Asia/Taipei` 顯示時間。
-3. 稽核列表經 User Client 與 ADMIN RLS 查詢，共用表為唯一紀錄來源。依 `created_at DESC, id DESC` 分頁，顯示操作者、時間、類型、對象、前後狀態及備註。
+3. 稽核列表經 `requireAdmin` 後委派 Shared Infra 的受限讀取 RPC，共用表為唯一紀錄來源。依 `created_at DESC, id DESC` 分頁，顯示操作者、時間、類型、對象、前後狀態及備註。
 
 [Mermaid 稽核循序圖原始檔](./admin_audit_sequence.mmd)
 
@@ -179,7 +179,7 @@ sequenceDiagram
             Domain->>DB: 受限 RPC，傳入 actorId
             DB->>DB: 重驗角色、鎖定資料、驗證狀態
             DB->>DB: 異動並產生前後狀態
-            DB->>Audit: 交易內追加稽核
+            DB->>Audit: append_audit_log（同交易）
             alt 異動與稽核皆成功
                 Audit-->>DB: 已追加
                 DB-->>Domain: 提交
@@ -256,7 +256,7 @@ type DeadlineSettings = {
 type RecipientPiiContext =
   | { context: 'ORDER' }
   | { context: 'DISPUTE'; disputeId: string }
-type Ruling = 'BUYER_FAVORED' | 'SELLER_FAVORED'
+type Ruling = Exclude<DisputeRuling, 'PENDING'>
 type MaskedOrderDetail = Omit<OrderDetailDto, 'recipientPii' | 'isRecipientPiiMasked'> & {
   recipientPii: null
   isRecipientPiiMasked: true
@@ -288,7 +288,7 @@ interface AdminService {
 | :--- | :--- |
 | `AdminUserSummary` | `id`、`nickname`、`role`（`MEMBER\|ADMIN`）、`isActive`、`registeredAt`、`deletedAt`（可空）。已去識別之使用者可供歷史核對。 |
 | `AdminUserDetail` | 列表欄位加 `email`（刪帳後為 `null`）、`isEmailVerified`、`averageRating`（可空）、`listingCount`。 |
-| `AdminListingSummary` | `id`、`bookId`、`title`、`sellerId`（歷史關聯空缺時可為 `null`）、`price`、`status`、`createdAt`。 |
+| `AdminListingSummary` | `id`、`bookId`、`title`、`sellerId`（刪帳後仍指向去識別化帳號）、`price`、`status`、`createdAt`。 |
 | `AdminListingDetail` | 列表欄位與 Listing 的書目、書況、實拍聲明、按順序的照片公開 URL 及 `updatedAt`。 |
 | `AdminOrderSummary` | `id`、`listingId`、`buyerId`、`sellerId`、`status`、`closingPrice`、`createdAt`。 |
 | `MaskedOrderDetail`、`RecipientPiiDto` | 沿用 Order §4.3。普通詳情的收件資訊一律遮罩。 |
@@ -323,16 +323,16 @@ interface AdminService {
 
 ### 4.4 跨模組公開介面
 
-以下為 Admin 的最小依賴；既有介面沿用原簽章。其餘列為主責模組的整合需求，After-Sales 三個方法為提議契約。業務列表及詳情由主責模組實作對應投影。
+Admin 使用下列公開介面。列表與詳情由資料主責模組提供 §4.2 的投影。
 
 | 主責 | 契約 |
 | :--- | :--- |
 | Account（既有） | `setUserActiveStatus(operatorId: string, targetUserId: string, isActive: boolean): Promise<UserProfileDto>`。Admin 異動端點回 204。交易要件見 §6.3。 |
 | Order（既有） | `getOrderDetailForAdmin(adminActor: AuthContext, orderId: string, includeRecipientPii: boolean, auditNote?: string \| null): Promise<OrderDetailDto>`。顯式查閱的稽核由 Order 寫入。 |
-| Account（整合需求） | `listUsersForAdmin(actor, page): Promise<Page<AdminUserSummary>>`、`getUserForAdmin(actor, id): Promise<AdminUserDetail>`、`grantAdmin(actor, id): Promise<void>`。 |
-| Listing（整合需求） | `listListingsForAdmin(actor, page): Promise<Page<AdminListingSummary>>`、`getListingForAdmin(actor, id): Promise<AdminListingDetail>`、`forceDelistForAdmin(actor, id): Promise<void>`。 |
-| Order（整合需求） | `listOrdersForAdmin(actor, page): Promise<Page<AdminOrderSummary>>`。列表投影不讀取收件欄位。 |
-| After-Sales（提議契約） | `listDisputesForAdmin(actor, page): Promise<Page<AdminDisputeSummary>>`、`getDisputeForAdmin(actor, id): Promise<AdminDisputeDetail>`、`adjudicateForAdmin(actor, id, ruling): Promise<void>`。讀取介面提供已授權、與案件關聯的證據引用；裁決遵循 §3.4、§6.3。 |
+| Account | `listUsersForAdmin(actor, page): Promise<Page<AdminUserSummary>>`、`getUserForAdmin(actor, id): Promise<AdminUserDetail>`、`grantAdmin(actor, id): Promise<void>`。 |
+| Listing | `listListingsForAdmin(actor, page): Promise<Page<AdminListingSummary>>`、`getListingForAdmin(actor, id): Promise<AdminListingDetail>`、`forceDelistForAdmin(actor, id): Promise<void>`。 |
+| Order | `listOrdersForAdmin(actor, page): Promise<Page<AdminOrderSummary>>`。列表投影不讀取收件欄位。 |
+| After-Sales | `listDisputesForAdmin(actor, page): Promise<Page<AdminDisputeSummary>>`、`getDisputeForAdmin(actor, id): Promise<AdminDisputeDetail>`、`adjudicateDispute(actor, id, { ruling }): Promise<DisputeDetailDto>`（Admin 端點回 204）。讀取介面提供已授權、與案件關聯的證據引用；裁決遵循 §3.4、§6.3。 |
 
 表內 `actor` 為 `AuthContext`、`page` 為 `PageQuery`、`id` 為 UUID 字串、`ruling` 為 `Ruling`。查無目標及狀態衝突使用 §4.3 的共用錯誤碼。
 
@@ -341,17 +341,17 @@ interface AdminService {
 | 邊界 | 控制 |
 | :--- | :--- |
 | 後台路由 | 所有 `/api/admin/*` 先執行 `requireAdmin`，再驗證輸入、組裝 Service 及執行資料操作。前端守衛只負責導覽。 |
-| User Client | `serverSupabaseClient(event)` 搭配 RLS 讀取稽核、期限設定及主責模組允許的普通投影。由資料擁有模組提供跨模組查詢。 |
+| User Client | `serverSupabaseClient(event)` 搭配 RLS 讀取期限設定及主責模組允許的普通投影。由資料擁有模組提供跨模組查詢。 |
 | Service Role Client | 僅於有效管理員守衛通過後使用 `serverSupabaseServiceRole(event)`，供受控管理作業、交易 RPC 與 Order 顯式查閱。RPC 重驗 session 衍生的 `actorId` 目前仍為有效管理員，再依目標與狀態執行。 |
 | 收件資訊 | Order 保有欄層 SELECT 撤銷與角色限制。列表、一般詳情及爭議投影一律遮罩或排除該欄位，專用 POST 驗證訂單或爭議情境，稽核成功後才交付 DTO。前端於關閉或離開詳情時清除顯示資料；資訊不寫入瀏覽器持久儲存、稽核、伺服器 Log 或錯誤回應。 |
 | 爭議證據 | 私有桶與短效簽章由 Shared Infra 提供，沿用關聯買家、賣家或有效管理員的授權規則。Admin 只使用主責模組回傳的證據引用。簽章網址只用於當次呈現。 |
-| 永久稽核 | Shared Infra 管理 `audit_logs`、ADMIN SELECT RLS 與不可變 Trigger。管理端只提供查詢。快照使用必要狀態欄位白名單，排除帳號秘密、收件欄位、證據內容與網址。備註由系統依操作形成。 |
+| 永久稽核 | Shared Infra 管理 `audit_logs`、後台受限讀取 RPC 與不可變 Trigger。管理端只提供查詢。快照使用必要狀態欄位白名單，排除帳號秘密、收件欄位、證據內容與網址。備註由系統依操作形成。 |
 
 IEC 62304、IEC 81001-5-1 與 ISO 14971 之醫療軟體條款為 `N/A`。
 
 ## 6. 資料模型與持久化設計（Data Schema & Persistence）
 
-### 6.1 Admin 擁有的期限設定
+### 6.1 Admin 擁有的期限設定（`0003_system_settings.sql`）
 
 `system_settings` 為單列設定，UUID 可供 `audit_logs.target_id` 引用。單列主鍵支援既有 Order 與 `pg_cron` 的 `LIMIT 1` 契約。設定列於資料庫初始化提供，排程於其依賴的資料表可用後啟動。預設管理員依架構的 `supabase/seed.sql` 由 Account 與部署流程建立。
 
@@ -379,9 +379,9 @@ CREATE POLICY system_settings_admin_select ON public.system_settings
   FOR SELECT TO authenticated USING (public.is_admin());
 ```
 
-此表以主鍵索引定位唯一列，Admin 寫入經下節 RPC。Order、Shared Infra 排程與提議的 After-Sales RPC 由伺服器端或既有 definer 權限讀取相同欄位。
+此表以主鍵索引定位唯一列，Admin 寫入經下節 RPC。Order、Shared Infra 排程與 After-Sales RPC 由伺服器端或既有 definer 權限讀取相同欄位。
 
-### 6.2 Admin 期限更新 RPC
+### 6.2 Admin 期限更新 RPC（`0003_system_settings.sql`）
 
 本 RPC 依賴 §6.3 的 Shared Infra 交易內稽核入口；部署須先提供該入口。函式由受控的資料庫 owner 持有。先鎖住有效操作者，接著鎖設定列。相同值直接回傳，實際異動與前後狀態共用同一交易。
 
@@ -447,20 +447,18 @@ GRANT EXECUTE ON FUNCTION public.update_deadline_hours(uuid, text, integer)
 
 ### 6.3 跨模組寫入與稽核交易契約
 
-Shared Infra 沿用既有 `audit_logs`、ADMIN SELECT policy、不可變 Trigger 及 `created_at`、`operator_id`、目標索引。Admin 查詢需有 `authenticated` 的 SELECT 權限，實際列可見性由 `public.is_admin()` 決定。整合時核對資料表層級的授權，瀏覽器角色只允許受 RLS 限制的查詢，既有 `AuditLogService.record` 所用的 `service_role` 寫入權限只需 INSERT，並確認無 TRUNCATE 權限。
-
-Shared Infra 待提供 SQL 入口 `append_audit_log(uuid, text, text, uuid, jsonb, jsonb, text): void`。參數順序為操作者、類型、對象類別、對象 ID、前狀態、後狀態與備註。入口只在呼叫端交易中追加一筆資料，失敗時讓例外傳回，整筆交易回滾。撤銷 `PUBLIC, anon, authenticated` 的執行權，僅授權受控 RPC 的執行角色。既有 `AuditLogService.record` 繼續支援 Order 顯式查閱。角色指定需由 Shared Infra 在 TypeScript `AuditActionType` 及資料表 `action_type` 約束同步加入 `USER_ADMIN_GRANT`。
+Shared Infra §6.2 擁有 `audit_logs`、受限查詢與 `append_audit_log(uuid, text, text, uuid, jsonb, jsonb, text)`。異動與同交易稽核一起提交，由主責 RPC 處理回滾。顯式收件資料查閱沿用 `AuditLogService.record`。一般 JWT 對稽核表與受限 RPC 皆無直讀授權，管理員透過後台端點與 RPC 驗證查詢。角色指定事件使用 `USER_ADMIN_GRANT`。
 
 | 操作 | RPC 主責與交易要件 | 稽核 |
 | :--- | :--- | :--- |
-| 停用／恢復 | Account 提供受限 RPC，依下列管理員人數保護規則序列化。使用者列先於刊登列鎖定；停用與 Listing 建立／重上架共用帳號列互斥，再按固定順序鎖及重驗適用的 `ACTIVE` 刊登。與 Order 下單共享刊登列鎖，競爭時保留先成立的合法狀態。 | `USER_SUSPEND`／`USER_RESTORE`，`USER`，前後活躍狀態及適用的下架數量。 |
+| 停用／恢復 | Account 提供受限 RPC，依下列管理員人數保護規則序列化。使用者列先於刊登列鎖定；停用與 Listing 建立／重上架共用帳號列互斥，再按固定順序鎖及重驗適用的 `ACTIVE` 刊登。與 Order 下單共享帳號與刊登列鎖，競爭時保留先成立的合法狀態。 | `USER_SUSPEND`／`USER_RESTORE`，`USER`，前後活躍狀態及適用的下架數量。 |
 | 管理員指定 | Account 對指定、停用及恢復共用一把資料庫交易級鎖，以序列化有效管理員集合的變更。在取得使用者列鎖前先取得該鎖，再重驗操作者、目標及有效管理員數。 | `USER_ADMIN_GRANT`，`USER`，前後角色。 |
 | 強制下架 | Listing 的專用 RPC 鎖定該筆刊登並重驗 `ACTIVE`。 | `LISTING_FORCE_DELIST`，`LISTING`，前後狀態。 |
-| 裁決 | 提議由 After-Sales 專用 RPC 取得相關列鎖，與 Order／Listing 按合法狀態與快照契約更新。鎖定順序以現有 Order 先訂單、後刊登的轉移為基礎。 | `DISPUTE_ADJUDICATE`，`DISPUTE`，前後裁決、訂單及刊登狀態。 |
+| 裁決 | After-Sales 專用 RPC 先鎖有效管理員，再鎖訂單、爭議、刊登，按合法狀態與快照契約更新。 | `DISPUTE_ADJUDICATE`，`DISPUTE`，前後裁決、訂單及刊登狀態。 |
 | 期限調整 | Admin 的 `update_deadline_hours`。 | `DEADLINE_SETTING_UPDATE`，`SYSTEM_SETTING`，種類與前後小時值。 |
 | 收件資訊查閱 | Order 以既有 `AuditLogService.record` 寫入成功後才回傳資訊。 | `RECIPIENT_PII_VIEW`，`ORDER`，備註只含處理情境與適用的爭議 ID。 |
 
-業務主責模組的寫入 RPC 適用架構 §2.2 權限規則，對各函式簽章撤銷 `PUBLIC, anon, authenticated` 的執行權，再授權 `service_role`。§4.4 的主責介面、此處的交易稽核入口及新角色稽核類型是整合前置條件。Admin 交付在此記錄契約；實際各模組定稿由其主責協調。
+業務主責模組的寫入 RPC 適用架構 §2.2 權限規則，對各函式簽章撤銷 `PUBLIC, anon, authenticated` 的執行權，再授權 `service_role`。各主責模組依 §4.4 對外提供既有投影或操作。
 
 ## 7. 需求追溯矩陣（Software Requirements Mapping）
 
@@ -469,7 +467,7 @@ Shared Infra 待提供 SQL 入口 `append_audit_log(uuid, text, text, uuid, json
 | `FR-020` | §3.1、`/users`、Account 讀取及 `setUserActiveStatus` | UT-ADM-02、UT-ADM-03、UT-ADM-04、INT-ADM-02、INT-ADM-03 |
 | `FR-021` | §3.2、`/listings`、Listing 後台讀取及強制下架 | UT-ADM-02、05；INT-ADM-03 |
 | `FR-022` | §3.3、`/orders` 與 Order 唯讀方法 | UT-ADM-02、06；INT-ADM-04 |
-| `FR-023`、`FR-018` | §3.4、`/disputes`、After-Sales 提議契約與 Shared Infra 簽章 | UT-ADM-02、08；INT-ADM-05 |
+| `FR-023`、`FR-018` | §3.4、`/disputes`、After-Sales 公開介面與 Shared Infra 簽章 | UT-ADM-02、08；INT-ADM-05 |
 | `FR-028` | §3.5、`/settings/deadlines`、`update_deadline_hours` | UT-ADM-09、10；INT-ADM-06 |
 | `BR-012` | §3.5 與 §6.1；Order、排程、After-Sales 讀取階段設定 | UT-ADM-10；INT-ADM-06 |
 | `NFR-002` | §3.3、§3.4；Order 唯讀，裁決經核准的兩條狀態轉移 | UT-ADM-06、08；INT-ADM-04、05 |
@@ -493,19 +491,19 @@ Vitest 規劃置於 `tests/unit/admin/`，使用 Fake 公開介面與 Repository
 | UT-ADM-08 | 爭議裁決 | 僅兩個合法值可委派。重複裁決或非法狀態映射 409，中途稽核失敗回 500。 |
 | UT-ADM-09 | 期限 Schema | `1`、`720` 通過；`0`、`721`、小數、字串、布林、空值、遺漏及未知欄位均拒絕，非法請求不呼叫更新。 |
 | UT-ADM-10 | 期限 Service | 傳入正確操作者、單一種類及小時值，回傳設定 DTO。稽核寫入失敗回 500，無額外獨立寫入。 |
-| UT-ADM-11 | 稽核列表 | 查詢採 User Client、穩定排序及分頁。傳遞可空前後狀態與備註，回應使用允許的欄位。 |
+| UT-ADM-11 | 稽核列表 | 查詢採 Shared Infra 受限 RPC、穩定排序及分頁。傳遞可空前後狀態與備註，回應使用允許的欄位。 |
 
 | 編號 | 整合驗證 |
 | :--- | :--- |
-| INT-ADM-01 | 以匿名、一般會員、非有效管理員與有效管理員檢查 Nitro、RLS、欄層及 RPC 授權。驗證一般 JWT 無特權 RPC 執行權，管理員可查稽核，且應用程式的 DB 角色無法更新、刪除或清空稽核紀錄。 |
+| INT-ADM-01 | 以匿名、一般會員、非有效管理員與有效管理員檢查 Nitro、RLS、欄層及 RPC 授權。驗證一般 JWT 無特權 RPC 執行權或稽核表直接讀取權，管理員可透過後台查稽核，且應用程式的 DB 角色無法更新、刪除或清空稽核紀錄。 |
 | INT-ADM-02 | 對停用、恢復及指定管理員驗證前後值與操作者；並發管理員互相停用至多一方能成功。同值重送無重複稽核，注入稽核寫入失敗驗證回滾。 |
 | INT-ADM-03 | 分別安排停用及違規下架和重新上架／下單競爭。確認保留既有 `LOCKED`、`SOLD` 與交易，失敗的稽核回滾帳號與刊登異動。Browse 僅顯示 `ACTIVE`，原公開照片仍可讀。 |
 | INT-ADM-04 | 多個訂單狀態、宅配與超商取貨各一例。一般詳情遮罩；顯式查閱每次成功只留一筆稽核；查閱失敗無個資，稽核內容無收件欄位；訂單狀態沿用正常流程。 |
 | INT-ADM-05 | 驗證證據簽章拒絕其他案件的路徑。兩種裁決與前後狀態原子提交，模擬並發裁決與稽核失敗；賣家有理時評價期限採用當時設定。 |
 | INT-ADM-06 | 驗證預設及邊界、同值重送、並行更新不同項目與稽核回滾。下單、取貨、人工／自動／裁決完成各路徑讀設定。同一訂單已開始階段的截止不變，後續階段使用新值。 |
 
-## 9. 整合前確認
+## 9. 整合決議
 
-四項人工決議及理由見 [Admin AI Usage Log](./admin_ai_usage_log.md)。主責模組須對齊 §4.4 的公開投影／操作、§6.3 交易內稽核介面及角色指定事件。After-Sales 須確認提議契約與證據關聯。UML 爭議證據讀取的稽核標註依 §3.4 提交團隊確認。
+四項前序人工決議及理由見 [Admin AI Usage Log](./admin_ai_usage_log.md)。各主責介面依 §4.4，交易內稽核依 §6.3。裁決採二元結果及系統備註，普通證據審閱的 UML 已對齊既有稽核範圍。
 
-最後一位有效管理員經 Account 自助刪帳時的保護，依使用者決議留待 Part B 處理。本次 Part A 的有效管理員人數檢核適用於 §3.1 的後台停用流程。
+最後一位有效管理員經 Account 自助刪帳時的保護，依使用者決議留待 Part B。Part A 的有效管理員人數檢核適用於 §3.1 的後台停用流程。

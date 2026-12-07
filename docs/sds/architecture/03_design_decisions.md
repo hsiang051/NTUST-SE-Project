@@ -38,7 +38,7 @@
 
 - **背景與問題**：`@nuxtjs/supabase` 允許瀏覽器端直接透過 `useSupabaseClient()` 查詢或寫入 PostgreSQL。然而本系統包含嚴格並發鎖定（`BR-002`、`NFR-003`）、6 狀態訂單狀態機（`NFR-002`）、7 項書目快照凍結（`FR-012`）、依狀態動態隱藏買家收件個資（`BR-011`、`NFR-009`）及管理員查閱個資必留稽核（`NFR-006`）。若由前端直連資料庫，將導致業務規則外洩於前端、權限邏輯分散且難以撰寫自動化單元測試。
 - **決策內容**：
-  1. 所有核心寫入操作（註冊驗證、刊登管理、下單、出貨、取貨、確認收貨、取消、爭議舉證與裁決、評價、後台管理、刪帳）與敏感資料查詢（含收件個資與稽核日誌）**一律透過 Nuxt `server/api/` → Domain Service → PostgreSQL RPC 執行**。
+  1. 所有核心寫入操作（註冊驗證、刊登管理、下單、出貨、取貨、確認收貨、取消、爭議舉證與裁決、評價、後台管理、刪帳）與敏感資料查詢（含收件個資與稽核日誌）**一律經 Nuxt `server/api/` 與 Domain Service。跨表寫入走原子 RPC，特權讀取依模組的欄位與授權契約執行**。
   2. **Nitro 雙 Client 最小權限分層**：一般讀取使用 `serverSupabaseClient`（帶使用者 JWT，受 RLS 約束，讓 RLS 實質作為後端讀取的第二層防線）；跨實體原子寫入 RPC 與系統特權操作始得使用 `serverSupabaseServiceRole`（繞過 RLS，故強制於呼叫前通過 Nitro Guard 並於 RPC 內部執行 `actorId` 與前置狀態檢核）。
   3. **資料庫層封鎖前端直連繞過**：所有業務表啟用 RLS 且不授予 `anon`/`authenticated` 寫入權限、敏感表禁直讀；所有核心寫入與特權 RPC 明確執行 `REVOKE EXECUTE ON FUNCTION ... FROM PUBLIC, anon, authenticated; GRANT EXECUTE ... TO service_role;`（並設定 `ALTER DEFAULT PRIVILEGES`）。
 - **Ch.5 原則**：
@@ -71,7 +71,7 @@
   3. `FR-004` / `Q-010` 要求 Email 於註冊後不可修改，但 Supabase Auth（GoTrue）本身提供 `PUT /auth/v1/user` 更新 Email 端點且無內建停用開關；若僅在 Nitro 不提供端點，持有 JWT 的使用者仍可能繞過 Nitro 直接呼叫 Supabase Auth API。
 - **決策內容**：
   1. **混合式驗證與 Email 不可修改硬防護**：由 Supabase Auth 專責密碼 bcrypt（cost=10）雜湊與 Session JWT 核發並關閉登入前強制確認；應用層另維護 `users.is_email_verified` 與單次驗證 Token，經 `EmailGateway` 寄送驗證連結，並由 `requireVerifiedUser` Guard 嚴格封鎖未驗證使用者執行刊登與下單。同時於 PostgreSQL `auth.users` 建立 **`BEFORE UPDATE` Trigger**，偵測到 `email` 或 `email_change` 異動即 `RAISE EXCEPTION` 中止交易，從資料庫層阻斷繞過 Nitro 直呼 `PUT /auth/v1/user` 修改 Email。
-  2. **雙重時間邊界**：訂單進入各階段時即快照寫入截止時間（`BR-012`）；所有操作 API 均先以伺服器當下時間即時判定 `now < deadline`（滿期限立即拒絕）；同時由 Supabase `pg_cron` 每 30 秒執行原子 PostgreSQL Function 完成逾期自動取消或自動完成。
+  2. **雙重時間邊界**：訂單進入各階段時即快照寫入截止時間（`BR-012`）；受期限約束的操作由 Nitro 在收到請求時擷取 `receivedAt`，API 與 RPC 均以 `receivedAt < deadline` 判定；同時由 Supabase `pg_cron` 每 30 秒執行原子 PostgreSQL Function 完成逾期自動取消或自動完成。
 - **Ch.5 原則**：
   - **Single Responsibility Principle (SRP)**：將「身分認證（Authentication）」與「業務操作授權（Email Verified Authorization）」拆責；將「即時正確性防線（API Guard）」與「最終狀態收斂（`pg_cron`）」拆責。
   - **Separation of Concerns（關注點分離）**：期限規則與時間比較抽離為純函式 `DeadlineClock`／`OrderStateMachine`，便於針對邊界時間點（`now === deadline`、`now < deadline`）撰寫精準單元測試。
@@ -84,7 +84,7 @@
 ## DD-05：依 SRS 業務領域採垂直切片（Modular Monolith）並限制跨模組存取
 
 - **背景與問題**：團隊共有 6～7 名成員須平行撰寫各模組細部 SDS、實作功能與撰寫單元測試。若僅按技術層級把所有 Service、Repository 與元件混放於單一大資料夾，容易造成模組邊界模糊、上帝類別（God Class）與頻繁的 Git 合併衝突。
-- **決策內容**：將系統依 [SRS.md](../../../SRS.md) 6 大必做業務領域外加 1 個共用基礎設施，垂直切分為 7 個高內聚模組（`account`、`listing`、`browse`、`order`、`after-sales`、`admin`、`shared-infra`），每個模組對外僅暴露公開 `Service` 介面，**嚴格禁止跨模組直接存取對方 Repository、內部 Policy 或直接修改他模組資料表欄位**。
+- **決策內容**：將系統依 [SRS.md](../../../SRS.md) 6 大必做業務領域外加 1 個共用基礎設施，垂直切分為 7 個高內聚模組（`account`、`listing`、`browse`、`order`、`after-sales`、`admin`、`shared-infra`），每個模組對外提供公開 `Service` 或具欄位白名單的唯讀投影，**嚴格禁止跨模組直接存取對方 Repository、內部 Policy 或直接修改他模組資料表欄位**。
 - **Ch.5 原則**：
   - **High Cohesion, Low Coupling（高內聚、低耦合）**：與同一業務領域相關的 Service、Policy、Repository、測試與 SDS 文件高度集中於單一目錄。
   - **Law of Demeter（最少知識原則）**：模組僅與直接相鄰的公開 `Service` 或 `shared-infra` 對話（例如 `after-sales` 提出爭議時透過 `OrderService` 驗證並切換訂單狀態，而不直接操作 `orders` 資料表內部細節）。

@@ -3,13 +3,13 @@
 | 項目 | 內容 |
 | :--- | :--- |
 | 文件名稱 | 二手書交易平台軟體設計規格書（Software Design Specification, SDS） |
-| 文件版本 | `v0.1.1`（系統架構基線與模組模板） |
+| 文件版本 | `v1.0`（HW5 Part A Baseline） |
 | 制定日期 | 2026-12-07 |
 | 專案方法 | Waterfall + AI |
 | 依據文件 | [SRS.md](../../SRS.md)（v1.0 需求基線定稿）、[UML_DIAGRAMS.md](../uml/UML_DIAGRAMS.md)（v1.2 系統分析模型） |
 | 技術選型 | TypeScript + Nuxt 4 + `@nuxt/ui` v4 + Pinia + Zod + Vitest + Supabase（PostgreSQL / Auth / Storage / `pg_cron`） |
 | 團隊 Git Repository | https://github.com/hsiang051/NTUST-SE-Project |
-| 文件狀態 | **架構層初版定稿；7 大模組細部 SDS 模板已就緒（待下一階段分工撰寫）** |
+| 文件狀態 | **Part A 整合完成，待團隊 PR 審查與合併後確認基線提交** |
 
 ---
 
@@ -27,31 +27,32 @@
 | 第 4 節 | [04_module_organization.md](./architecture/04_module_organization.md) | Nuxt 4 程式目錄結構（`app/`、`server/`、`shared/`、`supabase/`、`tests/`）、依賴規則與命名慣例 | 已完成 |
 | 第 5～6 節 | [05_soup_and_critical_reqs.md](./architecture/05_soup_and_critical_reqs.md) | SOUP（第三方與開源元件清冊）與 Critical Requirements 關鍵需求總表 | 已完成 |
 
-### 1.2 模組細部設計規格書（本階段建立標準化模板）
+### 1.2 模組細部設計規格書
 
-本階段依 SRS 6 大必做業務模組外加 1 份跨模組共用基礎設施拆分獨立資料夾與模板，預先填入所屬 SRS 需求清單，留待下一階段由組員平行撰寫細部類別、API 與演算法規格：
+六個業務模組與一個共用基礎設施模組已完成細部 SDS，涵蓋元件、流程、API、資料與權限、需求追溯及測試規劃。
 
-| 編號 | 模組名稱 | SDS 模板文件 | 對應後端程式目錄 | 狀態 |
+| 編號 | 模組名稱 | SDS 文件 | 對應後端程式目錄 | 狀態 |
 | :--- | :--- | :--- | :--- | :--- |
-| `SDS-MOD-01` | 帳號與驗證模組（Account） | [SDS_account.md](./modules/account/SDS_account.md) | `server/modules/account/` | 模板待撰寫 |
-| `SDS-MOD-02` | 書籍與刊登管理模組（Listing） | [SDS_listing.md](./modules/listing/SDS_listing.md) | `server/modules/listing/` | 模板待撰寫 |
-| `SDS-MOD-03` | 瀏覽與搜尋模組（Browse） | [SDS_browse.md](./modules/browse/SDS_browse.md) | `server/modules/browse/` | 模板待撰寫 |
-| `SDS-MOD-04` | 交易與物流履約模組（Order） | [SDS_order.md](./modules/order/SDS_order.md) | `server/modules/order/` | 模板待撰寫 |
-| `SDS-MOD-05` | 售後（爭議與評價）模組（After-Sales） | [SDS_after_sales.md](./modules/after-sales/SDS_after_sales.md) | `server/modules/after-sales/` | 模板待撰寫 |
-| `SDS-MOD-06` | 後台管理模組（Admin） | [SDS_admin.md](./modules/admin/SDS_admin.md) | `server/modules/admin/` | 模板待撰寫 |
-| `SDS-MOD-07` | 跨模組共用基礎設施（Shared Infra） | [SDS_shared_infra.md](./modules/shared-infra/SDS_shared_infra.md) | `server/modules/shared-infra/` | 模板待撰寫 |
+| `SDS-MOD-01` | 帳號與驗證模組（Account） | [SDS_account.md](./modules/account/SDS_account.md) | `server/modules/account/` | Part A 已整合 |
+| `SDS-MOD-02` | 書籍與刊登管理模組（Listing） | [SDS_listing.md](./modules/listing/SDS_listing.md) | `server/modules/listing/` | Part A 已整合 |
+| `SDS-MOD-03` | 瀏覽與搜尋模組（Browse） | [SDS_browse.md](./modules/browse/SDS_browse.md) | `server/modules/browse/` | Part A 已整合 |
+| `SDS-MOD-04` | 交易與物流履約模組（Order） | [SDS_order.md](./modules/order/SDS_order.md) | `server/modules/order/` | Part A 已整合 |
+| `SDS-MOD-05` | 售後（爭議與評價）模組（After-Sales） | [SDS_after_sales.md](./modules/after-sales/SDS_after_sales.md) | `server/modules/after-sales/` | Part A 已整合 |
+| `SDS-MOD-06` | 後台管理模組（Admin） | [SDS_admin.md](./modules/admin/SDS_admin.md) | `server/modules/admin/` | Part A 已整合 |
+| `SDS-MOD-07` | 跨模組共用基礎設施（Shared Infra） | [SDS_shared_infra.md](./modules/shared-infra/SDS_shared_infra.md) | `server/modules/shared-infra/` | Part A 已整合 |
 
-### 1.3 附錄（HW5 Part B 預留區）
+### 1.3 附錄
 
 | 附錄 | 文件 | 內容摘要 | 狀態 |
 | :--- | :--- | :--- | :--- |
+| Part A | [part_a_integration_log.md](./appendix/part_a_integration_log.md) | 人工決議、AI 協作來源、文件驗證與後續待驗證事項 | 已記錄 |
 | Appendix A | [ai_design_review_log.md](./appendix/ai_design_review_log.md) | HW5 Part B AI Design Review Prompt、Decision Log 表格（≥8 筆、≥2 Accept / ≥2 Reject）、單元測試證據與完整 Transcript 預留區 | 模板待填寫 |
 
 ---
 
 ## 2. SRS → SDS 模組需求分配總表
 
-下表確保 [SRS.md](../../SRS.md)（v1.0）中的所有功能需求（FR）、業務規則（BR）與非功能需求（NFR）皆有明確主責與協作模組，達成 100% 需求可追溯性。
+下表確保 [SRS.md](../../SRS.md)（v1.0）中的所有功能需求（FR）、業務規則（BR）與非功能需求（NFR）皆有明確主責與協作模組，附錄記錄靜態需求追溯結果。
 
 ### 2.1 本次 MVP 納入範圍（7 大模組分配）
 
@@ -81,7 +82,7 @@
 
 1. **同資料夾存放（Co-located）**：每張圖之 Mermaid 原始檔（`.mmd`）必須直接存放於引用該圖的章節或模組資料夾內，**不另設全域 `diagrams/` 資料夾**。
    - 架構層圖檔：`docs/sds/architecture/system_context_architecture.mmd`、`layered_package_diagram.mmd`、`code_module_structure.mmd`。
-   - 模組層圖檔（下一階段新增）：直接置於對應 `docs/sds/modules/<module>/` 下（例如 `docs/sds/modules/order/order_class_diagram.mmd`）。
+   - 模組層圖檔：直接置於對應 `docs/sds/modules/<module>/` 下（例如 `docs/sds/modules/order/order_class_diagram.mmd`）。
 2. **Markdown 同步嵌入**：每個引用 `.mmd` 的 Markdown 文件均提供指向同目錄 `.mmd` 檔的相對連結，並於文件內嵌完全一致的 ` ```mermaid ` 程式碼區塊，以便於 GitHub 直接渲染檢視。
 3. **Moodle PDF / Word 匯出流程**：若繳交作業時須輸出靜態圖片嵌入 PDF／Word，可於對應資料夾執行：
    ```bash
@@ -103,3 +104,4 @@
 | :--- | :--- | :--- | :--- |
 | `v0.1` | 2026-12-07 | 建立 SDS 總覽入口、第 1 節簡介、第 2 節系統架構總覽、第 3 節設計決策（`DD-01`～`DD-05`）、第 4 節 Nuxt 4 程式模組組織規範、第 5～6 節 SOUP 與關鍵需求總表、7 大模組 SDS 模板及 HW5 Part B 附錄模板。 | 架構層初版定稿；模組細部設計待撰寫 |
 | `v0.1.1` | 2026-12-07 | 依 PR Review（`@hsiang051`）明確區分 Nitro `serverSupabaseClient`（受 RLS 約束）與 `serverSupabaseServiceRole` 權限邊界、補齊 PostgreSQL 表層 RLS 禁寫與 RPC `REVOKE EXECUTE` 規範，並新增 `auth.users` `BEFORE UPDATE` Trigger 阻斷繞過 Nitro 直呼 Supabase Auth API 修改 Email 之機制與實測備案。 | PR Review 修訂完成；模組細部設計待撰寫 |
+| `v1.0` | 2026-12-07 | 整合七份模組 SDS、架構和 UML，對齊公開投影、帳號生命週期、訂單狀態、期限及稽核契約。 | Part A 整合完成，待團隊審查。 |

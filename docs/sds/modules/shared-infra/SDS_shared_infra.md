@@ -6,7 +6,7 @@
 | 文件版本 | `v1.0` |
 | 所屬模組 | 跨模組共用基礎設施模組（`shared-infra`） |
 | 制定日期 | 2026-12-07 |
-| 文件狀態 | **初版完成（待審查）** |
+| 文件狀態 | **Part A 已整合（待團隊 PR 審查）** |
 | 負責組員 | `Achang0611` |
 | 對應程式碼目錄 | `app/layouts/`, `app/components/common/`, `app/middleware/`, `server/middleware/`, `server/utils/`, `server/modules/shared-infra/`, `shared/`, `supabase/`, `tests/unit/shared-infra/` |
 | 同資料夾圖檔清單 | [shared_infra_class_diagram.mmd](./shared_infra_class_diagram.mmd)、[image_upload_sequence.mmd](./image_upload_sequence.mmd)、[cron_expiry_sequence.mmd](./cron_expiry_sequence.mmd) |
@@ -34,17 +34,17 @@
 
 ### 1.2 全系統資料表擁有權與跨模組協作邊界
 
-為避免 3 人團隊於細部 SDS 與 Migration 設計階段對同一資料表重複定義或產生欄位衝突，本模組明確鎖定全系統資料表擁有權：
+下表列出各資料表的主責模組與跨模組存取契約。
 
 | 負責模組 | 擁有之資料表／資料庫資產 | 跨模組存取規範 |
 | :--- | :--- | :--- |
-| **`shared-infra`** | `public.audit_logs`、基準安全 Migration（`ALTER DEFAULT PRIVILEGES`、`public.is_admin()`）、`pg_cron` 排程與 `public.process_expired_orders()` | 業務模組透過 `AuditLogService` 寫入稽核，不得直接對 `audit_logs` 執行 `UPDATE`/`DELETE` |
+| **`shared-infra`** | `public.audit_logs`、基準安全 Migration（`ALTER DEFAULT PRIVILEGES`、`public.is_admin()`）、`pg_cron` 排程與 `public.process_expired_orders()` | 後台異動 RPC 透過 `append_audit_log` 交易內寫入。顯式收件資料查閱用 `AuditLogService.record`。 |
 | **`account`** | `public.users`、`public.email_verification_tokens`、`auth.users` `BEFORE UPDATE` Trigger | `shared-infra` 守衛唯讀查詢 `public.users` 之 `role`, `is_email_verified`, `is_active` |
-| **`listing`** | `public.books`、`public.listings`、`public.listing_photos` | `browse` 僅透過 `User Client` + RLS 唯讀查詢；`order` 經原子 RPC 更新刊登狀態 |
+| **`listing`** | `public.books`、`public.listings`、`public.listing_photos` | `browse` 透過 `User Client` 與 Listing 的 `browse_active_listings` 投影唯讀查詢；`order` 經原子 RPC 更新刊登狀態 |
 | **`browse`** | （無獨立寫入表，可對 `books`/`listings` 提出檢索索引需求） | 純唯讀模組 |
 | **`order`** | `public.orders`、`public.shipments` | `pg_cron` 與 `after-sales` 透過受控原子 RPC 更新狀態 |
 | **`after-sales`** | `public.disputes`、`public.reviews` | 圖片證據上傳委派 `shared-infra` 之 `ImageUploadService` |
-| **`admin`** | `public.system_settings`（出貨／確認／評價三種期限設定） | `order` 與 `pg_cron` 讀取有效期限設定，僅 `admin` 可調整 |
+| **`admin`** | `public.system_settings`（出貨／確認／評價三種期限設定） | `order`、`after-sales` 與 `pg_cron` 讀取同一筆有效設定，僅 `admin` 可調整 |
 
 ---
 
@@ -336,13 +336,13 @@ sequenceDiagram
 
     Note over User,Clock: 【路徑 A：API 層即時時間閘門（防範排程空窗期）】
     User->>API: 請求出貨 / 取消 / 確認收貨 / 提出爭議 / 評價
-    API->>Clock: isBeforeDeadline(nowUtc, order.stageDeadline)
-    alt nowUtc >= stageDeadline（剛好滿期限或逾期）
+    API->>Clock: 擷取 receivedAt 並比較 order.stageDeadline
+    alt receivedAt >= stageDeadline（剛好滿期限或逾期）
         Clock-->>API: false
         API-->>User: 422 DEADLINE_EXPIRED（即時拒絕逾期操作）
-    else nowUtc < stageDeadline
+    else receivedAt < stageDeadline
         Clock-->>API: true
-        API-->>User: 允許進入領域狀態機執行操作
+        API-->>User: 以同一 receivedAt 委派 Service 並傳入 RPC
     end
 
     Note over Cron,PG: 【路徑 B：pg_cron 每 30 秒原子結轉（確保到期後 60 秒內完成）】
@@ -358,8 +358,8 @@ sequenceDiagram
 ```
 
 #### 時間邊界與並發安全原則
-- **嚴格半開區間**：`DeadlineClock.isBeforeDeadline(now, deadline)` 以 `now.getTime() < deadline.getTime()` 判定；凡 `now >= deadline`（剛好滿 72h／336h 或設定值）即時拒絕操作，與資料庫 `deadline <= NOW()` 條件精確互補，零重疊亦零漏洞。
-- **無鎖死批次更新**：`public.process_expired_orders()` 使用 `FOR UPDATE SKIP LOCKED`，避免與同時進行的買賣家 API 交易互相死鎖；即使單筆訂單正被鎖定，30 秒後的下一次排程亦能於 60 秒 SLA 內完成收斂。
+- **請求時間**。Nitro 於入口透過 `DeadlineClock.nowUtc()` 保存一次 `receivedAt`。出貨、取消、確認、提出爭議與評價使用 `isBeforeDeadline(receivedAt, deadline)`，滿期限即拒絕。RPC 用相同的伺服器時間複驗，並在鎖定後核對當前狀態。排程另依資料庫時鐘辨識到期。
+- **批次更新**。`public.process_expired_orders()` 以 `FOR UPDATE SKIP LOCKED` 與互斥狀態處理到期訂單，先鎖訂單、再聯動 `LOCKED` 刊登。鎖定中略過的訂單由後續排程處理。實作階段須驗證有併發和短暫鎖等待時，仍能符合 SRS 的 60 秒期限。
 
 ---
 
@@ -390,8 +390,8 @@ sequenceDiagram
 
 | Method | Path | 權限守衛 | Input | Output / 狀態碼 | 對應需求 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`POST`** | `/api/uploads/images` | `listing_photo`：`requireVerifiedUser`<br>`dispute_evidence`：`requireAuth` | `multipart/form-data`：<br>- `file`: 單一圖片檔（≤ 5 MB，JPEG/PNG/WebP）<br>- `purpose`: `'listing_photo' \| 'dispute_evidence'` | **`201 Created`**：`UploadedImageDto`<br>**錯誤**：`400`, `401`, `403`, `413`, `422`, `500` | `NFR-007`, `FR-008`, `FR-017`, `FR-018` |
-| **`GET`** | `/api/uploads/signed-url` | `requireAuth`（並檢核為關聯訂單之買家／賣家或 `ADMIN`） | Query Params：<br>- `path`: Storage 物件路徑<br>- `disputeId`: 關聯爭議 UUID | **`200 OK`**：`{ signedUrl: string, expiresAt: string }`<br>**錯誤**：`400`, `401`, `403`, `404` | `FR-018`, `NFR-005` |
+| **`POST`** | `/api/uploads/images` | `listing_photo`：`requireVerifiedUser`<br>`dispute_evidence`：`requireAuth` | `multipart/form-data`：<br>- `file`: 單一圖片檔（≤ 5 MB，JPEG/PNG/WebP）<br>- `purpose`: `'listing_photo' \| 'dispute_evidence'` | **`201 Created`**：`UploadedImageDto`<br>**錯誤**：`400`, `401`, `403`, `413`, `422`, `500`, `503` | `NFR-007`, `FR-008`, `FR-017`, `FR-018` |
+| **`GET`** | `/api/uploads/signed-url` | `requireAuth`（並檢核為關聯訂單之買家／賣家或 `ADMIN`） | Query Params：<br>- `path`: Storage 物件路徑<br>- `disputeId`: 關聯爭議 UUID | **`200 OK`**：`{ signedUrl: string, expiresAt: string }`<br>**錯誤**：`400`, `401`, `403`, `404`, `503` | `FR-018`, `NFR-005` |
 
 #### `POST /api/uploads/images` 回應 DTO 範例（`201 Created`）
 
@@ -405,7 +405,7 @@ sequenceDiagram
 }
 ```
 
-> 若 `purpose === 'dispute_evidence'`，圖片存於私有桶 `dispute-evidence`，回應中 `publicUrl` 為 `null`，前端須透過 `GET /api/uploads/signed-url` 取得 300 秒效期簽章網址。
+> 若 `purpose === 'dispute_evidence'`，圖片存於私有桶 `dispute-evidence`，回應中 `publicUrl` 為 `null`，前端開啟證據時透過 `GET /api/uploads/signed-url` 取得 300 秒效期簽章網址。路由呼叫 After-Sales 的 `authorizeEvidenceAccess(actor, disputeId, path)`，核對已驗證的角色、訂單參與者及本案證據路徑後簽發。Storage 服務暫不可用時回 `503 EXTERNAL_SERVICE_UNAVAILABLE`。
 
 ### 4.2 跨模組 TypeScript Port 介面（供其餘 6 模組依賴注入）
 
@@ -534,6 +534,7 @@ export interface ExternalBookClient {
 export type AuditActionType =
   | 'USER_SUSPEND'
   | 'USER_RESTORE'
+  | 'USER_ADMIN_GRANT'
   | 'LISTING_FORCE_DELIST'
   | 'DISPUTE_ADJUDICATE'
   | 'DEADLINE_SETTING_UPDATE'
@@ -594,7 +595,7 @@ export interface DeadlineClock {
 | `IMAGE_UNSUPPORTED_FORMAT` | `422` | `sharp` 解碼後真實格式非 JPEG / PNG / WebP（`NFR-007`） | `shared-infra` |
 | `IMAGE_CORRUPTED` | `422` | 檔案無法正常解讀為有效圖片或影像資料損毀（`NFR-007`） | `shared-infra` |
 | `IMAGE_NOT_FOUND` | `422` | 兩階段送出之圖片路徑已不存在於對應 Storage Bucket（可能已刪除或為偽造路徑） | `shared-infra`, `listing`, `after-sales` |
-| `EXTERNAL_SERVICE_UNAVAILABLE` | `503` | 寄信服務暫時失敗等外部非預期錯誤 | `shared-infra` |
+| `EXTERNAL_SERVICE_UNAVAILABLE` | `503` | 寄信服務暫時失敗或 Storage 服務暫不可用 | `shared-infra` |
 | `INTERNAL_ERROR` | `500` | 未預期系統例外（僅記伺服器 Log，對外回傳通用訊息） | 全模組 |
 
 ---
@@ -639,13 +640,13 @@ export interface DeadlineClock {
 
 ## 6. 資料模型與持久化設計（Data Schema & Persistence）
 
-本模組維護三份基準資料庫 Migration，作為全系統所有業務模組 Migration 的共同前置依賴：
+基準安全與稽核先建立，排程於所有相依資料表與期限設定就緒後啟用。見 [架構 §4.6](../../architecture/04_module_organization.md#46-migration-相依順序)。
 
 ### 6.1 基準安全與 RPC 權限撤銷（`supabase/migrations/0001_baseline_security.sql`）
 
 ```sql
 -- 1. 防止未來於 public schema 新增的 RPC 預設開放給 PUBLIC / anon / authenticated
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres
   REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
 
 -- 2. 管理員角色判斷輔助函式（供各表 RLS SELECT Policy 共用）
@@ -662,6 +663,7 @@ AS $$
     WHERE id = auth.uid()
       AND role = 'ADMIN'
       AND is_active = true
+      AND deleted_at IS NULL
   );
 $$;
 
@@ -683,6 +685,7 @@ CREATE TABLE public.audit_logs (
   action_type    text NOT NULL CHECK (action_type IN (
                    'USER_SUSPEND',
                    'USER_RESTORE',
+                   'USER_ADMIN_GRANT',
                    'LISTING_FORCE_DELIST',
                    'DISPUTE_ADJUDICATE',
                    'DEADLINE_SETTING_UPDATE',
@@ -701,14 +704,10 @@ CREATE INDEX idx_audit_logs_created_at ON public.audit_logs (created_at DESC);
 CREATE INDEX idx_audit_logs_operator_id ON public.audit_logs (operator_id);
 CREATE INDEX idx_audit_logs_target ON public.audit_logs (target_entity, target_id);
 
--- RLS：僅管理員可透過 User Client 查閱；禁止 anon / authenticated 任何寫入
+-- 敏感表由後台專用 RPC 受控查詢；service_role 只需直接追加
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
-
-CREATE POLICY "audit_logs_admin_select"
-  ON public.audit_logs
-  FOR SELECT
-  TO authenticated
-  USING (public.is_admin());
+REVOKE ALL ON public.audit_logs FROM PUBLIC, anon, authenticated, service_role;
+GRANT INSERT ON public.audit_logs TO service_role;
 
 -- 永久保留與不可竄改保護：即使使用 service_role 亦禁止 UPDATE 或 DELETE
 CREATE OR REPLACE FUNCTION public.prevent_audit_log_mutation()
@@ -728,7 +727,29 @@ CREATE TRIGGER trg_audit_logs_immutable
   EXECUTE FUNCTION public.prevent_audit_log_mutation();
 ```
 
-### 6.3 逾期訂單自動結轉排程（`supabase/migrations/0003_cron_expiry.sql`，對應 `BR-003`, `BR-005`, `BR-012`）
+交易內寫入依下列共用簽章。同交易的業務 RPC 呼叫此函式，任何錯誤一併回滾。`AuditLogService.record` 供顯式查閱收件資訊，在回應前完成追加。
+
+```sql
+CREATE FUNCTION public.append_audit_log(
+  p_operator_id uuid, p_action_type text, p_target_entity text, p_target_id uuid,
+  p_previous_state jsonb, p_new_state jsonb, p_note text
+) RETURNS void
+LANGUAGE sql SECURITY INVOKER SET search_path = ''
+AS $$
+  INSERT INTO public.audit_logs (
+    operator_id, action_type, target_entity, target_id, previous_state, new_state, note
+  ) VALUES (
+    p_operator_id, p_action_type, p_target_entity, p_target_id, p_previous_state, p_new_state, p_note
+  );
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.append_audit_log(uuid, text, text, uuid, jsonb, jsonb, text)
+  FROM PUBLIC, anon, authenticated;
+```
+
+受控業務 RPC 的資料庫擁有者有執行與 INSERT 權限。稽核列表由 Shared Infra 的 `list_audit_logs_for_admin(p_actor_id uuid, p_page integer, p_page_size integer)` 提供。Admin 在 `requireAdmin` 後以 Service Role Client 呼叫；函式由受控 owner 持有、採 `SECURITY DEFINER`，以傳入 ID 重驗有效管理員，依 `created_at DESC, id DESC` 回傳 [Admin §4.2](../admin/SDS_admin.md#42-adminservice-公開方法與回應型別) 的分頁 DTO。此讀取 RPC 明確撤銷 `PUBLIC, anon, authenticated` 執行權，僅授予 `service_role`。資料表權限維持無 UPDATE、DELETE 及 TRUNCATE，並保留不可變 Trigger。
+
+### 6.3 逾期訂單自動結轉排程（`supabase/migrations/0011_cron_expiry.sql`，對應 `BR-003`, `BR-005`, `BR-012`）
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS pg_cron;
@@ -741,6 +762,8 @@ SET search_path = ''
 AS $$
 DECLARE
   v_review_hours integer;
+  v_review_started_at timestamptz;
+  v_listing_count integer;
   v_cancelled integer := 0;
   v_completed integer := 0;
 BEGIN
@@ -765,16 +788,23 @@ BEGIN
     SET status = 'INACTIVE',
         updated_at = NOW()
     FROM upd_orders u
-    WHERE l.id = u.listing_id
+    WHERE l.id = u.listing_id AND l.status = 'LOCKED'
     RETURNING l.id
   )
-  SELECT count(*) INTO v_cancelled FROM upd_orders;
+  SELECT (SELECT count(*) FROM upd_orders), (SELECT count(*) FROM upd_listings)
+    INTO v_cancelled, v_listing_count;
+  IF v_cancelled <> v_listing_count THEN
+    RAISE EXCEPTION 'INTERNAL_ERROR:LISTING_NOT_LOCKED';
+  END IF;
 
   -- 2. BR-005 & BR-012：逾確認期限且未進入爭議之訂單自動完成，並讀取現行評價期限
   SELECT review_deadline_hours INTO v_review_hours
   FROM public.system_settings
   LIMIT 1;
-  v_review_hours := COALESCE(v_review_hours, 336);
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'INTERNAL_ERROR:DEADLINE_SETTINGS_MISSING';
+  END IF;
+  v_review_started_at := clock_timestamp();
 
   WITH expired_confirm AS (
     SELECT id, listing_id
@@ -786,8 +816,8 @@ BEGIN
   upd_done_orders AS (
     UPDATE public.orders o
     SET status = 'COMPLETED',
-        review_deadline = NOW() + make_interval(hours => v_review_hours),
-        updated_at = NOW()
+        review_deadline = v_review_started_at + make_interval(hours => v_review_hours),
+        updated_at = v_review_started_at
     FROM expired_confirm e
     WHERE o.id = e.id
     RETURNING e.listing_id
@@ -797,10 +827,14 @@ BEGIN
     SET status = 'SOLD',
         updated_at = NOW()
     FROM upd_done_orders u
-    WHERE l.id = u.listing_id
+    WHERE l.id = u.listing_id AND l.status = 'LOCKED'
     RETURNING l.id
   )
-  SELECT count(*) INTO v_completed FROM upd_done_orders;
+  SELECT (SELECT count(*) FROM upd_done_orders), (SELECT count(*) FROM upd_sold_listings)
+    INTO v_completed, v_listing_count;
+  IF v_completed <> v_listing_count THEN
+    RAISE EXCEPTION 'INTERNAL_ERROR:LISTING_NOT_LOCKED';
+  END IF;
 
   RETURN QUERY SELECT v_cancelled, v_completed;
 END;
@@ -826,11 +860,11 @@ SELECT cron.schedule(
 | **`NFR-001`** | `app/layouts/default.vue`, `app/layouts/admin.vue`, `shared/utils/date.ts` (`formatTaipeiDateTime`) | 專題展示手機與電腦 RWD 檢視＋`UT-INF-09` |
 | **`NFR-004`** | `NuxtSupabaseClientProvider`, `ServerGuards.resolveAuthContext`（GoTrue bcrypt cost = 10） | `UT-INF-11`＋抽查 `auth.users.encrypted_password` 前綴 |
 | **`NFR-005`** | `ServerGuards`（`requireAuth`, `requireVerifiedUser`, `requireAdmin`）、`ImageUploadService.verifyOwnedImages`、`0001_baseline_security.sql`（`is_admin()`, `REVOKE EXECUTE`） | `UT-INF-11`～`UT-INF-13`, `UT-INF-15`～`UT-INF-16`＋前端直呼 RPC 被拒整合測試 |
-| **`NFR-006`** | `SupabaseAuditLogService`, `0002_audit_logs.sql`（`audit_logs` + `trg_audit_logs_immutable` + ADMIN RLS） | `UT-INF-14`＋資料庫 `UPDATE`/`DELETE` 遭 Trigger 拒絕測試 |
+| **`NFR-006`** | `SupabaseAuditLogService`, `0002_audit_logs.sql`（`audit_logs` + `trg_audit_logs_immutable` + 受控後台讀取 RPC） | `UT-INF-14`＋資料庫 `UPDATE`/`DELETE` 遭 Trigger 拒絕測試 |
 | **`NFR-007`** | `POST /api/uploads/images`, `ImageUploadService`（含 `verifyOwnedImages` 支援 `FR-008` 刊登照片查驗）, `SharpImageValidator`, `SupabaseStorageAdapter` | `UT-INF-01`～`UT-INF-06`, `UT-INF-15`～`UT-INF-16` |
 | **`NFR-010`** | `nuxt.config.ts`, `InfraContainer`, `AppError`, `toHttpError`, `shared/` 契約 | 專案建置檢查＋`UT-INF-14` |
-| **`BR-003`** | `DeadlineClock.isBeforeDeadline`, `0003_cron_expiry.sql`（逾出貨自動取消與刊登轉 `INACTIVE`） | `UT-INF-07`～`UT-INF-08`＋`process_expired_orders()` 整合測試 |
-| **`BR-005`** | `DeadlineClock.isBeforeDeadline`, `0003_cron_expiry.sql`（逾確認自動完成與寫入 `review_deadline`） | `UT-INF-07`～`UT-INF-08`＋`process_expired_orders()` 整合測試 |
+| **`BR-003`** | `DeadlineClock.isBeforeDeadline`, `0011_cron_expiry.sql`（逾出貨自動取消與刊登轉 `INACTIVE`） | `UT-INF-07`～`UT-INF-08`＋`process_expired_orders()` 整合測試 |
+| **`BR-005`** | `DeadlineClock.isBeforeDeadline`, `0011_cron_expiry.sql`（逾確認自動完成與寫入 `review_deadline`） | `UT-INF-07`～`UT-INF-08`＋`process_expired_orders()` 整合測試 |
 | **`FR-003`** | `EmailGateway`, `ResendEmailAdapter`, `NodemailerEmailAdapter`, `requireVerifiedUser` | `UT-INF-12`＋Fake `EmailGateway` 單元測試 |
 | **`FR-006`** | `ExternalBookClient`, `GoogleBooksAdapter`, `OpenLibraryAdapter`, `FallbackBookClient` | `UT-INF-10` |
 

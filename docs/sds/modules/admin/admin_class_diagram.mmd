@@ -33,7 +33,7 @@ classDiagram
         <<interface>>
         +readDeadlineSettings() DeadlineSettings
         +updateDeadlineHours(actorId, kind, hours) DeadlineSettings
-        +listAuditLogs(page) Page
+        +listAuditLogs(actorId, page) Page
     }
     class AccountService
     class ListingService

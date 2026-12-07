@@ -6,7 +6,7 @@
 | 文件版本 | `v1.0` |
 | 所屬模組 | 售後（爭議與評價）模組（`after-sales`） |
 | 制定日期 | 2026-12-07 |
-| 文件狀態 | **初版完成（待審查）** |
+| 文件狀態 | **Part A 已整合（待團隊 PR 審查）** |
 | 負責組員 | `nash-101010` |
 | 對應程式碼目錄 | `app/pages/orders/`, `app/components/after-sales/`, `server/api/disputes/`, `server/api/reviews/`, `server/modules/after-sales/`, `tests/unit/after-sales/` |
 | 同資料夾圖檔清單 | [after_sales_class_diagram.mmd](./after_sales_class_diagram.mmd)、[dispute_adjudication_sequence.mmd](./dispute_adjudication_sequence.mmd)、[review_submission_sequence.mmd](./review_submission_sequence.mmd) |
@@ -44,11 +44,11 @@
 | 協作對象 | 本模組擁有之資產／跨模組契約 | 跨模組存取規範（遵循 `DD-05` Law of Demeter） |
 | :--- | :--- | :--- |
 | **本模組（`after-sales`）** | `public.disputes`、`public.reviews`、爭議與評價原子 RPC | 僅由 `DisputeService`／`ReviewService` 管理寫入；外部模組不得直接 `INSERT`/`UPDATE`/`DELETE` `disputes` 或 `reviews` |
-| **`order`** | 呼叫 `OrderService.getOrderContextForAfterSales(orderId)` 與 `OrderStateMachine.assertTransition()` | 跨表狀態變更由本模組原子 RPC 統一協調（`PENDING_CONFIRMATION → DISPUTED → CANCELLED / COMPLETED`），自動聯動停用 `pg_cron` 自動完成與遮罩賣家收件個資（`BR-011`） |
+| **`order`** | 呼叫 `OrderService.getOrderContextForAfterSales(orderId)`，由 After-Sales 驗證操作前置狀態，跨表 RPC 依 Order §3.3 的轉移契約重驗 | 跨表狀態變更由本模組原子 RPC 統一協調（`PENDING_CONFIRMATION → DISPUTED → CANCELLED / COMPLETED`），自動聯動停用 `pg_cron` 自動完成與遮罩賣家收件個資（`BR-011`） |
 | **`listing`** | `adjudicate_dispute_atomic` RPC 內聯動 `listings.status`（`LOCKED → INACTIVE / SOLD`） | `after-sales` 不直接呼叫 `ListingRepository`；買家有理取消後轉 `INACTIVE`，賣家若要重上架須走 `listing` 手動流程（`BR-013`） |
-| **`admin`** | 公開 `DisputeService.adjudicateDispute()`、`DisputeService.getDisputeById()` | 由 `admin` 套用 `requireAdmin` 後呼叫；裁決交易內原子寫入 `audit_logs`（`DISPUTE_ADJUDICATE`，`NFR-006`） |
+| **`admin`** | 公開 `DisputeService.adjudicateDispute()`、`listDisputesForAdmin()`、`getDisputeForAdmin()` | 由 `admin` 套用 `requireAdmin` 後呼叫；裁決交易內原子寫入 `audit_logs`（`DISPUTE_ADJUDICATE`，`NFR-006`） |
 | **`account`** | `DisputeService.hasOpenDisputesForUser()`、`public.users.average_rating` | 對齊 `SDS_account.md`：刪帳 RPC（`FR-024`）檢查 `public.disputes.ruling = 'PENDING'`；已刪帳使用者保留既有評價並由 `public.public_user_profiles` 呈現 `nickname = '已刪除使用者'` |
-| **`shared-infra`** | `ImageUploadService`（`verifyOwnedImages`、`getEvidenceSignedUrl`）、`DeadlineClock`、`SupabaseClientProvider`、`AuditLogService`、`AppError` | 爭議照片與外部對話截圖上傳至私有桶 `dispute-evidence`，一律通過 `sharp` 解碼驗證（`NFR-007`）與 300 秒短效簽章 URL 檢視 |
+| **`shared-infra`** | `ImageUploadService`（`verifyOwnedImages`、`getEvidenceSignedUrl`）、`DeadlineClock`、`SupabaseClientProvider`、`append_audit_log`、`AppError` | 爭議照片與外部對話截圖上傳至私有桶 `dispute-evidence`，一律通過 `sharp` 解碼驗證（`NFR-007`）與 300 秒短效簽章 URL 檢視 |
 
 ---
 
@@ -95,8 +95,7 @@ classDiagram
         +String[] sellerEvidencePaths
         +DisputeRuling ruling
         +UUID ruledByAdminId
-        +String adjudicationNote
-        +DateTime ruledAt
+            +DateTime ruledAt
         +DateTime createdAt
         +DateTime updatedAt
     }
@@ -114,8 +113,6 @@ classDiagram
 
     class EvidenceAssetDto {
         +String path
-        +String signedUrl
-        +String expiresAt
     }
 
     class AfterSalesPolicy {
@@ -131,14 +128,15 @@ classDiagram
         -AfterSalesRepository repo
         -AfterSalesPolicy policy
         -OrderService orderService
-        -OrderStateMachine orderStateMachine
         -ImageUploadService imageUploadService
         -DeadlineClock clock
-        +raiseDispute(actor, input) DisputeDetailDto
+        +raiseDispute(actor, input, receivedAt) DisputeDetailDto
         +submitSellerResponse(actor, disputeId, input) DisputeDetailDto
         +getDisputeById(actor, event, disputeId) DisputeDetailDto
         +getDisputeByOrderId(actor, event, orderId) DisputeDetailDto
         +adjudicateDispute(adminActor, disputeId, input) DisputeDetailDto
+        +listDisputesForAdmin(actor, page) Page
+        +getDisputeForAdmin(actor, id) AdminDisputeDetail
         +authorizeEvidenceAccess(actor, disputeId, path) Boolean
         +hasOpenDisputesForUser(userId) Boolean
     }
@@ -148,7 +146,7 @@ classDiagram
         -AfterSalesPolicy policy
         -OrderService orderService
         -DeadlineClock clock
-        +submitReview(actor, input) ReviewDto
+        +submitReview(actor, input, receivedAt) ReviewDto
         +listReviewsForOrder(actor, event, orderId) ReviewDto[]
         +listReviewsForUser(event, userId, query) ReviewListDto
     }
@@ -186,10 +184,6 @@ classDiagram
         +getOrderContextForAfterSales(orderId) OrderAfterSalesContext
     }
 
-    class OrderStateMachine {
-        +assertTransition(from, event) OrderStatus
-    }
-
     class ImageUploadService {
         <<interface>>
         +verifyOwnedImages(params) VerifiedImageRef[]
@@ -200,11 +194,6 @@ classDiagram
         <<interface>>
         +nowUtc() Date
         +isBeforeDeadline(now, deadline) Boolean
-    }
-
-    class AuditLogService {
-        <<interface>>
-        +record(entry) void
     }
 
     class SupabaseClientProvider {
@@ -224,10 +213,8 @@ classDiagram
     DisputeService --> AfterSalesRepository
     DisputeService --> AfterSalesPolicy
     DisputeService --> OrderService
-    DisputeService --> OrderStateMachine
     DisputeService --> ImageUploadService
     DisputeService --> DeadlineClock
-    DisputeService ..> AuditLogService : atomic RPC audit
     DisputeService ..> AppError : throws
     ReviewService --> AfterSalesRepository
     ReviewService --> AfterSalesPolicy
@@ -243,6 +230,8 @@ classDiagram
 ---
 
 ## 3. 核心流程與演算法（Workflows and Algorithms）
+
+API 收到提出爭議或提交評價時由伺服器擷取 `receivedAt`，Service 與 RPC 均用此時點比對已保存的期限。RPC 鎖列後複驗參與者與狀態。
 
 ### 3.1 買家提出爭議、賣家回應與管理員二元裁決流程（`FR-017`, `FR-018`, `BR-006`～`BR-008`, `NFR-002`, `NFR-007`）
 
@@ -264,16 +253,16 @@ sequenceDiagram
     Note over Buyer,PG: 【階段一：買家於待確認收貨期間提出書況不符爭議（FR-017, BR-006, NFR-007）】
     Buyer->>ImgSvc: POST /api/uploads/images (purpose='dispute_evidence', sharp 解碼存私有桶)
     ImgSvc-->>Buyer: 201 UploadedImageDto (path)
-    Buyer->>API: POST /api/disputes (orderId, reason='CONDITION_MISMATCH', description, buyerEvidencePaths[>=1])
-    API->>Svc: raiseDispute(buyerActor, input)
+    Buyer->>API: POST /api/disputes (orderId, reason='CONDITION_MISMATCH', description, evidencePhotoPaths[>=1])
+    API->>Svc: raiseDispute(buyerActor, input, receivedAt)
     Svc->>OrderSvc: getOrderContextForAfterSales(orderId)
     OrderSvc-->>Svc: OrderAfterSalesContext (PENDING_CONFIRMATION, confirmDeadline)
-    Svc->>Svc: OrderStateMachine.assertTransition(status, 'RAISE_DISPUTE')
-    Svc->>Clock: isBeforeDeadline(nowUtc, confirmDeadline) -> true (滿期限回 422 DEADLINE_EXPIRED)
-    Svc->>ImgSvc: verifyOwnedImages(buyerId, 'dispute_evidence', buyerEvidencePaths)
+    Svc->>Svc: 重驗 PENDING_CONFIRMATION（遵循 Order §3.3）
+    Svc->>Clock: isBeforeDeadline(receivedAt, confirmDeadline) -> true (滿期限回 422 DEADLINE_EXPIRED)
+    Svc->>ImgSvc: verifyOwnedImages({actorId, purpose, paths})
     ImgSvc-->>Svc: VerifiedImageRef[]
-    Svc->>PG: RPC create_dispute_atomic(buyerId, orderId, description, paths) (service_role)
-    PG->>PG: FOR UPDATE 鎖定訂單，複驗 PENDING_CONFIRMATION 與 NOW() < confirm_deadline
+    Svc->>PG: RPC create_dispute_atomic(buyerId, orderId, description, paths, receivedAt) (service_role)
+    PG->>PG: 先鎖有效買家再鎖訂單，複驗 PENDING_CONFIRMATION 與 p_received_at < confirm_deadline
     PG->>PG: INSERT public.disputes (ruling='PENDING') & UPDATE orders.status='DISPUTED'
     PG-->>Svc: DisputeDetailDto (暫停 pg_cron 自動完成；對賣家隱藏買家收件個資 BR-011)
     Svc-->>API: 201 Created
@@ -281,46 +270,47 @@ sequenceDiagram
     Note over Seller,PG: 【階段二：賣家提交照片與外部對話截圖回應及雙方查閱證據（FR-018, BR-007）】
     Seller->>ImgSvc: POST /api/uploads/images (purpose='dispute_evidence', 照片／外部對話截圖)
     ImgSvc-->>Seller: 201 UploadedImageDto (path)
-    Seller->>API: POST /api/disputes/:id/respond (response, sellerEvidencePaths)
+    Seller->>API: POST /api/disputes/:id/respond (response, evidencePhotoPaths)
     API->>Svc: submitSellerResponse(sellerActor, disputeId, input)
-    Svc->>ImgSvc: verifyOwnedImages(sellerId, 'dispute_evidence', sellerEvidencePaths)
+    Svc->>ImgSvc: verifyOwnedImages({actorId, purpose, paths})（有附件時）
     Svc->>PG: RPC respond_dispute_atomic(sellerId, disputeId, response, paths) (service_role)
     PG-->>API: 200 OK (買賣雙方與管理員可透過 /api/uploads/signed-url 取得 300 秒簽章 URL 檢視)
 
     Note over Admin,PG: 【階段三：管理員二元裁決原子更新與稽核紀錄（FR-018, FR-023, BR-008, NFR-006）】
-    Admin->>API: POST /api/admin/disputes/:id/adjudicate (ruling, note) [requireAdmin]
+    Admin->>API: POST /api/admin/disputes/:id/adjudicate (ruling) [requireAdmin]
     API->>Svc: adjudicateDispute(adminActor, disputeId, input)
-    Svc->>PG: RPC adjudicate_dispute_atomic(adminId, disputeId, ruling, note) (service_role)
-    PG->>PG: FOR UPDATE 鎖定 disputes、orders、listings，確認 ruling='PENDING' 與 orders.status='DISPUTED'
+    Svc->>PG: RPC adjudicate_dispute_atomic(adminId, disputeId, ruling) (service_role)
+    PG->>PG: 先鎖有效管理員，再依 orders、disputes、listings 順序鎖定，確認 ruling='PENDING' 與 orders.status='DISPUTED'
     alt 裁決結果 == BUYER_FAVORED（買家有理）
         PG->>PG: orders.status='CANCELLED', listings.status='INACTIVE' (BR-013 不自動重上架)
         PG->>PG: disputes.ruling='BUYER_FAVORED', ruled_by_admin_id=adminId, ruled_at=NOW()
-        PG->>PG: INSERT public.audit_logs (action_type='DISPUTE_ADJUDICATE', 前後狀態與備註)
+        PG->>PG: append_audit_log（DISPUTE_ADJUDICATE，前後狀態與系統備註）
     else 裁決結果 == SELLER_FAVORED（賣家有理）
         PG->>PG: 讀取 system_settings.review_deadline_hours (預設 336h, BR-012)
-        PG->>PG: orders.status='COMPLETED', review_deadline=NOW()+interval, listings.status='SOLD'
+        PG->>PG: orders.status='COMPLETED', review_deadline=stage_started_at+interval, listings.status='SOLD'
         PG->>PG: disputes.ruling='SELLER_FAVORED', ruled_by_admin_id=adminId, ruled_at=NOW()
-        PG->>PG: INSERT public.audit_logs (action_type='DISPUTE_ADJUDICATE', 前後狀態與備註)
+        PG->>PG: append_audit_log（DISPUTE_ADJUDICATE，前後狀態與系統備註）
     end
     PG-->>Svc: DisputeDetailDto
-    Svc-->>API: 200 OK
+    Svc-->>API: 裁決交易提交
+    API-->>Admin: 204 No Content
 ```
 
 #### 爭議處理核心演算法與狀態聯動規則
 1. **提出爭議（`FR-017`, `BR-006`, `NFR-007`）**：
-   - 兩階段上傳安全檢核：買家先透過 `shared-infra` `POST /api/uploads/images`（`purpose = 'dispute_evidence'`）上傳 ≥1 張實拍照片／對話截圖，經 `sharp` 實際解碼驗證（JPEG/PNG/WebP、≤ 5 MB）存入私有桶 `dispute-evidence`。
-   - `DisputeService.raiseDispute()` 檢核買家為該筆訂單買家、`OrderStateMachine.assertTransition(status, 'RAISE_DISPUTE')`（僅 `PENDING_CONFIRMATION` 合法）、`DeadlineClock.isBeforeDeadline(nowUtc, orderCtx.confirmDeadline)`（滿期限立即回 `422 DEADLINE_EXPIRED`）、原因必為 `'CONDITION_MISMATCH'`（書況不符）、文字說明（1～2,000 字）與至少 1 張照片路徑。
+   - 兩階段上傳安全檢核：買家先透過 `shared-infra` `POST /api/uploads/images`（`purpose = 'dispute_evidence'`）上傳至少一張書況照片，可附外部對話截圖，經 `sharp` 實際解碼驗證（JPEG/PNG/WebP、≤ 5 MB）存入私有桶 `dispute-evidence`。
+   - `DisputeService.raiseDispute()` 檢核買家為該筆訂單買家、Order §3.3 的 `RAISE_DISPUTE` 前置狀態 `PENDING_CONFIRMATION`、`DeadlineClock.isBeforeDeadline(receivedAt, orderCtx.confirmDeadline)`（滿期限立即回 `422 DEADLINE_EXPIRED`）、原因必為 `'CONDITION_MISMATCH'`（書況不符）、文字說明（1～2,000 字）與至少 1 張照片路徑。
    - 呼叫 `ImageUploadService.verifyOwnedImages({ actorId, purpose: 'dispute_evidence', paths })` 確認路徑格式、歸屬買家本人及物件實際存在於私有桶，防範 IDOR 與偽造路徑。
-   - `create_dispute_atomic` RPC 內以 `FOR UPDATE` 鎖定訂單並複驗狀態與 `NOW() < confirm_deadline`，寫入 `public.disputes`（`ruling = 'PENDING'`）並將 `orders.status` 更新為 `'DISPUTED'`。轉為 `DISPUTED` 後，`shared-infra` 的 `pg_cron` 排程條件（`WHERE status = 'PENDING_CONFIRMATION'`）自動略過該訂單，且 `order` 模組動態遮罩立即對賣家隱藏買家收件個資（`BR-011`）。
+   - `create_dispute_atomic` RPC 內以 `FOR UPDATE` 鎖定訂單並複驗狀態與 `p_received_at < confirm_deadline`，寫入 `public.disputes`（`ruling = 'PENDING'`）並將 `orders.status` 更新為 `'DISPUTED'`。轉為 `DISPUTED` 後，`shared-infra` 的 `pg_cron` 排程條件（`WHERE status = 'PENDING_CONFIRMATION'`）自動略過該訂單，且 `order` 模組動態遮罩立即對賣家隱藏買家收件個資（`BR-011`）。
 2. **賣家提交回應與證據檢視（`FR-018`, `BR-007`）**：
    - 僅該筆訂單賣家可於 `dispute.ruling === 'PENDING'` 且 `order.status === 'DISPUTED'` 期間呼叫 `POST /api/disputes/:id/respond`，提交文字回應（1～2,000 字）與選填照片／外部對話截圖（0～10 張；若有附件則同走 `verifyOwnedImages`）。
    - 買家、賣家與管理員檢視爭議詳情時，透過 `DisputeService.authorizeEvidenceAccess()` 檢核身分後，由 `shared-infra` `GET /api/uploads/signed-url` 核發 300 秒效期簽章網址讀取私有桶影像。
 3. **管理員二元裁決與原子稽核（`FR-018`, `FR-023`, `BR-008`, `NFR-006`）**：
-   - `admin` 模組通過 `requireAdmin` 後呼叫 `DisputeService.adjudicateDispute()`。
-   - `adjudicate_dispute_atomic` RPC 依固定鎖定順序（`disputes → orders → listings`）取得 `FOR UPDATE` 列鎖，確認 `ruling === 'PENDING'` 且 `orders.status === 'DISPUTED'`：
+   - `admin` 模組通過 `requireAdmin` 後呼叫 `DisputeService.adjudicateDispute()`。請求僅送 `ruling`，交易提交後端點回 `204 No Content`。
+   - `adjudicate_dispute_atomic` RPC 依固定鎖定順序（有效管理員帳號 → `orders → disputes → listings`）取得帳號共享鎖及其餘資料的排他列鎖，確認 `ruling === 'PENDING'` 且 `orders.status === 'DISPUTED'`：
      - **`BUYER_FAVORED`（買家有理）**：`orders.status = 'CANCELLED'`、`listings.status = 'INACTIVE'`（`BR-013`，不自動恢復可售、不可評價）；更新 `disputes` 裁決欄位。
-     - **`SELLER_FAVORED`（賣家有理）**：讀取當下 `system_settings.review_deadline_hours`（預設 `336`，`BR-012`），`orders.status = 'COMPLETED'`、`orders.review_deadline = NOW() + interval`、`listings.status = 'SOLD'`；更新 `disputes` 裁決欄位並開啟雙向評價計時。
-   - 同一資料庫交易內同步寫入 `public.audit_logs`（`action_type = 'DISPUTE_ADJUDICATE'`, `target_entity = 'DISPUTE'`），確保裁決結果與永久稽核紀錄絕不脫鉤（`NFR-006`）。
+     - **`SELLER_FAVORED`（賣家有理）**：讀取當下 `system_settings.review_deadline_hours`（預設 `336`，`BR-012`），`orders.status = 'COMPLETED'`、`orders.review_deadline = stage_started_at + interval`、`listings.status = 'SOLD'`；更新 `disputes` 裁決欄位並開啟雙向評價計時。
+   - 同一資料庫交易內呼叫 Shared Infra 的 `append_audit_log`，以裁決結果組成系統備註（`action_type = 'DISPUTE_ADJUDICATE'`, `target_entity = 'DISPUTE'`），確保裁決結果與永久稽核紀錄絕不脫鉤（`NFR-006`）。
 
 ---
 
@@ -344,10 +334,10 @@ sequenceDiagram
     API->>Guard: requireAuth(event)
     Guard-->>API: AuthContext (isActive=true)
     API->>API: 驗證 CreateReviewSchema (.strict())
-    API->>Svc: submitReview(actor, input)
+    API->>Svc: submitReview(actor, input, receivedAt)
     Svc->>OrderSvc: getOrderContextForAfterSales(orderId)
     OrderSvc-->>Svc: OrderAfterSalesContext (buyerId, sellerId, status, reviewDeadline)
-    Svc->>Svc: AfterSalesPolicy.assertCanSubmitReview(actorId, orderCtx, nowUtc, clock)
+    Svc->>Svc: AfterSalesPolicy.assertCanSubmitReview(actorId, orderCtx, receivedAt, clock)
 
     alt 非該筆訂單買賣雙方
         Svc-->>API: AppError(403, 'FORBIDDEN')
@@ -355,17 +345,17 @@ sequenceDiagram
     else 訂單狀態非 COMPLETED（含 CANCELLED／DISPUTED）
         Svc-->>API: AppError(409, 'INVALID_STATE_TRANSITION')
         API-->>Reviewer: 409 僅已完成訂單可評價（已取消不可評 BR-009）
-    else nowUtc >= orderCtx.reviewDeadline（滿評價期限）
+    else receivedAt >= orderCtx.reviewDeadline（滿評價期限）
         Clock-->>Svc: isBeforeDeadline -> false
         Svc-->>API: AppError(422, 'DEADLINE_EXPIRED')
         API-->>Reviewer: 422 已超過評價期限，拒絕評價
     else 符合評價條件
-        Svc->>Repo: submitReviewAtomic(orderId, reviewerId, revieweeId, rating, comment)
+        Svc->>Repo: submitReviewAtomic(orderId, reviewerId, rating, receivedAt, comment)
         Note over Repo,PG: service_role 呼叫 RPC（REVOKE EXECUTE 封鎖前端直呼）
         Repo->>PG: RPC submit_review_atomic(...)
         PG->>PG: BEGIN TRANSACTION
-        PG->>PG: SELECT * FROM public.orders WHERE id = p_order_id FOR UPDATE (複驗 COMPLETED 與 NOW() < review_deadline)
-        PG->>PG: SELECT id FROM public.users WHERE id = p_reviewee_id FOR UPDATE (序列化重算平均評價)
+        PG->>PG: 依 UUID 鎖定評價雙方帳號（被評者列序列化重算）
+        PG->>PG: SELECT * FROM public.orders WHERE id = p_order_id FOR UPDATE (複驗 COMPLETED 與 p_received_at < review_deadline)
         PG->>PG: INSERT INTO public.reviews (UNIQUE(order_id, reviewer_id) 防重複提交)
         alt 同一方重複評價 (unique_violation 23505)
             PG-->>Repo: RAISE 'CONFLICT:ALREADY_REVIEWED'
@@ -386,11 +376,11 @@ sequenceDiagram
 #### 評價規則與平均星等精確計算公式（`FR-019`, `BR-009`）
 1. **評價對象推導**：由伺服器依登入者 `actorId` 自動推導被評價者 `revieweeId`（若 `actorId === order.buyerId` 則評 `sellerId`，反之亦然），前端不得傳入 `reviewerId` 或 `revieweeId`。
 2. **雙重唯一性與期限防線**：
-   - `AfterSalesPolicy.assertCanSubmitReview()` 嚴格檢核 `orderCtx.status === 'COMPLETED'`（已取消、爭議中或未完成皆回 `409 INVALID_STATE_TRANSITION`）及 `clock.isBeforeDeadline(nowUtc, orderCtx.reviewDeadline)`（`nowUtc >= reviewDeadline` 回 `422 DEADLINE_EXPIRED`）。
+   - `AfterSalesPolicy.assertCanSubmitReview()` 嚴格檢核 `orderCtx.status === 'COMPLETED'`（已取消、爭議中或未完成皆回 `409 INVALID_STATE_TRANSITION`）及 `clock.isBeforeDeadline(receivedAt, orderCtx.reviewDeadline)`（`receivedAt >= reviewDeadline` 回 `422 DEADLINE_EXPIRED`）。
    - 資料庫藉由 `UNIQUE (order_id, reviewer_id)` 約束保證每方每筆訂單限評 1 次；重複提交捕捉 SQLSTATE `23505` 回傳 `409 CONFLICT`。
    - 系統不提供任何 `PUT`/`PATCH`/`DELETE /api/reviews/*` 端點，且資料庫透過 `trg_reviews_immutable` Trigger 禁止 `UPDATE` 與 `DELETE`，達成「送出後不可修改或刪除」與「送出即公開」。
 3. **平均評價算術平均（四捨五入至小數一位）**：
-   - 資料庫寫入評價時對被評價者 `public.users` 列加 `FOR UPDATE` 鎖（序列化並發雙向評價重算，防止遺失更新 Lost Update），並以 `ROUND(AVG(rating)::numeric, 1)` 寫入 `public.users.average_rating`（`numeric(2, 1)`）；尚無評價時維持 `NULL`（與 `SDS_account.md` 與 `SDS_browse.md` 顯示「尚無評價」契約一致）。
+   - 資料庫依 UUID 順序鎖定兩個 `public.users` 帳號後再鎖訂單，以被評價者列鎖序列化評價（同一被評者的並行重算依序完成），並以 `ROUND(AVG(rating)::numeric, 1)` 寫入 `public.users.average_rating`（`numeric(2, 1)`）；尚無評價時維持 `NULL`（與 `SDS_account.md` 與 `SDS_browse.md` 顯示「尚無評價」契約一致）。
    - 純函式領域計算 `AfterSalesPolicy.calculateRoundedAverageRating(ratings: number[]): number | null` 採整數半進位公式避免二進位浮點誤差：
      ```ts
      export function calculateRoundedAverageRating(ratings: readonly number[]): number | null {
@@ -411,11 +401,11 @@ sequenceDiagram
 | Method | Path | 權限守衛 | Input Schema | Output / 狀態碼 | 對應需求 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`POST`** | `/api/disputes` | `requireAuth`（限該筆訂單買家） | `CreateDisputeSchema` | **`201 Created`**：`DisputeDetailDto`<br>**錯誤**：`400`, `401`, `403`, `404`, `409`, `422`（`DEADLINE_EXPIRED` / `IMAGE_NOT_FOUND`） | `FR-017`, `BR-006`, `NFR-002`, `NFR-007` |
-| **`GET`** | `/api/disputes/:id` | `requireAuth`（限該筆訂單買／賣家；管理員走 `/api/admin/disputes/:id`） | `DisputeIdParamSchema`（UUID） | **`200 OK`**：`DisputeDetailDto`（含私有桶 300 秒簽章證據 URL 清單）<br>**錯誤**：`400`, `401`, `403`, `404` | `FR-017`, `FR-018` |
+| **`GET`** | `/api/disputes/:id` | `requireAuth`（限該筆訂單買／賣家；管理員走 `/api/admin/disputes/:id`） | `DisputeIdParamSchema`（UUID） | **`200 OK`**：`DisputeDetailDto`（含該案的證據路徑）<br>**錯誤**：`400`, `401`, `403`, `404` | `FR-017`, `FR-018` |
 | **`GET`** | `/api/disputes/by-order/:orderId` | `requireAuth`（限該筆訂單買／賣家） | `OrderIdParamSchema`（UUID） | **`200 OK`**：`DisputeDetailDto`<br>**錯誤**：`400`, `401`, `403`, `404` | `FR-017`, `FR-018` |
 | **`POST`** | `/api/disputes/:id/respond` | `requireAuth`（限該筆訂單賣家） | `DisputeIdParamSchema` + `SellerDisputeResponseSchema` | **`200 OK`**：`DisputeDetailDto`<br>**錯誤**：`400`, `401`, `403`, `404`, `409`, `422`（`IMAGE_NOT_FOUND`） | `FR-018`, `BR-007`, `NFR-007` |
 | **`POST`** | `/api/reviews` | `requireAuth`（限該筆訂單買家或賣家） | `CreateReviewSchema` | **`201 Created`**：`ReviewDto`<br>**錯誤**：`400`, `401`, `403`, `404`, `409`（非 `COMPLETED` 或重複評價）, `422`（`DEADLINE_EXPIRED`） | `FR-019`, `BR-009` |
-| **`GET`** | `/api/reviews` | Public（依 `userId` 查公開評價）／`requireAuth`（依 `orderId`） | `ListReviewsQuerySchema` | **`200 OK`**：`{ items: ReviewDto[], averageRating: number \| null, total: number }`<br>**錯誤**：`400`, `404` | `FR-019` |
+| **`GET`** | `/api/reviews` | Public（依 `userId`）／`requireAuth`（依 `orderId`，限參與者） | `ListReviewsQuerySchema` | **`200 OK`**：公開查詢回 `{ items: PublicReviewDto[], averageRating, total }`；訂單查詢回 `{ items: ReviewDto[], averageRating: null, total }`<br>**錯誤**：`400`, `404` | `FR-019` |
 
 > **跨模組端點分工註記**：
 > - 管理員審閱所有爭議案件與執行裁決（`POST /api/admin/disputes/:id/adjudicate`）掛載於 `server/api/admin/disputes/`，由 `admin` 模組套用 `requireAdmin` + `AdjudicateDisputeSchema` 後委派 `DisputeService.adjudicateDispute()`（`FR-023`）。
@@ -474,7 +464,6 @@ export const AdjudicateDisputeSchema = z
     ruling: z.enum(['BUYER_FAVORED', 'SELLER_FAVORED'], {
       errorMap: () => ({ message: '裁決結果僅限「買家有理」或「賣家有理」' }),
     }),
-    note: z.string().trim().max(1000, '裁決備註不可超過 1,000 字').optional(),
   })
   .strict()
 
@@ -501,7 +490,8 @@ export const ListReviewsQuerySchema = z
     page: z.coerce.number().int().min(1).default(1),
     pageSize: z.coerce.number().int().min(1).max(50).default(20),
   })
-  .refine((q) => Boolean(q.userId || q.orderId), '必須指定 userId 或 orderId 進行查詢')
+  .strict()
+  .refine((q) => Boolean(q.userId) !== Boolean(q.orderId), '請擇一指定 userId 或 orderId')
 ```
 
 ### 4.3 公開 Service 介面與 DTO 契約
@@ -513,8 +503,6 @@ export type DisputeReason = 'CONDITION_MISMATCH'
 
 export interface EvidenceAssetDto {
   path: string
-  signedUrl: string
-  expiresAt: string
 }
 
 export interface DisputeDetailDto {
@@ -528,7 +516,6 @@ export interface DisputeDetailDto {
   sellerEvidence: EvidenceAssetDto[]
   ruling: DisputeRuling
   ruledByAdminId: string | null
-  adjudicationNote: string | null
   ruledAt: string | null
   createdAt: string
   updatedAt: string
@@ -545,9 +532,11 @@ export interface ReviewDto {
   createdAt: string
 }
 
+export type PublicReviewDto = Pick<ReviewDto, 'id' | 'reviewerNickname' | 'rating' | 'comment' | 'createdAt'>
+
 // server/modules/after-sales/dispute.service.ts（對外公開入口）
 export interface IDisputeService {
-  raiseDispute(actor: AuthContext, input: z.infer<typeof CreateDisputeSchema>): Promise<DisputeDetailDto>
+  raiseDispute(actor: AuthContext, input: z.infer<typeof CreateDisputeSchema>, receivedAt: Date): Promise<DisputeDetailDto>
   submitSellerResponse(
     actor: AuthContext,
     disputeId: string,
@@ -556,6 +545,8 @@ export interface IDisputeService {
   getDisputeById(actor: AuthContext, event: H3Event, disputeId: string): Promise<DisputeDetailDto>
   getDisputeByOrderId(actor: AuthContext, event: H3Event, orderId: string): Promise<DisputeDetailDto>
   // 供 admin 與 shared-infra 跨模組呼叫
+  listDisputesForAdmin(actor: AuthContext, page: PageQuery): Promise<Page<AdminDisputeSummary>>
+  getDisputeForAdmin(actor: AuthContext, id: string): Promise<AdminDisputeDetail>
   adjudicateDispute(
     adminActor: AuthContext,
     disputeId: string,
@@ -567,16 +558,18 @@ export interface IDisputeService {
 
 // server/modules/after-sales/review.service.ts（對外公開入口）
 export interface IReviewService {
-  submitReview(actor: AuthContext, input: z.infer<typeof CreateReviewSchema>): Promise<ReviewDto>
+  submitReview(actor: AuthContext, input: z.infer<typeof CreateReviewSchema>, receivedAt: Date): Promise<ReviewDto>
   listReviewsForOrder(actor: AuthContext, event: H3Event, orderId: string): Promise<ReviewDto[]>
   listReviewsForUser(
     event: H3Event,
     userId: string,
     page: number,
     pageSize: number,
-  ): Promise<{ items: ReviewDto[]; averageRating: number | null; total: number }>
+  ): Promise<{ items: PublicReviewDto[]; averageRating: number | null; total: number }>
 }
 ```
+
+後台列表與詳情的投影依 [Admin §4.2](../admin/SDS_admin.md#42-adminservice-公開方法與回應型別)，經有效管理員的 User Client 讀取。參與者及管理員的證據引用均為該案路徑，前端開啟附件時才向 Shared Infra 取得短效簽章。
 
 ### 4.4 錯誤碼與訊息清單（對齊 `SDS_shared_infra.md` 註冊表）
 
@@ -589,7 +582,7 @@ export interface IReviewService {
 | `NOT_FOUND` | `404` | 指定之訂單 ID 或爭議 ID 不存在 | `找不到指定的訂單或爭議案件` |
 | `INVALID_STATE_TRANSITION` | `409` | 非 `PENDING_CONFIRMATION` 狀態提出爭議（`BR-006`）、已裁決爭議重複回應或重複裁決（`NFR-002`）、對非 `COMPLETED`（含 `CANCELLED`／`DISPUTED`）訂單提交評價（`BR-009`） | `目前訂單或爭議狀態不允許執行此操作` |
 | `CONFLICT` | `409` | 該訂單已存在爭議案件，或同一評價者對同一筆訂單重複提交評價（`UNIQUE(order_id, reviewer_id)`，`FR-019`） | `不可重複提出爭議或重複評價` |
-| `DEADLINE_EXPIRED` | `422` | `nowUtc >= confirmDeadline` 時提出爭議（`BR-004`），或 `nowUtc >= reviewDeadline` 時提交評價（`BR-009`, `BR-012`） | `已超過操作期限，無法執行此操作` |
+| `DEADLINE_EXPIRED` | `422` | `receivedAt >= confirmDeadline` 時提出爭議（`BR-004`），或 `receivedAt >= reviewDeadline` 時提交評價（`BR-009`, `BR-012`） | `已超過操作期限，無法執行此操作` |
 | `IMAGE_TOO_LARGE` / `IMAGE_UNSUPPORTED_FORMAT` / `IMAGE_CORRUPTED` | `413` / `422` | `POST /api/uploads/images` 檢核圖片超過 5 MB、真實格式非 JPEG/PNG/WebP 或像素解碼損毀（`NFR-007`） | 由 `shared-infra` `ImageUploadService` 回傳明確拒絕原因 |
 | `IMAGE_NOT_FOUND` | `422` | 兩階段送出爭議／回應時，指定之圖片路徑不存在於 `dispute-evidence` 私有桶（`NFR-007`） | `指定的圖片不存在或已失效，請重新上傳` |
 | `EXTERNAL_SERVICE_UNAVAILABLE` | `503` | Storage 服務暫時無法查驗或簽發 URL | `圖片服務暫時無法使用，請稍後再試` |
@@ -602,8 +595,8 @@ export interface IReviewService {
 
 | 存取情境 | 使用 Client | 受 RLS 約束 | 安全設計與防繞過保護 |
 | :--- | :--- | :---: | :--- |
-| **買賣雙方查詢自己參與之爭議／公開評價列表** | `User Client`（`getUserClient(event)`） | **是** | 帶入使用者 JWT，由 `disputes_participant_or_admin_select` 與 `reviews_public_select` RLS 約束資料列可見性；所有表對 `anon`/`authenticated` 撤銷寫入權限 |
-| **建立爭議、賣家回應、管理員裁決（含寫入稽核）、提交評價（含重算平均星等）** | `Service Role Client`（`getServiceRoleClient()`） | 否（繞過 RLS） | 呼叫前必經 Nitro `ServerGuards` 並於 RPC 內重驗參與者／管理員身分、前置狀態與 `NOW() < deadline`；所有寫入 RPC 一律對 `PUBLIC, anon, authenticated` 撤銷執行權 |
+| **買賣雙方查詢自己參與之爭議／公開評價列表** | `User Client`（`getUserClient(event)`） | **是** | 帶入使用者 JWT，由 `disputes_participant_or_admin_select` 與 `reviews_participant_select` RLS 約束關聯資料。公開評價經 `public_reviews` 查詢且回傳公開 DTO；所有表對 `anon`/`authenticated` 撤銷寫入權限 |
+| **建立爭議、賣家回應、管理員裁決（含寫入稽核）、提交評價（含重算平均星等）** | `Service Role Client`（`getServiceRoleClient()`） | 否（繞過 RLS） | 呼叫前必經 Nitro `ServerGuards` 並於 RPC 內重驗參與者／管理員身分、前置狀態與 `p_received_at < deadline`；所有寫入 RPC 一律對 `PUBLIC, anon, authenticated` 撤銷執行權 |
 | **簽章 URL 授權查驗與私有桶影像簽發** | `Service Role Client`（`getServiceRoleClient()`） | 否（繞過 RLS） | 先透過 `DisputeService.authorizeEvidenceAccess()` 確認呼叫者為關聯訂單買家、賣家或 `ADMIN` 且目標 `path` 確實隸屬於該爭議之 `buyer_evidence_paths` 或 `seller_evidence_paths`，方簽發 300 秒短效 URL |
 
 ### 5.2 爭議私有證據隔離與防兩階段 IDOR（`FR-018`, `NFR-007`）
@@ -642,7 +635,6 @@ CREATE TABLE public.disputes (
   seller_evidence_paths text[] NOT NULL DEFAULT '{}'::text[] CHECK (cardinality(seller_evidence_paths) <= 10),
   ruling                text NOT NULL DEFAULT 'PENDING' CHECK (ruling IN ('PENDING', 'BUYER_FAVORED', 'SELLER_FAVORED')),
   ruled_by_admin_id     uuid REFERENCES public.users(id) ON DELETE RESTRICT,
-  adjudication_note     text CHECK (adjudication_note IS NULL OR char_length(btrim(adjudication_note)) <= 1000),
   ruled_at              timestamptz,
   created_at            timestamptz NOT NULL DEFAULT NOW(),
   updated_at            timestamptz NOT NULL DEFAULT NOW(),
@@ -699,7 +691,7 @@ GRANT SELECT ON public.disputes TO authenticated;
 GRANT ALL ON public.disputes TO service_role;
 
 REVOKE ALL ON public.reviews FROM PUBLIC, anon, authenticated;
-GRANT SELECT ON public.reviews TO anon, authenticated;
+GRANT SELECT ON public.reviews TO authenticated;
 GRANT ALL ON public.reviews TO service_role;
 
 -- 爭議僅限該筆訂單買家、賣家與管理員可讀（FR-018）
@@ -716,12 +708,17 @@ CREATE POLICY "disputes_participant_or_admin_select"
     )
   );
 
--- 評價送出即公開（FR-019）
-CREATE POLICY "reviews_public_select"
-  ON public.reviews
-  FOR SELECT
-  TO anon, authenticated
-  USING (true);
+-- 訂單關聯查詢僅供參與者，公開評價另走固定欄位投影
+CREATE POLICY reviews_participant_select ON public.reviews
+  FOR SELECT TO authenticated
+  USING (auth.uid() = reviewer_id OR auth.uid() = reviewee_id);
+
+-- 由受控 owner 暴露公開欄位，reviewee_id 用於公開查詢的篩選
+CREATE VIEW public.public_reviews AS
+SELECT r.id, r.reviewee_id, p.nickname AS reviewer_nickname, r.rating, r.comment, r.created_at
+FROM public.reviews r JOIN public.public_user_profiles p ON p.id = r.reviewer_id;
+REVOKE ALL ON public.public_reviews FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.public_reviews TO anon, authenticated;
 ```
 
 ### 6.2 核心原子寫入 PostgreSQL RPC Functions（`supabase/migrations/0009_after_sales_rpcs.sql`）
@@ -732,7 +729,8 @@ CREATE OR REPLACE FUNCTION public.create_dispute_atomic(
   p_buyer_id uuid,
   p_order_id uuid,
   p_description text,
-  p_evidence_paths text[]
+  p_evidence_paths text[],
+  p_received_at timestamptz
 )
 RETURNS public.disputes
 LANGUAGE plpgsql
@@ -743,6 +741,11 @@ DECLARE
   v_order public.orders;
   v_dispute public.disputes;
 BEGIN
+  PERFORM 1 FROM public.users WHERE id = p_buyer_id AND is_active AND deleted_at IS NULL FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'ACCOUNT_SUSPENDED';
+  END IF;
+
   SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'NOT_FOUND:ORDER_NOT_FOUND';
@@ -753,7 +756,7 @@ BEGIN
   IF v_order.status <> 'PENDING_CONFIRMATION' THEN
     RAISE EXCEPTION 'INVALID_STATE_TRANSITION:EXPECTED_PENDING_CONFIRMATION';
   END IF;
-  IF NOW() >= v_order.confirm_deadline THEN
+  IF p_received_at IS NULL OR v_order.confirm_deadline IS NULL OR p_received_at >= v_order.confirm_deadline THEN
     RAISE EXCEPTION 'DEADLINE_EXPIRED:CONFIRM_DEADLINE_PASSED';
   END IF;
 
@@ -791,14 +794,21 @@ SET search_path = ''
 AS $$
 DECLARE
   v_dispute public.disputes;
+  v_order_id uuid;
   v_order public.orders;
 BEGIN
-  SELECT * INTO v_dispute FROM public.disputes WHERE id = p_dispute_id FOR UPDATE;
+  PERFORM 1 FROM public.users WHERE id = p_seller_id AND is_active AND deleted_at IS NULL FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'ACCOUNT_SUSPENDED';
+  END IF;
+
+  SELECT order_id INTO v_order_id FROM public.disputes WHERE id = p_dispute_id;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'NOT_FOUND:DISPUTE_NOT_FOUND';
   END IF;
 
-  SELECT * INTO v_order FROM public.orders WHERE id = v_dispute.order_id FOR UPDATE;
+  SELECT * INTO v_order FROM public.orders WHERE id = v_order_id FOR UPDATE;
+  SELECT * INTO v_dispute FROM public.disputes WHERE id = p_dispute_id FOR UPDATE;
   IF v_order.seller_id <> p_seller_id THEN
     RAISE EXCEPTION 'FORBIDDEN:ONLY_SELLER_CAN_RESPOND';
   END IF;
@@ -821,8 +831,7 @@ $$;
 CREATE OR REPLACE FUNCTION public.adjudicate_dispute_atomic(
   p_admin_id uuid,
   p_dispute_id uuid,
-  p_ruling text,
-  p_note text DEFAULT NULL
+  p_ruling text
 )
 RETURNS public.disputes
 LANGUAGE plpgsql
@@ -831,71 +840,78 @@ SET search_path = ''
 AS $$
 DECLARE
   v_dispute public.disputes;
+  v_order_id uuid;
   v_order public.orders;
   v_review_hours integer;
   v_new_order_status text;
-  v_new_listing_status text;
+  v_new_listing_status public.listing_status;
   v_review_deadline timestamptz := NULL;
+  v_stage_started_at timestamptz;
 BEGIN
-  IF p_ruling NOT IN ('BUYER_FAVORED', 'SELLER_FAVORED') THEN
+  IF p_ruling IS NULL OR p_ruling NOT IN ('BUYER_FAVORED', 'SELLER_FAVORED') THEN
     RAISE EXCEPTION 'VALIDATION_ERROR:INVALID_DISPUTE_RULING';
   END IF;
 
-  -- 固定鎖定順序：disputes -> orders -> listings（防死鎖）
-  SELECT * INTO v_dispute FROM public.disputes WHERE id = p_dispute_id FOR UPDATE;
+  PERFORM 1 FROM public.users WHERE id = p_admin_id AND is_active AND deleted_at IS NULL AND role = 'ADMIN' FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'FORBIDDEN:ADMIN_REQUIRED';
+  END IF;
+
+  SELECT order_id INTO v_order_id FROM public.disputes WHERE id = p_dispute_id;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'NOT_FOUND:DISPUTE_NOT_FOUND';
   END IF;
 
-  SELECT * INTO v_order FROM public.orders WHERE id = v_dispute.order_id FOR UPDATE;
+  SELECT * INTO v_order FROM public.orders WHERE id = v_order_id FOR UPDATE;
+  SELECT * INTO v_dispute FROM public.disputes WHERE id = p_dispute_id FOR UPDATE;
   IF v_dispute.ruling <> 'PENDING' OR v_order.status <> 'DISPUTED' THEN
     RAISE EXCEPTION 'INVALID_STATE_TRANSITION:DISPUTE_ALREADY_ADJUDICATED';
   END IF;
 
-  PERFORM 1 FROM public.listings WHERE id = v_order.listing_id FOR UPDATE;
+  PERFORM 1 FROM public.listings WHERE id = v_order.listing_id AND status = 'LOCKED' FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'INTERNAL_ERROR:LISTING_NOT_LOCKED';
+  END IF;
+  v_stage_started_at := clock_timestamp();
 
   IF p_ruling = 'BUYER_FAVORED' THEN
     v_new_order_status := 'CANCELLED';
     v_new_listing_status := 'INACTIVE';
   ELSE
     SELECT review_deadline_hours INTO v_review_hours FROM public.system_settings LIMIT 1;
-    v_review_hours := COALESCE(v_review_hours, 336);
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'INTERNAL_ERROR:DEADLINE_SETTINGS_MISSING';
+    END IF;
+    v_stage_started_at := clock_timestamp();
     v_new_order_status := 'COMPLETED';
     v_new_listing_status := 'SOLD';
-    v_review_deadline := NOW() + make_interval(hours => v_review_hours);
+    v_review_deadline := v_stage_started_at + make_interval(hours => v_review_hours);
   END IF;
 
   UPDATE public.listings
      SET status = v_new_listing_status,
-         updated_at = NOW()
+         updated_at = v_stage_started_at
    WHERE id = v_order.listing_id;
 
   UPDATE public.orders
      SET status = v_new_order_status,
          review_deadline = v_review_deadline,
-         updated_at = NOW()
+         updated_at = v_stage_started_at
    WHERE id = v_order.id;
 
   UPDATE public.disputes
      SET ruling = p_ruling,
          ruled_by_admin_id = p_admin_id,
-         adjudication_note = NULLIF(btrim(p_note), ''),
-         ruled_at = NOW(),
-         updated_at = NOW()
+         ruled_at = v_stage_started_at,
+         updated_at = v_stage_started_at
    WHERE id = v_dispute.id
   RETURNING * INTO v_dispute;
 
-  INSERT INTO public.audit_logs (
-    operator_id, action_type, target_entity, target_id, previous_state, new_state, note
-  )
-  VALUES (
-    p_admin_id,
-    'DISPUTE_ADJUDICATE',
-    'DISPUTE',
-    v_dispute.id,
-    jsonb_build_object('ruling', 'PENDING', 'orderStatus', v_order.status),
+  PERFORM public.append_audit_log(
+    p_admin_id, 'DISPUTE_ADJUDICATE', 'DISPUTE', v_dispute.id,
+    jsonb_build_object('ruling', 'PENDING', 'orderStatus', v_order.status, 'listingStatus', 'LOCKED'),
     jsonb_build_object('ruling', p_ruling, 'orderStatus', v_new_order_status, 'listingStatus', v_new_listing_status),
-    NULLIF(btrim(p_note), '')
+    CASE p_ruling WHEN 'BUYER_FAVORED' THEN '買家有理' ELSE '賣家有理' END
   );
 
   RETURN v_dispute;
@@ -907,6 +923,7 @@ CREATE OR REPLACE FUNCTION public.submit_review_atomic(
   p_order_id uuid,
   p_reviewer_id uuid,
   p_rating smallint,
+  p_received_at timestamptz,
   p_comment text DEFAULT NULL
 )
 RETURNS TABLE (
@@ -929,7 +946,7 @@ DECLARE
   v_review public.reviews;
   v_avg numeric(2, 1);
 BEGIN
-  SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
+  SELECT * INTO v_order FROM public.orders WHERE id = p_order_id;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'NOT_FOUND:ORDER_NOT_FOUND';
   END IF;
@@ -942,15 +959,23 @@ BEGIN
     RAISE EXCEPTION 'FORBIDDEN:NOT_ORDER_PARTICIPANT';
   END IF;
 
+  PERFORM id FROM public.users
+  WHERE id IN (p_reviewer_id, v_reviewee_id)
+  ORDER BY id
+  FOR UPDATE;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.users WHERE id = p_reviewer_id AND is_active AND deleted_at IS NULL
+  ) THEN
+    RAISE EXCEPTION 'ACCOUNT_SUSPENDED';
+  END IF;
+  SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
+
   IF v_order.status <> 'COMPLETED' THEN
     RAISE EXCEPTION 'INVALID_STATE_TRANSITION:ONLY_COMPLETED_ORDER_REVIEWABLE';
   END IF;
-  IF v_order.review_deadline IS NULL OR NOW() >= v_order.review_deadline THEN
+  IF p_received_at IS NULL OR v_order.review_deadline IS NULL OR p_received_at >= v_order.review_deadline THEN
     RAISE EXCEPTION 'DEADLINE_EXPIRED:REVIEW_DEADLINE_PASSED';
   END IF;
-
-  -- 鎖定被評價者列以序列化重算平均星等，防止雙向或跨單同時評價產生競態覆寫
-  PERFORM 1 FROM public.users WHERE id = v_reviewee_id FOR UPDATE;
 
   INSERT INTO public.reviews (order_id, reviewer_id, reviewee_id, rating, comment)
   VALUES (v_order.id, p_reviewer_id, v_reviewee_id, p_rating, NULLIF(btrim(p_comment), ''))
@@ -976,17 +1001,17 @@ END;
 $$;
 
 -- 強制撤銷公開與前端角色執行權，僅限 Nitro service_role 呼叫（對齊架構 v0.1.1）
-REVOKE EXECUTE ON FUNCTION public.create_dispute_atomic(uuid, uuid, text, text[]) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.create_dispute_atomic(uuid, uuid, text, text[]) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.create_dispute_atomic(uuid, uuid, text, text[], timestamptz) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.create_dispute_atomic(uuid, uuid, text, text[], timestamptz) TO service_role;
 
 REVOKE EXECUTE ON FUNCTION public.respond_dispute_atomic(uuid, uuid, text, text[]) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.respond_dispute_atomic(uuid, uuid, text, text[]) TO service_role;
 
-REVOKE EXECUTE ON FUNCTION public.adjudicate_dispute_atomic(uuid, uuid, text, text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.adjudicate_dispute_atomic(uuid, uuid, text, text) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.adjudicate_dispute_atomic(uuid, uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.adjudicate_dispute_atomic(uuid, uuid, text) TO service_role;
 
-REVOKE EXECUTE ON FUNCTION public.submit_review_atomic(uuid, uuid, smallint, text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.submit_review_atomic(uuid, uuid, smallint, text) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.submit_review_atomic(uuid, uuid, smallint, timestamptz, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.submit_review_atomic(uuid, uuid, smallint, timestamptz, text) TO service_role;
 ```
 
 ---
@@ -998,11 +1023,11 @@ GRANT EXECUTE ON FUNCTION public.submit_review_atomic(uuid, uuid, smallint, text
 | **`FR-017`** | `POST /api/disputes`, `CreateDisputeSchema`, `DisputeService.raiseDispute`, `ImageUploadService.verifyOwnedImages`, `create_dispute_atomic` | 驗證買家於 `PENDING_CONFIRMATION` 且 `now < confirmDeadline` 附 ≥1 張實拍與說明提出爭議、轉 `DISPUTED`、暫停自動完成並隱藏賣家收件個資（`UT-AFS-01`～`UT-AFS-04`） |
 | **`FR-018`** | `POST /api/disputes/:id/respond`, `GET /api/disputes/:id`, `DisputeService.submitSellerResponse`, `DisputeService.adjudicateDispute`, `adjudicate_dispute_atomic`, `/api/uploads/signed-url` | 驗證賣家上傳照片／外部對話截圖回應、買賣雙方與管理員透過私有桶簽章檢視證據、管理員裁決寫入 `audit_logs` 並正確聯動訂單／刊登狀態（`UT-AFS-05`～`UT-AFS-09`） |
 | **`FR-019`** | `POST /api/reviews`, `GET /api/reviews`, `CreateReviewSchema`, `ReviewService.submitReview`, `AfterSalesPolicy.calculateRoundedAverageRating`, `submit_review_atomic`, `trg_reviews_immutable` | 驗證 1～5 整數星等、文字 ≤500 字、限評 1 次（`UNIQUE(order_id, reviewer_id)`）、不可修改刪除、算術平均四捨五入至小數一位及已刪帳顯示「已刪除使用者」（`UT-AFS-10`～`UT-AFS-15`） |
-| **`BR-006`** | `AfterSalesPolicy.assertCanRaiseDispute`, `OrderStateMachine.assertTransition`, `create_dispute_atomic` 前置狀態檢核 | 驗證 `PENDING_SHIPMENT`、`SHIPPING`、`COMPLETED`、`CANCELLED`、`DISPUTED` 皆拒提爭議並回 `409`（`UT-AFS-01`） |
+| **`BR-006`** | `AfterSalesPolicy.assertCanRaiseDispute`, `create_dispute_atomic` 前置狀態檢核 | 驗證 `PENDING_SHIPMENT`、`SHIPPING`、`COMPLETED`、`CANCELLED`、`DISPUTED` 皆拒提爭議並回 `409`（`UT-AFS-01`） |
 | **`BR-007`** | `CreateDisputeSchema`（`reason === 'CONDITION_MISMATCH'`）, `SellerDisputeResponseSchema`, `disputes.reason` CHECK 約束 | 驗證非「書況不符」原因遭拒，且雙方均可附加照片與外部對話截圖（`UT-AFS-03`, `UT-AFS-05`） |
 | **`BR-008`** | `AdjudicateDisputeSchema`, `AfterSalesPolicy.assertCanAdjudicate`, `adjudicate_dispute_atomic` 二元分支 | 驗證僅接受 `BUYER_FAVORED`（→ `CANCELLED` / `INACTIVE`）與 `SELLER_FAVORED`（→ `COMPLETED` / `SOLD`），並拒絕二次裁決（`UT-AFS-07`～`UT-AFS-09`） |
 | **`BR-009`** | `AfterSalesPolicy.assertCanSubmitReview`, `DeadlineClock.isBeforeDeadline`, `submit_review_atomic` | 驗證已取消訂單拒評（`409`）、`now === reviewDeadline` 滿期限拒評（`422`）（`UT-AFS-10`, `UT-AFS-11`） |
-| **`NFR-002`** | `OrderStateMachine` 整合驗證與 `create_dispute_atomic` / `adjudicate_dispute_atomic` 列鎖及狀態檢查 | 驗證所有爭議與裁決嚴格遵循合法訂單狀態轉移（`UT-AFS-01`, `UT-AFS-08`, `UT-AFS-09`） |
+| **`NFR-002`** | Order §3.3 狀態轉移契約與 `create_dispute_atomic` / `adjudicate_dispute_atomic` 列鎖及狀態檢查 | 驗證所有爭議與裁決嚴格遵循合法訂單狀態轉移（`UT-AFS-01`, `UT-AFS-08`, `UT-AFS-09`） |
 | **`NFR-007`** | `shared-infra` `ImageUploadService.verifyOwnedImages` & `POST /api/uploads/images`（`sharp` 解碼與 5 MB 檢查） | 驗證拒絕未驗證、他人歸屬或不存在之圖片路徑；檔案解碼／格式／大小由 `shared-infra` 單元測試覆蓋（`UT-AFS-04`, `UT-AFS-06`） |
 
 ---

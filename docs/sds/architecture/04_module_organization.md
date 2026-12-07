@@ -63,7 +63,7 @@
 │
 ├── supabase/                              # Supabase 資料庫版控資產
 │   ├── migrations/                        # SQL Migrations（資料表、索引、RLS Policy、Atomic RPC、pg_cron）
-│   └── seed.sql                           # 預設管理員帳號（NFR-005）與預設交易期限（72h / 72h / 336h）
+│   └── seed.sql                           # 預設管理員帳號（NFR-005）
 │
 ├── tests/                                 # Vitest 自動化測試（支援 HW5 Part B）
 │   ├── unit/                              # 依 7 模組拆分之高速單元測試（使用 Fake/Stub，不依賴外部網路或 DB）
@@ -150,7 +150,7 @@ flowchart LR
 
 | 內部檔案角色 | 職責 | 允許依賴 | 禁止依賴 |
 | :--- | :--- | :--- | :--- |
-| **`*.service.ts`** | 應用流程編排、權限上下文驗證與交易呼叫；**對外唯一公開入口** | 同模組 `policy` / `repository` 介面、他模組公開 `Service`、`shared-infra` 介面、`shared/` | Nitro `H3Event`（HTTP 細節）、他模組 `repository` 或 `policy` |
+| **`*.service.ts`** | 應用流程編排、權限上下文驗證與交易呼叫；**對外唯一公開入口** | 同模組 `policy` / `repository` 介面、他模組公開 `Service`、`shared-infra` 介面、`shared/` | 他模組 `repository` 或 `policy`。使用 `H3Event` 的既有讀取簽章僅將它傳遞給 User Client 或請求範圍的 Adapter |
 | **`*.policy.ts` / `*.state-machine.ts`** | 純函式業務規則（如狀態轉移矩陣、期限邊界 `now < deadline`、收件個資可見性判定、刪帳條件、平均星等計算） | 僅 `shared/types`、`shared/constants` | Supabase SDK、Nuxt/Nitro Runtime、檔案系統、網路請求 |
 | **`*.repository.ts`** | 定義 `*Repository` 介面與對應之 Supabase PostgreSQL / RPC 實作 | `shared-infra` DB Client、`shared/types` | 商業規則判斷、其他模組 Service |
 | **`*.adapter.ts`** | （按需）封裝外部第三方服務（Google Books / Open Library、Resend / Nodemailer、`sharp`） | 對應外部 SDK、`shared/types` | 業務模組 Service |
@@ -159,7 +159,7 @@ flowchart LR
 
 1. **`app/` 禁止 `import` 任何 `server/` 檔案**：前端僅透過 HTTP 呼叫 `/api/*`，並僅共用 `shared/` 內的純型別、常數與 Zod Schema。
 2. **`server/api/` 禁止直接呼叫 `*.repository.ts` 或直接執行 SQL**：Route Handler 僅負責驗證 Zod DTO、執行守衛（`requireAuth` / `requireVerifiedUser` / `requireAdmin`）、呼叫對應 `Service` 並轉換 HTTP 狀態碼。
-3. **跨模組遵循 Law of Demeter**：模組 A 僅能呼叫模組 B 的公開 `Service` 方法或 `shared-infra` 介面；不得跨模組 `import` 對方內部 `repository` 或直接讀寫他模組擁有的狀態欄位。
+3. **跨模組遵循 Law of Demeter**：模組可使用他模組公開 Service、具明確欄位授權的唯讀投影及 Shared Infra 介面。跨模組 Repository 和內部 Policy 維持封裝。共同業務交易僅由主責 RPC 協調相關資料表。
 4. **跨實體強一致性統一收斂至 PostgreSQL RPC**：如「下單鎖定刊登（`order` + `listing`）」或「爭議裁決更新訂單與刊登（`after-sales` + `order` + `listing`）」，由主責模組 Repository 透過單一 RPC Transaction 原子執行。
 5. **Supabase Client 最小權限與 RPC 權限撤銷規範**：各模組 `*.repository.ts` 一般讀取查詢須注入 `User Client`（`serverSupabaseClient`，受 RLS 約束），禁止隨意使用 `Service Role Client`；僅跨實體原子寫入 RPC 與系統特權操作允許注入 `Service Role Client`（`serverSupabaseServiceRole`），且呼叫前必經 Nitro Guard 並傳入已驗證之 `actorId`。所有寫入與特權 RPC Migration 一律須附 `REVOKE EXECUTE ON FUNCTION ... FROM PUBLIC, anon, authenticated; GRANT EXECUTE ... TO service_role;`。
 
@@ -194,7 +194,28 @@ flowchart LR
 ## 4.5 命名慣例與測試組織規範
 
 - **檔案命名**：後端與共用檔一律採用 `kebab-case` 加職責後綴（`order.service.ts`、`order.state-machine.ts`、`order.repository.ts`、`order.schema.ts`）；Vue 元件採 `PascalCase`（`OrderStatusBadge.vue`）；Composable 採 `use<Name>.ts`。
-- **統一錯誤結構**：所有 `/api/*` 錯誤均經 `toHttpError` 轉為一致格式 `{ code: string, message: string, details?: unknown }`，避免外洩資料庫堆疊或內部實作細節。
+- **統一錯誤結構**：所有 `/api/*` 錯誤均經 `toHttpError` 轉為一致格式 `{ error: { code, message, details, requestId } }`，避免外洩資料庫堆疊或內部實作細節。
 - **單元測試慣例（銜接 HW5 Part B）**：
   - 測試檔命名為 `<target>.spec.ts`，置於 `tests/unit/<module>/`。
   - 每個單元測試案例維持單一責任，優先覆蓋純函式 `*.policy.ts` / `*.state-machine.ts` 以及注入 Fake Repository / Fake Adapter 的 `*.service.ts`，確保無須連線真實 Supabase 即可透過 `pnpm test`（`vitest run`）快速驗證回歸。
+
+---
+
+## 4.6 Migration 相依順序
+
+以下為實作交接順序。先建立參照資料表，之後套用依賴其他模組的 RPC 和排程。
+
+| 順序 | 主責與相依契約 |
+| :--- | :--- |
+| `0000_account_schema.sql` | Account 建立 `users`、驗證 Token、公開檔案投影與基礎授權。 |
+| `0001_baseline_security.sql` | Shared Infra 建立 `is_admin()` 與基準權限。Account 在此之後套用本人／管理員 policy。 |
+| `0002_audit_logs.sql` | Shared Infra 建立 `audit_logs`、交易內追加函式及後台讀取 RPC，參照 Account 帳號列。 |
+| `0003_system_settings.sql` | Admin 建立並初始化唯一設定列，預設為 72／72／336 小時。期限更新 RPC 使用共用稽核函式。 |
+| `0004_immutable_auth_email.sql` | Account 部署 Email 不可修改的 Auth Trigger。 |
+| `0005_listing.sql` | Listing 建立書目、刊登、照片、公開投影及寫入 RPC。 |
+| `0006_orders_and_shipments.sql` → `0007_order_rpcs.sql` | Order 建表後部署履約 RPC，讀取既有 Listing 和期限設定。 |
+| `0008_disputes_and_reviews.sql` → `0009_after_sales_rpcs.sql` | After-Sales 建表及公開評價投影，之後部署依賴 Order、Listing、Account、設定及稽核的 RPC。 |
+| `0010_account_lifecycle.sql` | Account 部署使用者生命週期 RPC，包括驗證 Token 消耗、刪帳及後台帳號管理。 |
+| `0011_cron_expiry.sql` | Shared Infra 在刊登、訂單與期限設定就緒後部署並啟用排程。 |
+
+全系統寫入 RPC 對每個實際簽章明確撤銷瀏覽器角色權限。共用期限列缺失視為初始化失敗。

@@ -135,10 +135,10 @@ classDiagram
         +createOrder(actor, input) OrderDetailDto
         +getOrderDetail(actor, event, orderId) OrderDetailDto
         +listMyOrders(actor, event, query) OrderSummaryDto[]
-        +markShipped(actor, orderId, input) OrderDetailDto
+        +markShipped(actor, orderId, input, receivedAt) OrderDetailDto
         +markPickedUp(actor, orderId) OrderDetailDto
-        +confirmReceipt(actor, orderId) OrderDetailDto
-        +cancelOrder(actor, orderId, input) OrderDetailDto
+        +confirmReceipt(actor, orderId, receivedAt) OrderDetailDto
+        +cancelOrder(actor, orderId, input, receivedAt) OrderDetailDto
         +getOrderDetailForAdmin(adminActor, orderId, includePii, note) AdminOrderDetailDto
         +getOrderContextForAfterSales(orderId) OrderAfterSalesContext
         +hasOpenOrdersForUser(userId) Boolean
