@@ -1,0 +1,34 @@
+flowchart TB
+    subgraph ClientZone["信任邊界 1：使用者端（Public Client）"]
+        Browser["桌面與行動裝置瀏覽器 (RWD / NFR-001)"]
+        NuxtApp["Nuxt 4 前端應用 (Vue 3 / @nuxt/ui v4 / Pinia)"]
+        Browser --> NuxtApp
+    end
+
+    subgraph ServerZone["信任邊界 2：Nuxt 4 Nitro BFF（Trusted Server）"]
+        NitroAPI["Nitro API 路由層 (server/api/*)"]
+        GuardMW["認證／已驗證／RBAC 守衛與 Zod 檢核"]
+        DomainMods["領域與應用模組層 (account / listing / browse / order / after-sales / admin)"]
+        SharedInfra["共用基礎設施層 (shared-infra: ImageValidator / EmailGateway / ExternalBookClient / AuditLog)"]
+        NitroAPI --> GuardMW --> DomainMods --> SharedInfra
+    end
+
+    subgraph SupabaseZone["信任邊界 3：Supabase 託管後端平台（Managed BaaS）"]
+        PG["PostgreSQL 15+ (業務資料表 / RLS 縱深防禦 / Atomic RPC)"]
+        PgCron["pg_cron 排程器 (每 30 秒到期自動取消與自動完成)"]
+        SupaAuth["Supabase Auth (GoTrue / bcrypt cost=10 / JWT Session)"]
+        SupaStorage["Supabase Storage (刊登實拍與爭議證據 Buckets)"]
+        PgCron -->|"原子結轉到期訂單"| PG
+    end
+
+    subgraph ExternalZone["信任邊界 4：外部第三方服務（External Services）"]
+        BookAPI["外部書目 API (Google Books API / Open Library API)"]
+        MailProvider["交易型寄信服務 (Resend / Nodemailer SMTP)"]
+    end
+
+    NuxtApp -->|"HTTPS REST JSON / Multipart"| NitroAPI
+    SharedInfra -->|"supabase-js / PostgreSQL RPC"| PG
+    SharedInfra -->|"驗證與工作階段管理"| SupaAuth
+    SharedInfra -->|"sharp 解碼驗證後上傳"| SupaStorage
+    SharedInfra -->|"ISBN 書目查詢 (FR-006)"| BookAPI
+    SharedInfra -->|"註冊 Email 驗證信 (FR-003)"| MailProvider

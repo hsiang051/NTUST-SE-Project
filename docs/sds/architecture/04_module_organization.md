@@ -1,0 +1,200 @@
+# 4. Code Module Organization（Nuxt 4 程式模組組織規範）
+
+> 上一節：[3. Design Decisions and Rationale](./03_design_decisions.md) ｜ 返回總覽：[SDS README](../README.md) ｜ 下一節：[5. SOUP & Critical Requirements](./05_soup_and_critical_reqs.md)
+
+本節定義未來進入實作階段時，**Nuxt 4（TypeScript）+ Supabase** 專案之程式碼目錄結構、模組內部切分、依賴規則、與 UML／SDS 的一對一對應方式，以及測試組織規範。
+
+---
+
+## 4.1 Nuxt 4 專案目錄結構總覽
+
+遵循 Nuxt 4 預設之 `app/`、`server/`、`shared/` 三分結構，搭配 `supabase/` 與 `tests/`，並以 **7 大垂直模組**作為貫穿前後端與測試的組織主軸：
+
+```text
+.
+├── app/                                   # Nuxt 4 前端應用程式（Browser / SSR）
+│   ├── layouts/                           # 全域 RWD 版型（default.vue, admin.vue）
+│   ├── middleware/                        # 前端路由守衛（auth.ts, verified.ts, admin.ts）
+│   ├── pages/                             # 檔案路由頁面（依模組分組）
+│   │   ├── index.vue                      # 首頁與瀏覽搜尋入口（browse）
+│   │   ├── auth/                          # 註冊、登入、Email 驗證頁（account）
+│   │   ├── profile/                       # 個人檔案、編輯暱稱密碼、刪帳（account）
+│   │   ├── books/[id].vue                 # 書籍頁與上架中刊登清單（browse）
+│   │   ├── listings/                      # 建立刊登、我的刊登管理（listing）
+│   │   ├── orders/                        # 下單、買賣家訂單詳情、物流、爭議、評價（order / after-sales）
+│   │   └── admin/                         # 後台：使用者、刊登、訂單、爭議、期限、稽核日誌（admin）
+│   ├── components/                        # UI 元件（@nuxt/ui v4 + Tailwind）
+│   │   ├── common/                        # 共用元件（Header, Pagination, ConfirmModal, ImageUploader）
+│   │   ├── account/
+│   │   ├── listing/
+│   │   ├── browse/
+│   │   ├── order/
+│   │   ├── after-sales/
+│   │   └── admin/
+│   ├── composables/                       # 封裝 $fetch / useFetch API 呼叫與表單邏輯
+│   └── stores/                            # Pinia 狀態管理（useAuthStore, useBrowseFilterStore 等）
+│
+├── shared/                                # 前後端共用契約（零框架／零 DB 依賴）
+│   ├── types/                             # 核心領域型別與枚舉（對齊 UML 02_class_diagram.mmd）
+│   ├── schemas/                           # Zod 輸入與回應 DTO 驗證 Schema（依模組拆檔）
+│   └── constants/                         # 12 大書目分類、狀態枚舉、價格/字數/期限常數、錯誤碼
+│
+├── server/                                # Nuxt 4 Nitro 伺服器端（Trusted BFF）
+│   ├── api/                               # 輕量 HTTP Route Handlers（僅做參數解析與轉發）
+│   │   ├── auth/                          # 帳號註冊、登入、驗證、個人檔案、刪帳
+│   │   ├── books/                         # ISBN 外部查詢、搜尋、書籍詳情
+│   │   ├── listings/                      # 刊登 CRUD、下架、手動重上架
+│   │   ├── orders/                        # 下單、出貨、取消、取貨、確認收貨、收件資訊查詢
+│   │   ├── disputes/                      # 提出爭議、賣家回應、證據檢視
+│   │   ├── reviews/                       # 提交雙向評價
+│   │   ├── admin/                         # 使用者、刊登、訂單、爭議裁決、期限調整、稽核查詢
+│   │   └── uploads/                       # 圖片安全上傳端點（委派 shared-infra）
+│   ├── middleware/                        # 全域 Nitro 中介層（Session 解析、請求時間基準）
+│   ├── utils/                             # 共用守衛與錯誤工具（requireAuth, requireVerifiedUser, requireAdmin, toHttpError）
+│   └── modules/                           # 7 大核心模組（Modular Monolith 實作本體）
+│       ├── account/                       # account.service.ts, account.policy.ts, account.repository.ts
+│       ├── listing/                       # listing.service.ts, listing.policy.ts, listing.repository.ts
+│       ├── browse/                        # browse.service.ts, browse.repository.ts
+│       ├── order/                         # order.service.ts, order.state-machine.ts, order.policy.ts, order.repository.ts
+│       ├── after-sales/                   # dispute.service.ts, review.service.ts, after-sales.policy.ts, after-sales.repository.ts
+│       ├── admin/                         # admin.service.ts, admin.policy.ts, admin.repository.ts
+│       └── shared-infra/                  # supabase.client.ts, image-validator.adapter.ts, email.gateway.ts,
+│                                          # external-book.client.ts, audit-log.service.ts, deadline-clock.ts
+│
+├── supabase/                              # Supabase 資料庫版控資產
+│   ├── migrations/                        # SQL Migrations（資料表、索引、RLS Policy、Atomic RPC、pg_cron）
+│   └── seed.sql                           # 預設管理員帳號（NFR-005）與預設交易期限（72h / 72h / 336h）
+│
+├── tests/                                 # Vitest 自動化測試（支援 HW5 Part B）
+│   ├── unit/                              # 依 7 模組拆分之高速單元測試（使用 Fake/Stub，不依賴外部網路或 DB）
+│   │   ├── account/
+│   │   ├── listing/
+│   │   ├── browse/
+│   │   ├── order/
+│   │   ├── after-sales/
+│   │   ├── admin/
+│   │   └── shared-infra/
+│   └── integration/                       # @nuxt/test-utils API 整合測試
+│
+├── nuxt.config.ts
+├── vitest.config.ts
+├── eslint.config.mjs
+└── package.json
+```
+
+### 目錄與模組相依結構圖
+
+原始圖檔（Diagrams as Code）：[code_module_structure.mmd](./code_module_structure.mmd)
+
+```mermaid
+flowchart LR
+    subgraph AppDir["app/（Nuxt 4 前端介面層）"]
+        AppPages["pages/ (auth / books / listings / orders / admin / profile)"]
+        AppComps["components/ (依模組分組 + common RWD)"]
+        AppCompStore["composables/ & stores/ (Pinia)"]
+        AppMW["middleware/ & layouts/"]
+    end
+
+    subgraph SharedDir["shared/（前後端共用契約層）"]
+        SharedTypes["types/ (領域實體與枚舉)"]
+        SharedSchemas["schemas/ (Zod DTO 驗證)"]
+        SharedConst["constants/ (12 分類 / 狀態 / 錯誤碼)"]
+    end
+
+    subgraph ServerDir["server/（Nuxt 4 Nitro 後端層）"]
+        ServerAPI["api/ (輕量 Route Handlers)"]
+        ServerMW["middleware/ & utils/guards/ (Auth / Verified / RBAC)"]
+        subgraph ServerMods["modules/（7 大垂直功能模組）"]
+            ModAcc["account/ (service / policy / repository)"]
+            ModList["listing/ (service / policy / repository / adapter)"]
+            ModBrowse["browse/ (service / repository)"]
+            ModOrder["order/ (service / state-machine / repository)"]
+            ModAfter["after-sales/ (service / policy / repository)"]
+            ModAdmin["admin/ (service / policy / repository)"]
+            ModInfra["shared-infra/ (db / storage / sharp / email / book-api / audit / clock)"]
+        end
+    end
+
+    subgraph SupaDir["supabase/（資料庫資產層）"]
+        SupaMig["migrations/ (Schema / RLS / RPC / pg_cron)"]
+        SupaSeed["seed.sql (預設管理員與系統期限)"]
+    end
+
+    subgraph TestDir["tests/（Vitest 測試層）"]
+        UnitTests["unit/ (依 7 模組分組：純 Policy 與 Service Fake 測試)"]
+        IntTests["integration/ (@nuxt/test-utils API 路由測試)"]
+    end
+
+    AppDir -->|"HTTP API 呼叫"| ServerAPI
+    AppDir -->|"共用型別與 Zod"| SharedDir
+    ServerAPI --> ServerMW
+    ServerMW -->|"僅呼叫公開 Service"| ServerMods
+    ServerDir --> SharedDir
+    ModAcc --> ModInfra
+    ModList --> ModInfra
+    ModBrowse --> ModInfra
+    ModOrder --> ModInfra
+    ModAfter --> ModInfra
+    ModAdmin --> ModInfra
+    ModInfra -->|"SQL / RPC"| SupaDir
+    UnitTests --> ServerMods
+    UnitTests --> SharedDir
+    IntTests --> ServerAPI
+```
+
+---
+
+## 4.2 模組內部標準四分結構與依賴規則
+
+每個後端業務模組（`server/modules/<module>/`）內部統一遵循以下職責分工：
+
+| 內部檔案角色 | 職責 | 允許依賴 | 禁止依賴 |
+| :--- | :--- | :--- | :--- |
+| **`*.service.ts`** | 應用流程編排、權限上下文驗證與交易呼叫；**對外唯一公開入口** | 同模組 `policy` / `repository` 介面、他模組公開 `Service`、`shared-infra` 介面、`shared/` | Nitro `H3Event`（HTTP 細節）、他模組 `repository` 或 `policy` |
+| **`*.policy.ts` / `*.state-machine.ts`** | 純函式業務規則（如狀態轉移矩陣、期限邊界 `now < deadline`、收件個資可見性判定、刪帳條件、平均星等計算） | 僅 `shared/types`、`shared/constants` | Supabase SDK、Nuxt/Nitro Runtime、檔案系統、網路請求 |
+| **`*.repository.ts`** | 定義 `*Repository` 介面與對應之 Supabase PostgreSQL / RPC 實作 | `shared-infra` DB Client、`shared/types` | 商業規則判斷、其他模組 Service |
+| **`*.adapter.ts`** | （按需）封裝外部第三方服務（Google Books / Open Library、Resend / Nodemailer、`sharp`） | 對應外部 SDK、`shared/types` | 業務模組 Service |
+
+### 嚴格依賴規則矩陣（防止循環依賴與耦合腐化）
+
+1. **`app/` 禁止 `import` 任何 `server/` 檔案**：前端僅透過 HTTP 呼叫 `/api/*`，並僅共用 `shared/` 內的純型別、常數與 Zod Schema。
+2. **`server/api/` 禁止直接呼叫 `*.repository.ts` 或直接執行 SQL**：Route Handler 僅負責驗證 Zod DTO、執行守衛（`requireAuth` / `requireVerifiedUser` / `requireAdmin`）、呼叫對應 `Service` 並轉換 HTTP 狀態碼。
+3. **跨模組遵循 Law of Demeter**：模組 A 僅能呼叫模組 B 的公開 `Service` 方法或 `shared-infra` 介面；不得跨模組 `import` 對方內部 `repository` 或直接讀寫他模組擁有的狀態欄位。
+4. **跨實體強一致性統一收斂至 PostgreSQL RPC**：如「下單鎖定刊登（`order` + `listing`）」或「爭議裁決更新訂單與刊登（`after-sales` + `order` + `listing`）」，由主責模組 Repository 透過單一 RPC Transaction 原子執行。
+5. **Supabase Client 最小權限與 RPC 權限撤銷規範**：各模組 `*.repository.ts` 一般讀取查詢須注入 `User Client`（`serverSupabaseClient`，受 RLS 約束），禁止隨意使用 `Service Role Client`；僅跨實體原子寫入 RPC 與系統特權操作允許注入 `Service Role Client`（`serverSupabaseServiceRole`），且呼叫前必經 Nitro Guard 並傳入已驗證之 `actorId`。所有寫入與特權 RPC Migration 一律須附 `REVOKE EXECUTE ON FUNCTION ... FROM PUBLIC, anon, authenticated; GRANT EXECUTE ... TO service_role;`。
+
+---
+
+## 4.3 SDS 文件、UML 模型與程式碼目錄對照表
+
+| SDS 模組文件 | 對應 UML 模型（[UML_DIAGRAMS.md](../../uml/UML_DIAGRAMS.md)） | 前端目錄（`app/`） | 後端模組（`server/modules/`） | 測試目錄（`tests/unit/`） |
+| :--- | :--- | :--- | :--- | :--- |
+| [SDS_account.md](../modules/account/SDS_account.md) | `User`, `SystemRole`, UC01～UC05 | `pages/auth/`, `pages/profile/`, `components/account/` | `server/modules/account/` | `tests/unit/account/` |
+| [SDS_listing.md](../modules/listing/SDS_listing.md) | `Book`, `Listing`, `ListingStatus`, `BookCategory`, 刊登狀態機, UC08～UC11 | `pages/listings/`, `components/listing/` | `server/modules/listing/` | `tests/unit/listing/` |
+| [SDS_browse.md](../modules/browse/SDS_browse.md) | `Book`, `Listing`, UC06～UC07 | `pages/index.vue`, `pages/books/`, `components/browse/` | `server/modules/browse/` | `tests/unit/browse/` |
+| [SDS_order.md](../modules/order/SDS_order.md) | `Order`, `Shipment`, `OrderStatus`, `DeliveryType`, `ShipmentStatus`, 訂單狀態機, 循序圖階段一二, UC12～UC16 | `pages/orders/`, `components/order/` | `server/modules/order/` | `tests/unit/order/` |
+| [SDS_after_sales.md](../modules/after-sales/SDS_after_sales.md) | `Dispute`, `Review`, `DisputeRuling`, 循序圖階段三, UC17～UC19 | `pages/orders/`, `components/after-sales/` | `server/modules/after-sales/` | `tests/unit/after-sales/` |
+| [SDS_admin.md](../modules/admin/SDS_admin.md) | `AuditLog`, `SystemRole.ADMIN`, UC20～UC25 | `pages/admin/`, `components/admin/` | `server/modules/admin/` | `tests/unit/admin/` |
+| [SDS_shared_infra.md](../modules/shared-infra/SDS_shared_infra.md) | 外部書籍 API 介面、`AuditLog`、跨模組安全與排程約束 | `layouts/`, `components/common/`, `middleware/` | `server/modules/shared-infra/` | `tests/unit/shared-infra/` |
+
+---
+
+## 4.4 領域模型落地方式（從 UML 類別圖到 TypeScript）
+
+[02_class_diagram.mmd](../../uml/02_class_diagram.mmd) 中的概念類別（如 `User`、`Order`、`Listing`）同時描繪了屬性與概念方法。在 TypeScript + Nuxt 4 全端架構落地時，避免將資料庫查詢、權限驗證與業務規則全部塞進單一 Active Record 類別（會違反 SRP 與造成高耦合），統一採以下拆分映射：
+
+- **資料結構與枚舉** → `shared/types/*.ts`（例如 `Order`, `OrderStatus`, `DeliveryType`, `BookSnapshot`）
+- **輸入格式驗證** → `shared/schemas/*.schema.ts`（Zod 驗證價格 NT$1～100,000、ISBN 格式、物流自由文字 1～50 字、單號 1～100 字元、評價 1～5 星與 ≤500 字、期限 1～720 整數小時）
+- **純業務規則與狀態機** → `server/modules/<mod>/*.policy.ts` / `*.state-machine.ts`（例如 `canTransitionOrder()`, `canViewRecipientPii()`, `isBeforeDeadline()`）
+- **使用案例編排** → `server/modules/<mod>/*.service.ts`（對應 UML 類別上的操作，如 `OrderService.createOrder()`, `OrderService.markShipped()`）
+- **資料庫存取與原子交易** → `server/modules/<mod>/*.repository.ts` + `supabase/migrations/*.sql`
+
+---
+
+## 4.5 命名慣例與測試組織規範
+
+- **檔案命名**：後端與共用檔一律採用 `kebab-case` 加職責後綴（`order.service.ts`、`order.state-machine.ts`、`order.repository.ts`、`order.schema.ts`）；Vue 元件採 `PascalCase`（`OrderStatusBadge.vue`）；Composable 採 `use<Name>.ts`。
+- **統一錯誤結構**：所有 `/api/*` 錯誤均經 `toHttpError` 轉為一致格式 `{ code: string, message: string, details?: unknown }`，避免外洩資料庫堆疊或內部實作細節。
+- **單元測試慣例（銜接 HW5 Part B）**：
+  - 測試檔命名為 `<target>.spec.ts`，置於 `tests/unit/<module>/`。
+  - 每個單元測試案例維持單一責任，優先覆蓋純函式 `*.policy.ts` / `*.state-machine.ts` 以及注入 Fake Repository / Fake Adapter 的 `*.service.ts`，確保無須連線真實 Supabase 即可透過 `pnpm test`（`vitest run`）快速驗證回歸。
