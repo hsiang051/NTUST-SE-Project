@@ -1,0 +1,157 @@
+classDiagram
+    direction TB
+
+    class SupabaseClientProvider {
+        <<interface>>
+        +getUserClient(event) SupabaseClient
+        +getServiceRoleClient() SupabaseClient
+    }
+
+    class NuxtSupabaseClientProvider {
+        +getUserClient(event) SupabaseClient
+        +getServiceRoleClient() SupabaseClient
+    }
+
+    class AuthContext {
+        +UUID userId
+        +String email
+        +SystemRole role
+        +Boolean isEmailVerified
+        +Boolean isActive
+    }
+
+    class ServerGuards {
+        +resolveAuthContext(event) AuthContext
+        +requireAuth(event) AuthContext
+        +requireVerifiedUser(event) AuthContext
+        +requireAdmin(event) AuthContext
+    }
+
+    class AppError {
+        +ErrorCode code
+        +Integer httpStatus
+        +String message
+        +Object details
+        +toHttpError(err, requestId) HttpErrorResponse
+    }
+
+    class ImageValidator {
+        <<interface>>
+        +validateAndDecode(buffer, declaredMime) ValidatedImage
+    }
+
+    class SharpImageValidator {
+        -Integer maxBytes
+        -String[] allowedFormats
+        +validateAndDecode(buffer, declaredMime) ValidatedImage
+    }
+
+    class StorageGateway {
+        <<interface>>
+        +uploadObject(bucket, path, buffer, contentType) StorageUploadResult
+        +createSignedUrl(bucket, path, expiresInSec) SignedUrlResult
+        +deleteObject(bucket, path) void
+    }
+
+    class SupabaseStorageAdapter {
+        -SupabaseClientProvider clientProvider
+        +uploadObject(bucket, path, buffer, contentType) StorageUploadResult
+        +createSignedUrl(bucket, path, expiresInSec) SignedUrlResult
+        +deleteObject(bucket, path) void
+    }
+
+    class ImageUploadService {
+        -ImageValidator validator
+        -StorageGateway storage
+        +uploadImage(actorId, purpose, file) UploadedImageDto
+        +getEvidenceSignedUrl(actor, path, disputeId) SignedUrlResult
+    }
+
+    class EmailGateway {
+        <<interface>>
+        +sendVerificationEmail(payload) void
+    }
+
+    class ResendEmailAdapter {
+        -String apiKey
+        -String fromAddress
+        +sendVerificationEmail(payload) void
+    }
+
+    class NodemailerEmailAdapter {
+        -String smtpUrl
+        -String fromAddress
+        +sendVerificationEmail(payload) void
+    }
+
+    class ExternalBookClient {
+        <<interface>>
+        +lookupByIsbn(isbn) ExternalBookMetadata
+    }
+
+    class GoogleBooksAdapter {
+        -String apiKey
+        -Integer timeoutMs
+        +lookupByIsbn(isbn) ExternalBookMetadata
+    }
+
+    class OpenLibraryAdapter {
+        -Integer timeoutMs
+        +lookupByIsbn(isbn) ExternalBookMetadata
+    }
+
+    class FallbackBookClient {
+        -ExternalBookClient primary
+        -ExternalBookClient fallback
+        +lookupByIsbn(isbn) ExternalBookMetadata
+    }
+
+    class AuditLogService {
+        <<interface>>
+        +record(entry) void
+    }
+
+    class SupabaseAuditLogService {
+        -SupabaseClientProvider clientProvider
+        +record(entry) void
+    }
+
+    class DeadlineClock {
+        <<interface>>
+        +nowUtc() Date
+        +addHours(base, hours) Date
+        +isBeforeDeadline(now, deadline) Boolean
+        +formatTaipei(utcDate) String
+    }
+
+    class SystemDeadlineClock {
+        +nowUtc() Date
+        +addHours(base, hours) Date
+        +isBeforeDeadline(now, deadline) Boolean
+        +formatTaipei(utcDate) String
+    }
+
+    SupabaseClientProvider <|.. NuxtSupabaseClientProvider
+    ServerGuards ..> SupabaseClientProvider : uses
+    ServerGuards ..> AuthContext : returns
+    ServerGuards ..> AppError : throws
+
+    ImageValidator <|.. SharpImageValidator
+    StorageGateway <|.. SupabaseStorageAdapter
+    SupabaseStorageAdapter --> SupabaseClientProvider
+    ImageUploadService --> ImageValidator
+    ImageUploadService --> StorageGateway
+    ImageUploadService ..> AppError : throws
+
+    EmailGateway <|.. ResendEmailAdapter
+    EmailGateway <|.. NodemailerEmailAdapter
+
+    ExternalBookClient <|.. GoogleBooksAdapter
+    ExternalBookClient <|.. OpenLibraryAdapter
+    ExternalBookClient <|.. FallbackBookClient
+    FallbackBookClient o-- ExternalBookClient : primary / fallback
+
+    AuditLogService <|.. SupabaseAuditLogService
+    SupabaseAuditLogService --> SupabaseClientProvider
+
+    DeadlineClock <|.. SystemDeadlineClock

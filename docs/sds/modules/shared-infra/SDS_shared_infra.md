@@ -3,121 +3,465 @@
 | 項目 | 內容 |
 | :--- | :--- |
 | 文件編號 | `SDS-MOD-07` |
+| 文件版本 | `v1.0` |
 | 所屬模組 | 跨模組共用基礎設施模組（`shared-infra`） |
-| 文件狀態 | **Template / 待下一階段撰寫** |
-| 負責組員 | `TBD` |
+| 制定日期 | 2026-12-07 |
+| 文件狀態 | **初版完成（待審查）** |
+| 負責組員 | `Achang0611` |
 | 對應程式碼目錄 | `app/layouts/`, `app/components/common/`, `app/middleware/`, `server/middleware/`, `server/utils/`, `server/modules/shared-infra/`, `shared/`, `supabase/`, `tests/unit/shared-infra/` |
-| 同資料夾圖檔規範 | 本模組後續新增之 `.mmd` 檔一律存放於本資料夾（例如 `./shared_infra_class_diagram.mmd`、`./image_upload_sequence.mmd`、`./cron_expiry_sequence.mmd`） |
-| 參考文件 | [SDS 總覽](../../README.md) ｜ [系統架構總覽](../../architecture/02_architecture_overview.md) ｜ [程式模組組織](../../architecture/04_module_organization.md) ｜ [SRS.md](../../../../SRS.md)（v1.0） ｜ [UML_DIAGRAMS.md](../../../uml/UML_DIAGRAMS.md)（v1.2） |
+| 同資料夾圖檔清單 | [shared_infra_class_diagram.mmd](./shared_infra_class_diagram.mmd)、[image_upload_sequence.mmd](./image_upload_sequence.mmd)、[cron_expiry_sequence.mmd](./cron_expiry_sequence.mmd) |
+| 參考文件 | [SDS 總覽](../../README.md) ｜ [系統架構總覽](../../architecture/02_architecture_overview.md)（v0.1.1） ｜ [設計決策](../../architecture/03_design_decisions.md) ｜ [程式模組組織](../../architecture/04_module_organization.md) ｜ [SRS.md](../../../../SRS.md)（v1.0） ｜ [UML_DIAGRAMS.md](../../../uml/UML_DIAGRAMS.md)（v1.2） |
 
 ---
 
 ## 1. 模組範疇與負責需求（Scope & Allocated SRS Requirements）
 
-本模組封裝所有跨業務模組共用之技術基礎設施與外部服務 Adapter（遵循 `DD-03` DIP 依賴反轉原則），提供穩定、可替換、易於單元測試的共用介面給 6 大業務模組使用，涵蓋：圖片解碼驗證與 Storage 上傳、交易型寄信抽象、外部 ISBN 書目查詢抽象、永久稽核寫入服務、`pg_cron` 逾期訂單排程與 `Asia/Taipei` 時間邊界工具、Auth／Verified／RBAC 伺服器守衛、統一錯誤處理與全域 RWD Layout。
+本模組封裝所有跨業務模組共用之技術基礎設施、安全守衛與外部服務 Adapter（遵循 `DD-03` DIP 依賴反轉原則），向其餘 6 個業務模組（`account`、`listing`、`browse`、`order`、`after-sales`、`admin`）提供穩定、可替換且易於執行 Vitest 單元測試的共用契約。
 
 ### 1.1 分配之 SRS 需求清單
 
-| 需求編號 | 需求摘要 | 備註 |
+| 需求編號 | 需求摘要 | 責任歸屬 |
 | :--- | :--- | :--- |
-| **`NFR-001`** | 全域響應式版型（`@nuxt/ui` v4 + Tailwind CSS）與共用 UI 元件、`Asia/Taipei` 時間顯示格式化 | 共用層主責 |
-| **`NFR-004`** | Supabase Auth 伺服器端連線封裝（GoTrue bcrypt cost = 10）與 Session 驗證中介層 | 共用層主責 |
-| **`NFR-005`** | 統一 Auth / Verified / RBAC 伺服器守衛（`requireAuth`, `requireVerifiedUser`, `requireAdmin`）與 Supabase RLS 基礎框架 | 共用層主責 |
-| **`NFR-006`** | 共用 `AuditLogService` 永久寫入介面（記錄時間、操作者、類型、對象、前後狀態、備註） | 共用層主責 |
-| **`NFR-007`** | 共用 `ImageUploadService`：檢核 JPEG/PNG/WebP、≤5 MB，並以 `sharp` 實際解碼驗證後上傳至 Supabase Storage | 主責（供 `listing`、`after-sales` 使用） |
-| **`NFR-010`** | TypeScript + Nuxt 4 + Supabase 專案核心設定、共用 `shared/` 契約與統一 `AppError` 錯誤處理 | 共用層主責 |
-| **`BR-003` / `BR-005`** | `pg_cron` 每 30 秒逾期自動取消／自動完成排程函式與共用 `DeadlineClock` 時間邊界判斷工具 | 排程與時間工具主責 |
-| **`FR-003`** | `EmailGateway` 抽象介面與 `Resend`（主選）／`Nodemailer`（備選）寄信 Adapter | 基礎設施 Adapter |
-| **`FR-006`** | `ExternalBookClient` 抽象介面與 Google Books API / Open Library API 查詢 Adapter | 基礎設施 Adapter |
+| **`NFR-001`** | 全域響應式版型（`@nuxt/ui` v4 + Tailwind CSS）、共用 UI 元件與 `Asia/Taipei` 時間顯示格式化 | 共用層主責 |
+| **`NFR-004`** | Supabase Auth（GoTrue bcrypt cost = 10）伺服器端連線封裝與 Session 解析中介層 | 共用層主責 |
+| **`NFR-005`** | 統一 Auth / Verified / RBAC 伺服器守衛（`requireAuth`, `requireVerifiedUser`, `requireAdmin`）、雙 Supabase Client 分流與基準 RLS／`REVOKE EXECUTE` 框架 | 共用層主責 |
+| **`NFR-006`** | 共用 `AuditLogService` 永久寫入介面與不可竄改 `audit_logs` 資料表（操作時間、操作者 ID、操作類型、對象 ID、前後狀態、備註） | 共用層主責 |
+| **`NFR-007`** | 共用 `ImageUploadService`：檢核大小 `≤ 5 MB` 與 `sharp` 實際解碼驗證（僅接受 JPEG / PNG / WebP）後寫入 Supabase Storage | 主責（供 `listing`、`after-sales` 呼叫） |
+| **`NFR-010`** | TypeScript + Nuxt 4 + Supabase 核心專案組態、共用 `shared/` 契約與統一 `AppError` 錯誤處理 | 共用層主責 |
+| **`BR-003` / `BR-005`** | `pg_cron` 每 30 秒逾期自動取消／自動完成原子結轉排程函式與共用 `DeadlineClock` 時間邊界判斷工具 | 排程與時間工具主責 |
+| **`FR-003`** | `EmailGateway` 抽象介面與 `Resend`（主選）／`Nodemailer`（備選）註冊驗證信 Adapter | 基礎設施 Adapter |
+| **`FR-006`** | `ExternalBookClient` 抽象介面與 Google Books API / Open Library API 查詢與逾時降級 Adapter | 基礎設施 Adapter |
+
+### 1.2 全系統資料表擁有權與跨模組協作邊界
+
+為避免 3 人團隊於細部 SDS 與 Migration 設計階段對同一資料表重複定義或產生欄位衝突，本模組明確鎖定全系統資料表擁有權：
+
+| 負責模組 | 擁有之資料表／資料庫資產 | 跨模組存取規範 |
+| :--- | :--- | :--- |
+| **`shared-infra`** | `public.audit_logs`、基準安全 Migration（`ALTER DEFAULT PRIVILEGES`、`public.is_admin()`）、`pg_cron` 排程與 `public.process_expired_orders()` | 業務模組透過 `AuditLogService` 寫入稽核，不得直接對 `audit_logs` 執行 `UPDATE`/`DELETE` |
+| **`account`** | `public.users`、`public.email_verification_tokens`、`auth.users` `BEFORE UPDATE` Trigger | `shared-infra` 守衛唯讀查詢 `public.users` 之 `role`, `is_email_verified`, `is_active` |
+| **`listing`** | `public.books`、`public.listings`、`public.listing_photos` | `browse` 僅透過 `User Client` + RLS 唯讀查詢；`order` 經原子 RPC 更新刊登狀態 |
+| **`browse`** | （無獨立寫入表，可對 `books`/`listings` 提出檢索索引需求） | 純唯讀模組 |
+| **`order`** | `public.orders`、`public.shipments` | `pg_cron` 與 `after-sales` 透過受控原子 RPC 更新狀態 |
+| **`after-sales`** | `public.disputes`、`public.reviews` | 圖片證據上傳委派 `shared-infra` 之 `ImageUploadService` |
+| **`admin`** | `public.system_settings`（出貨／確認／評價三種期限設定） | `order` 與 `pg_cron` 讀取有效期限設定，僅 `admin` 可調整 |
 
 ---
 
 ## 2. 元件設計說明（Component Design Description）
 
-<!-- TODO: 下一階段填寫各共用 Port Interface 與 Adapter 實作類別設計 -->
+### 2.1 內部元件職責與依賴表
 
-| 元件／介面名稱 | 檔案路徑 | 職責說明 | 依賴之 SOUP |
+| 元件／介面名稱 | 檔案路徑 | 職責說明 | 依賴介面／SOUP |
 | :--- | :--- | :--- | :--- |
-| `SupabaseClientProvider`（區分 `userClient` 與 `serviceRoleClient`） | `server/modules/shared-infra/supabase.client.ts` | `TBD`（依最小權限分流 `serverSupabaseClient` 與 `serverSupabaseServiceRole`） | `@nuxtjs/supabase`, `@supabase/supabase-js` |
-| `ImageUploadService` / `SharpImageValidator` | `server/modules/shared-infra/image-validator.adapter.ts` | `TBD` | `sharp`, Supabase Storage |
-| `EmailGateway`（`Resend` / `Nodemailer`） | `server/modules/shared-infra/email.gateway.ts` | `TBD` | `resend` / `nodemailer` |
-| `ExternalBookClient` | `server/modules/shared-infra/external-book.client.ts` | `TBD` | Google Books API / Open Library API |
-| `AuditLogService` | `server/modules/shared-infra/audit-log.service.ts` | `TBD` | Supabase PostgreSQL |
-| `DeadlineClock` & `pg_cron` SQL | `server/modules/shared-infra/deadline-clock.ts`, `supabase/migrations/` | `TBD` | PostgreSQL `pg_cron` |
-| `ServerGuards` & `AppError` | `server/utils/` | `TBD` | Nitro / Zod |
+| **`SupabaseClientProvider` / `NuxtSupabaseClientProvider`** | `server/modules/shared-infra/supabase.client.ts` | 明確區分 `getUserClient(event)`（`serverSupabaseClient`，帶使用者 JWT 受 RLS 約束）與 `getServiceRoleClient()`（`serverSupabaseServiceRole`，僅限受控 RPC 與系統特權操作） | `@nuxtjs/supabase`, `@supabase/supabase-js` |
+| **`ServerGuards`** | `server/utils/guards.ts` | 提供 `resolveAuthContext`、`requireAuth`（含停用帳號檢查）、`requireVerifiedUser` 與 `requireAdmin`，統一回傳強型別 `AuthContext` 或拋出標準 `AppError` | `SupabaseClientProvider`, `AppError` |
+| **`AppError` / `toHttpError`** | `shared/constants/error-codes.ts`, `server/utils/http-error.ts` | 定義跨模組領域錯誤類別與統一 HTTP 錯誤轉換器（屏蔽資料庫堆疊與內部例外，附加 `requestId`） | Nitro `createError`, Zod |
+| **`ImageValidator` / `SharpImageValidator`** | `server/modules/shared-infra/image-validator.adapter.ts` | 先驗證檔案位元組 `≤ 5 MB`，再透過 `sharp` 實際解碼影像並比對真實格式白名單（`jpeg`/`png`/`webp`），阻擋偽造副檔名或損毀檔 | `sharp` |
+| **`StorageGateway` / `SupabaseStorageAdapter`** | `server/modules/shared-infra/storage.adapter.ts` | 封裝 Supabase Storage 上傳、刪除與私有桶短效簽章 URL（300 秒）簽發 | `SupabaseClientProvider` |
+| **`ImageUploadService`** | `server/modules/shared-infra/image-upload.service.ts` | 組合 `ImageValidator` 與 `StorageGateway`，依用途（`listing_photo` / `dispute_evidence`）分流至公開或私有 Bucket 並生成 UUID 物件路徑 | `ImageValidator`, `StorageGateway`, `AppError` |
+| **`EmailGateway` / `ResendEmailAdapter` / `NodemailerEmailAdapter`** | `server/modules/shared-infra/email.gateway.ts` | 封裝註冊 Email 驗證信寄送（`FR-003`），預設走 Resend，支援透過環境變數無痛切換至 Nodemailer SMTP | `resend`, `nodemailer` |
+| **`ExternalBookClient` / `GoogleBooksAdapter` / `OpenLibraryAdapter` / `FallbackBookClient`** | `server/modules/shared-infra/external-book.client.ts` | 封裝 ISBN 外部書目查詢（`FR-006`），以組合器實現 Google Books 優先、逾時或查無自動降級 Open Library，兩者皆無時回傳 `null` | Nitro `$fetch` |
+| **`AuditLogService` / `SupabaseAuditLogService`** | `server/modules/shared-infra/audit-log.service.ts` | 使用 `service_role` 將後台管理異動與收件個資查閱寫入永久不可變之 `public.audit_logs`（`NFR-006`, `NFR-009`） | `SupabaseClientProvider` |
+| **`DeadlineClock` / `SystemDeadlineClock`** | `server/modules/shared-infra/deadline-clock.ts` | 提供可注入／可 Mock 的 UTC 時間基準、小時加減、`now < deadline` 嚴格邊界判定與 `Asia/Taipei` 顯示格式化 | 標準 JS `Date` / `Intl.DateTimeFormat` |
+| **`InfraContainer`** | `server/modules/shared-infra/container.ts` | 依賴組合根（Composition Root），依環境變數組裝各 Adapter 單例並供業務模組 Service 與測試覆寫注入 | 上述各 Adapter |
 
-> **類別圖預留區**：`TBD`（建立 `./shared_infra_class_diagram.mmd` 並於此處內嵌同步 Mermaid 語法）
+### 2.2 模組類別與介面結構圖
+
+原始圖檔（Diagrams as Code）：[shared_infra_class_diagram.mmd](./shared_infra_class_diagram.mmd)
+
+```mermaid
+classDiagram
+    direction TB
+
+    class SupabaseClientProvider {
+        <<interface>>
+        +getUserClient(event) SupabaseClient
+        +getServiceRoleClient() SupabaseClient
+    }
+
+    class NuxtSupabaseClientProvider {
+        +getUserClient(event) SupabaseClient
+        +getServiceRoleClient() SupabaseClient
+    }
+
+    class AuthContext {
+        +UUID userId
+        +String email
+        +SystemRole role
+        +Boolean isEmailVerified
+        +Boolean isActive
+    }
+
+    class ServerGuards {
+        +resolveAuthContext(event) AuthContext
+        +requireAuth(event) AuthContext
+        +requireVerifiedUser(event) AuthContext
+        +requireAdmin(event) AuthContext
+    }
+
+    class AppError {
+        +ErrorCode code
+        +Integer httpStatus
+        +String message
+        +Object details
+        +toHttpError(err, requestId) HttpErrorResponse
+    }
+
+    class ImageValidator {
+        <<interface>>
+        +validateAndDecode(buffer, declaredMime) ValidatedImage
+    }
+
+    class SharpImageValidator {
+        -Integer maxBytes
+        -String[] allowedFormats
+        +validateAndDecode(buffer, declaredMime) ValidatedImage
+    }
+
+    class StorageGateway {
+        <<interface>>
+        +uploadObject(bucket, path, buffer, contentType) StorageUploadResult
+        +createSignedUrl(bucket, path, expiresInSec) SignedUrlResult
+        +deleteObject(bucket, path) void
+    }
+
+    class SupabaseStorageAdapter {
+        -SupabaseClientProvider clientProvider
+        +uploadObject(bucket, path, buffer, contentType) StorageUploadResult
+        +createSignedUrl(bucket, path, expiresInSec) SignedUrlResult
+        +deleteObject(bucket, path) void
+    }
+
+    class ImageUploadService {
+        -ImageValidator validator
+        -StorageGateway storage
+        +uploadImage(actorId, purpose, file) UploadedImageDto
+        +getEvidenceSignedUrl(actor, path, disputeId) SignedUrlResult
+    }
+
+    class EmailGateway {
+        <<interface>>
+        +sendVerificationEmail(payload) void
+    }
+
+    class ResendEmailAdapter {
+        -String apiKey
+        -String fromAddress
+        +sendVerificationEmail(payload) void
+    }
+
+    class NodemailerEmailAdapter {
+        -String smtpUrl
+        -String fromAddress
+        +sendVerificationEmail(payload) void
+    }
+
+    class ExternalBookClient {
+        <<interface>>
+        +lookupByIsbn(isbn) ExternalBookMetadata
+    }
+
+    class GoogleBooksAdapter {
+        -String apiKey
+        -Integer timeoutMs
+        +lookupByIsbn(isbn) ExternalBookMetadata
+    }
+
+    class OpenLibraryAdapter {
+        -Integer timeoutMs
+        +lookupByIsbn(isbn) ExternalBookMetadata
+    }
+
+    class FallbackBookClient {
+        -ExternalBookClient primary
+        -ExternalBookClient fallback
+        +lookupByIsbn(isbn) ExternalBookMetadata
+    }
+
+    class AuditLogService {
+        <<interface>>
+        +record(entry) void
+    }
+
+    class SupabaseAuditLogService {
+        -SupabaseClientProvider clientProvider
+        +record(entry) void
+    }
+
+    class DeadlineClock {
+        <<interface>>
+        +nowUtc() Date
+        +addHours(base, hours) Date
+        +isBeforeDeadline(now, deadline) Boolean
+        +formatTaipei(utcDate) String
+    }
+
+    class SystemDeadlineClock {
+        +nowUtc() Date
+        +addHours(base, hours) Date
+        +isBeforeDeadline(now, deadline) Boolean
+        +formatTaipei(utcDate) String
+    }
+
+    SupabaseClientProvider <|.. NuxtSupabaseClientProvider
+    ServerGuards ..> SupabaseClientProvider : uses
+    ServerGuards ..> AuthContext : returns
+    ServerGuards ..> AppError : throws
+
+    ImageValidator <|.. SharpImageValidator
+    StorageGateway <|.. SupabaseStorageAdapter
+    SupabaseStorageAdapter --> SupabaseClientProvider
+    ImageUploadService --> ImageValidator
+    ImageUploadService --> StorageGateway
+    ImageUploadService ..> AppError : throws
+
+    EmailGateway <|.. ResendEmailAdapter
+    EmailGateway <|.. NodemailerEmailAdapter
+
+    ExternalBookClient <|.. GoogleBooksAdapter
+    ExternalBookClient <|.. OpenLibraryAdapter
+    ExternalBookClient <|.. FallbackBookClient
+    FallbackBookClient o-- ExternalBookClient : primary / fallback
+
+    AuditLogService <|.. SupabaseAuditLogService
+    SupabaseAuditLogService --> SupabaseClientProvider
+
+    DeadlineClock <|.. SystemDeadlineClock
+```
+
+### 2.3 全域 RWD 版型與時區顯示規範（`NFR-001`）
+
+- **前端版型分工**：
+  - `app/layouts/default.vue`：前台共用響應式版型（採用 `@nuxt/ui` v4 `UHeader`、`UContainer`、`UFooter` 與 Tailwind 斷點 `sm/md/lg`），手機版收合導覽列為抽屜選單，確保主要表單、卡片與按鈕無錯位遮擋。
+  - `app/layouts/admin.vue`：管理後台專屬版型，結合 `app/middleware/admin.ts` 前端路由守衛（僅改善 UX，實際存取控制一律以伺服器端 `requireAdmin` 為準），表格區塊於行動裝置支援水平捲動（`overflow-x-auto`）。
+- **時間顯示統一規範**：所有前後端傳輸一律使用 ISO-8601 UTC 字串，前端透過 `shared/utils/date.ts` 之 `formatTaipeiDateTime(isoUtc)` 統一以 `Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', hour12: false })` 呈現台灣時間。
 
 ---
 
 ## 3. 核心流程與演算法（Workflows and Algorithms）
 
-<!-- TODO: 下一階段補齊關鍵基礎設施流程與同資料夾循序圖 .mmd -->
+<!-- TODO: Commit 2 補齊圖片驗證、pg_cron 排程、外部 ISBN 查詢與請求守衛流程及循序圖 -->
 
-預計涵蓋之核心流程：
-1. 圖片上傳、大小檢查、`sharp` 實際解碼驗證與 Storage 寫入（`NFR-007`） — `TBD`
-2. `pg_cron` 每 30 秒批次掃描逾期未出貨與逾期未確認訂單之原子結轉（`BR-003`, `BR-005`） — `TBD`
-3. 外部 ISBN API 查詢、逾時處理與 Google Books / Open Library 降級策略（`FR-006`） — `TBD`
-4. 請求認證、已驗證狀態與管理員 RBAC 中介層管線（`FR-003`, `NFR-005`） — `TBD`
+`TBD`
 
 ---
 
 ## 4. 模組介面規格（Component Interfaces）
 
-<!-- TODO: 下一階段填寫共用上傳端點（server/api/uploads/）與各 Port TypeScript Interface 簽章 -->
+本節定義之 REST Endpoints、TypeScript Port Interfaces 與全域錯誤碼為**全系統 6 大業務模組的共用契約基準**。
 
 ### 4.1 共用 REST API Endpoints（`server/api/uploads/`）
 
 | Method | Path | 權限守衛 | Input | Output / 狀態碼 | 對應需求 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TBD` | `TBD` | `requireVerifiedUser` / `requireAuth` | `multipart/form-data` | `TBD` | `NFR-007` |
+| **`POST`** | `/api/uploads/images` | `listing_photo`：`requireVerifiedUser`<br>`dispute_evidence`：`requireAuth` | `multipart/form-data`：<br>- `file`: 單一圖片檔（≤ 5 MB，JPEG/PNG/WebP）<br>- `purpose`: `'listing_photo' \| 'dispute_evidence'` | **`201 Created`**：`UploadedImageDto`<br>**錯誤**：`400`, `401`, `403`, `413`, `422`, `500` | `NFR-007`, `FR-008`, `FR-017`, `FR-018` |
+| **`GET`** | `/api/uploads/signed-url` | `requireAuth`（並檢核為關聯訂單之買家／賣家或 `ADMIN`） | Query Params：<br>- `path`: Storage 物件路徑<br>- `disputeId`: 關聯爭議 UUID | **`200 OK`**：`{ signedUrl: string, expiresAt: string }`<br>**錯誤**：`400`, `401`, `403`, `404` | `FR-018`, `NFR-005` |
 
-### 4.2 跨模組 Port 介面與統一錯誤碼
+#### `POST /api/uploads/images` 回應 DTO 範例（`201 Created`）
 
-- **Port Interface 簽章**（`EmailGateway`, `ExternalBookClient`, `ImageValidator`, `AuditLogService`, `DeadlineClock`）：`TBD`
-- **全域錯誤碼對照表**：`TBD`
+```json
+{
+  "bucket": "listing-photos",
+  "path": "listing_photo/8c4f1d2e-.../a1b2c3d4-....webp",
+  "mimeType": "image/webp",
+  "sizeBytes": 428910,
+  "publicUrl": "https://<project>.supabase.co/storage/v1/object/public/listing-photos/listing_photo/..."
+}
+```
+
+> 若 `purpose === 'dispute_evidence'`，圖片存於私有桶 `dispute-evidence`，回應中 `publicUrl` 為 `null`，前端須透過 `GET /api/uploads/signed-url` 取得 300 秒效期簽章網址。
+
+### 4.2 跨模組 TypeScript Port 介面（供其餘 6 模組依賴注入）
+
+```ts
+// shared/types/auth.ts
+export type SystemRole = 'MEMBER' | 'ADMIN'
+
+export interface AuthContext {
+  userId: string
+  email: string
+  role: SystemRole
+  isEmailVerified: boolean
+  isActive: boolean
+}
+
+// server/modules/shared-infra/supabase.client.ts
+import type { H3Event } from 'h3'
+import type { SupabaseClient } from '@supabase/supabase-js'
+
+export interface SupabaseClientProvider {
+  /** 帶入當前請求使用者 JWT，受 PostgreSQL RLS 約束（一般讀取優先使用） */
+  getUserClient(event: H3Event): Promise<SupabaseClient>
+  /** 使用 service_role Key，繞過 RLS（僅限通過 Nitro Guard 之原子 RPC 與系統特權操作） */
+  getServiceRoleClient(): SupabaseClient
+}
+
+// server/modules/shared-infra/image-validator.adapter.ts
+export type AllowedImageFormat = 'jpeg' | 'png' | 'webp'
+
+export interface ValidatedImage {
+  format: AllowedImageFormat
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp'
+  sizeBytes: number
+  width: number
+  height: number
+  buffer: Buffer
+}
+
+export interface ImageValidator {
+  validateAndDecode(buffer: Buffer, declaredMime?: string): Promise<ValidatedImage>
+}
+
+// server/modules/shared-infra/storage.adapter.ts
+export type StorageBucket = 'listing-photos' | 'dispute-evidence'
+
+export interface StorageGateway {
+  uploadObject(params: {
+    bucket: StorageBucket
+    path: string
+    buffer: Buffer
+    contentType: string
+  }): Promise<{ path: string; publicUrl: string | null }>
+  createSignedUrl(bucket: StorageBucket, path: string, expiresInSec: number): Promise<{
+    signedUrl: string
+    expiresAt: string
+  }>
+  deleteObject(bucket: StorageBucket, path: string): Promise<void>
+}
+
+// server/modules/shared-infra/image-upload.service.ts
+export type UploadPurpose = 'listing_photo' | 'dispute_evidence'
+
+export interface UploadedImageDto {
+  bucket: StorageBucket
+  path: string
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp'
+  sizeBytes: number
+  publicUrl: string | null
+}
+
+// server/modules/shared-infra/email.gateway.ts
+export interface VerificationEmailPayload {
+  toEmail: string
+  nickname: string
+  verificationUrl: string
+  expiresAtIso: string
+}
+
+export interface EmailGateway {
+  sendVerificationEmail(payload: VerificationEmailPayload): Promise<void>
+}
+
+// server/modules/shared-infra/external-book.client.ts
+export interface ExternalBookMetadata {
+  isbn: string
+  title: string
+  author: string
+  publisher: string | null
+  coverUrl: string | null
+  source: 'GOOGLE_BOOKS' | 'OPEN_LIBRARY'
+}
+
+export interface ExternalBookClient {
+  /** 依 ISBN 查詢書目；查無資料或外部服務失敗時回傳 null，由呼叫端提示手動填寫 */
+  lookupByIsbn(isbn: string): Promise<ExternalBookMetadata | null>
+}
+
+// server/modules/shared-infra/audit-log.service.ts
+export type AuditActionType =
+  | 'USER_SUSPEND'
+  | 'USER_RESTORE'
+  | 'LISTING_FORCE_DELIST'
+  | 'DISPUTE_ADJUDICATE'
+  | 'DEADLINE_SETTING_UPDATE'
+  | 'RECIPIENT_PII_VIEW'
+
+export interface AuditLogInput {
+  operatorId: string
+  actionType: AuditActionType
+  targetEntity: 'USER' | 'LISTING' | 'ORDER' | 'DISPUTE' | 'SYSTEM_SETTING'
+  targetId: string
+  previousState: Record<string, unknown> | null
+  newState: Record<string, unknown> | null
+  note?: string | null
+}
+
+export interface AuditLogService {
+  record(entry: AuditLogInput): Promise<void>
+}
+
+// server/modules/shared-infra/deadline-clock.ts
+export interface DeadlineClock {
+  nowUtc(): Date
+  addHours(base: Date, hours: number): Date
+  /** 嚴格小於：now < deadline 為 true；now >= deadline（滿期限）即回傳 false */
+  isBeforeDeadline(now: Date, deadline: Date): boolean
+  formatTaipei(utcDate: Date): string
+}
+```
+
+### 4.3 全域統一錯誤格式與跨模組錯誤碼註冊表
+
+所有 `/api/*` 錯誤回應一律經由 `server/utils/http-error.ts` 之 `toHttpError()` 轉換為統一結構，**嚴禁外洩原始 SQL 錯誤訊息或堆疊資訊**：
+
+```json
+{
+  "error": {
+    "code": "DEADLINE_EXPIRED",
+    "message": "已超過操作期限，無法執行此操作",
+    "details": { "deadline": "2026-12-10T10:00:00.000Z" },
+    "requestId": "req_01JEV..."
+  }
+}
+```
+
+| 錯誤碼（`ErrorCode`） | HTTP Status | 適用情境 | 主要使用模組 |
+| :--- | :---: | :--- | :--- |
+| `UNAUTHORIZED` | `401` | 未登入、JWT 過期或無效 | 全模組 |
+| `FORBIDDEN` | `403` | 非管理員存取後台、非資源擁有者／訂單參與者操作 | 全模組 |
+| `ACCOUNT_SUSPENDED` | `403` | 帳號已被管理員停用（`isActive === false`），禁止執行操作 | `shared-infra`, `account`, `listing`, `order` |
+| `EMAIL_NOT_VERIFIED` | `403` | 尚未完成註冊 Email 驗證，禁止建立刊登、上架或下單（`FR-003`） | `shared-infra`, `listing`, `order` |
+| `VALIDATION_ERROR` | `400` | Zod Schema 檢核失敗（欄位缺失、字數／價格／期限範圍不符） | 全模組 |
+| `NOT_FOUND` | `404` | 指定之書目、刊登、訂單、爭議或使用者不存在 | 全模組 |
+| `CONFLICT` | `409` | Email 重複註冊、重複評價、有未結訂單／爭議不可刪帳 | `account`, `after-sales` |
+| `LISTING_ALREADY_ORDERED` | `409` | 並發下單競爭失敗，回應「此刊登已被下單，無法購買」（`FR-012`, `NFR-003`） | `order` |
+| `INVALID_STATE_TRANSITION` | `409` | 違反訂單 6 狀態機或刊登狀態轉移規則（`NFR-002`） | `order`, `listing`, `after-sales` |
+| `DEADLINE_EXPIRED` | `422` | 系統收到請求時間 `now >= deadline`（出貨／確認／爭議／評價已滿期限） | `order`, `after-sales` |
+| `IMAGE_TOO_LARGE` | `413` | 上傳圖片超過單張 5 MB 上限（`NFR-007`） | `shared-infra` |
+| `IMAGE_UNSUPPORTED_FORMAT` | `422` | `sharp` 解碼後真實格式非 JPEG / PNG / WebP（`NFR-007`） | `shared-infra` |
+| `IMAGE_CORRUPTED` | `422` | 檔案無法正常解讀為有效圖片或影像資料損毀（`NFR-007`） | `shared-infra` |
+| `EXTERNAL_SERVICE_UNAVAILABLE` | `503` | 寄信服務暫時失敗等外部非預期錯誤 | `shared-infra` |
+| `INTERNAL_ERROR` | `500` | 未預期系統例外（僅記伺服器 Log，對外回傳通用訊息） | 全模組 |
 
 ---
 
 ## 5. 安全與存取控制設計（Component & Interface Secure Design）
 
-<!-- TODO: 下一階段補充 Supabase User Client vs Service Role Client 分流規則、Service Role Key 隔離、Storage Bucket 存取政策、外部 API 金鑰管理與防偽造圖片檔機制 -->
+<!-- TODO: Commit 3 補齊環境變數隔離、雙 Client 規則、Storage Bucket 權限與圖片防偽防護 -->
 
-- **金鑰、Client 分層與環境變數隔離**：`TBD`
-- **Storage Bucket 權限策略**：`TBD`
-- **其他非適用法規資安條款**：醫療器材資安條款標註 `N/A`
+`TBD`
 
 ---
 
 ## 6. 資料模型與持久化設計（Data Schema & Persistence）
 
-<!-- TODO: 下一階段填寫 audit_logs 表結構（僅允許 INSERT 與 ADMIN SELECT）、pg_cron 註冊腳本、ALTER DEFAULT PRIVILEGES 與 RPC REVOKE EXECUTE FROM PUBLIC/anon/authenticated 基準 Migration -->
+<!-- TODO: Commit 3 補齊 0001_baseline_security.sql、0002_audit_logs.sql、0003_cron_expiry.sql -->
 
-- **共用資料表、權限撤銷（`REVOKE EXECUTE`）與 `pg_cron` 排程 SQL**：`TBD`
+`TBD`
 
 ---
 
 ## 7. 需求追溯矩陣（Software Requirements Mapping）
 
-| 需求編號 | 負責元件／介面 | 驗證方式／備註 |
-| :--- | :--- | :--- |
-| `NFR-001` | `TBD` | `TBD` |
-| `NFR-004` | `TBD` | `TBD` |
-| `NFR-005` | `TBD` | `TBD` |
-| `NFR-006` | `TBD` | `TBD` |
-| `NFR-007` | `TBD` | `TBD` |
-| `NFR-010` | `TBD` | `TBD` |
-| `BR-003` | `TBD` | `TBD` |
-| `BR-005` | `TBD` | `TBD` |
-| `FR-003` | `TBD` | `TBD` |
-| `FR-006` | `TBD` | `TBD` |
+<!-- TODO: Commit 3 補齊完整追溯矩陣 -->
+
+`TBD`
 
 ---
 
 ## 8. 單元測試規劃（Unit Test Plan）
 
-<!-- TODO: 下一階段補齊 tests/unit/shared-infra/*.spec.ts 測試案例（重點：sharp 拒絕偽造副檔名/超 5MB/損毀圖檔、DeadlineClock 邊界判定；銜接 HW5 Part B） -->
+<!-- TODO: Commit 3 補齊 UT-INF-01 ~ UT-INF-14 測試案例 -->
 
-| 測試編號 | 目標元件 | 測試情境 | 預期結果 |
-| :--- | :--- | :--- | :--- |
-| `UT-INF-01` | `TBD` | `TBD` | `TBD` |
+`TBD`
