@@ -58,8 +58,8 @@
 | **`ServerGuards`** | `server/utils/guards.ts` | 提供 `resolveAuthContext`、`requireAuth`（含停用帳號檢查）、`requireVerifiedUser` 與 `requireAdmin`，統一回傳強型別 `AuthContext` 或拋出標準 `AppError` | `SupabaseClientProvider`, `AppError` |
 | **`AppError` / `toHttpError`** | `shared/constants/error-codes.ts`, `server/utils/http-error.ts` | 定義跨模組領域錯誤類別與統一 HTTP 錯誤轉換器（屏蔽資料庫堆疊與內部例外，附加 `requestId`） | Nitro `createError`, Zod |
 | **`ImageValidator` / `SharpImageValidator`** | `server/modules/shared-infra/image-validator.adapter.ts` | 先驗證檔案位元組 `≤ 5 MB`，再透過 `sharp` 實際解碼影像並比對真實格式白名單（`jpeg`/`png`/`webp`），阻擋偽造副檔名或損毀檔 | `sharp` |
-| **`StorageGateway` / `SupabaseStorageAdapter`** | `server/modules/shared-infra/storage.adapter.ts` | 封裝 Supabase Storage 上傳、刪除與私有桶短效簽章 URL（300 秒）簽發 | `SupabaseClientProvider` |
-| **`ImageUploadService`** | `server/modules/shared-infra/image-upload.service.ts` | 組合 `ImageValidator` 與 `StorageGateway`，依用途（`listing_photo` / `dispute_evidence`）分流至公開或私有 Bucket 並生成 UUID 物件路徑 | `ImageValidator`, `StorageGateway`, `AppError` |
+| **`StorageGateway` / `SupabaseStorageAdapter`** | `server/modules/shared-infra/storage.adapter.ts` | 封裝 Supabase Storage 上傳、物件存在性查驗（`exists()`）、刪除與私有桶短效簽章 URL（300 秒）簽發 | `SupabaseClientProvider` |
+| **`ImageUploadService`** | `server/modules/shared-infra/image-upload.service.ts` | 組合 `ImageValidator` 與 `StorageGateway`，依用途（`listing_photo` / `dispute_evidence`）分流至公開或私有 Bucket、生成 UUID 路徑，並提供兩階段上傳之路徑擁有權與存在性查驗（`verifyOwnedImages()`） | `ImageValidator`, `StorageGateway`, `AppError` |
 | **`EmailGateway` / `ResendEmailAdapter` / `NodemailerEmailAdapter`** | `server/modules/shared-infra/email.gateway.ts` | 封裝註冊 Email 驗證信寄送（`FR-003`），預設走 Resend，支援透過環境變數無痛切換至 Nodemailer SMTP | `resend`, `nodemailer` |
 | **`ExternalBookClient` / `GoogleBooksAdapter` / `OpenLibraryAdapter` / `FallbackBookClient`** | `server/modules/shared-infra/external-book.client.ts` | 封裝 ISBN 外部書目查詢（`FR-006`），以組合器實現 Google Books 優先、逾時或查無自動降級 Open Library，兩者皆無時回傳 `null` | Nitro `$fetch` |
 | **`AuditLogService` / `SupabaseAuditLogService`** | `server/modules/shared-infra/audit-log.service.ts` | 使用 `service_role` 將後台管理異動與收件個資查閱寫入永久不可變之 `public.audit_logs`（`NFR-006`, `NFR-009`） | `SupabaseClientProvider` |
@@ -122,6 +122,7 @@ classDiagram
     class StorageGateway {
         <<interface>>
         +uploadObject(bucket, path, buffer, contentType) StorageUploadResult
+        +exists(bucket, path) Boolean
         +createSignedUrl(bucket, path, expiresInSec) SignedUrlResult
         +deleteObject(bucket, path) void
     }
@@ -129,14 +130,22 @@ classDiagram
     class SupabaseStorageAdapter {
         -SupabaseClientProvider clientProvider
         +uploadObject(bucket, path, buffer, contentType) StorageUploadResult
+        +exists(bucket, path) Boolean
         +createSignedUrl(bucket, path, expiresInSec) SignedUrlResult
         +deleteObject(bucket, path) void
+    }
+
+    class VerifiedImageRef {
+        +StorageBucket bucket
+        +String path
+        +String publicUrl
     }
 
     class ImageUploadService {
         -ImageValidator validator
         -StorageGateway storage
         +uploadImage(actorId, purpose, file) UploadedImageDto
+        +verifyOwnedImages(actorId, purpose, paths) VerifiedImageRef[]
         +getEvidenceSignedUrl(actor, path, disputeId) SignedUrlResult
     }
 
@@ -214,6 +223,7 @@ classDiagram
     SupabaseStorageAdapter --> SupabaseClientProvider
     ImageUploadService --> ImageValidator
     ImageUploadService --> StorageGateway
+    ImageUploadService ..> VerifiedImageRef : returns
     ImageUploadService ..> AppError : throws
 
     EmailGateway <|.. ResendEmailAdapter
@@ -298,7 +308,16 @@ sequenceDiagram
 1. **解碼前大小閘門**：先檢查 `buffer.byteLength > 0` 且 `buffer.byteLength <= 5 * 1024 * 1024`（5 MB）；超限立即回 `413 IMAGE_TOO_LARGE`，避免惡意大檔造成記憶體耗盡（OOM）。
 2. **真實格式檢查**：以 `sharp(buffer, { failOn: 'error', limitInputPixels: 268_402_689 })` 讀取 `metadata()`；不信任瀏覽器提供的檔名或 `Content-Type`，嚴格檢查 `metadata.format` 是否屬於 `{'jpeg', 'png', 'webp'}`，否則回 `422 IMAGE_UNSUPPORTED_FORMAT`。
 3. **完整像素解碼檢核**：執行 `await sharp(buffer, { failOn: 'error' }).stats()` 強迫 libvips 實際解碼整張影像；凡截斷、毀損或內含異常區塊者，捕捉例外並回 `422 IMAGE_CORRUPTED`。
-4. **路徑正規化與分桶**：忽略原始檔名，由伺服器產生 `<purpose>/<actorId>/<crypto.randomUUID()>.<ext>` 路徑；`listing_photo` 寫入公開讀桶 `listing-photos`，`dispute_evidence` 寫入私有桶 `dispute-evidence`。
+4. **路徑正規化與分桶**：忽略原始檔名，由伺服器產生 `<purpose>/<actorId>/<crypto.randomUUID()>.<ext>` 路徑（副檔名統一正規化：`jpeg → jpg`、`png → png`、`webp → webp`）；`listing_photo` 寫入公開讀桶 `listing-photos`，`dispute_evidence` 寫入私有桶 `dispute-evidence`。
+
+#### 兩階段上傳路徑擁有權與存在性查驗演算法（供 `Listing` / `After-Sales` 呼叫）
+當業務模組於兩階段上傳的第二階段（例如 `Listing` 送出建立／編輯／重新上架之 `photoPaths`，或 `After-Sales` 送出爭議證據路徑）呼叫 `ImageUploadService.verifyOwnedImages({ actorId, purpose, paths })` 時，依序執行以下檢核：
+1. **非空與去重檢核**：確認 `paths` 至少 1 筆且不含重複路徑，違者拋出 `400 VALIDATION_ERROR`。
+2. **嚴格格式與擁有權檢核（防路徑穿越與 IDOR）**：
+   - 逐筆以正規表示式 `^(listing_photo|dispute_evidence)/([0-9a-f-]{36})/[0-9a-f-]{36}\.(jpg|png|webp)$` 檢核，嚴格禁止 `..`、前導 `/` 或查詢字串；格式不符拋出 `400 VALIDATION_ERROR`。
+   - 驗證擷取出的前綴 `<purpose>` 與 `<ownerId>` 必須**完全等於**呼叫端傳入之 `purpose` 與 `actorId`；若意圖引用他人已上傳照片或跨用途混用（例如拿 `dispute_evidence` 充當刊登照），一律拋出 `403 FORBIDDEN`。
+3. **Storage 存在性查驗**：依 `purpose` 對應目標 Bucket（`listing_photo` → `listing-photos`、`dispute_evidence` → `dispute-evidence`），透過 `Promise.all` 並行呼叫 `StorageGateway.exists(bucket, path)`（底層以 `service_role` 呼叫 `supabase.storage.from(bucket).exists(path)` 僅讀 metadata、不下載檔本體）；任一物件不存在即拋出 `422 IMAGE_NOT_FOUND`。
+4. **回傳權威參考**：全數通過後回傳 `VerifiedImageRef[]`，對 `listing-photos` 由伺服器端依 `NUXT_PUBLIC_SUPABASE_URL` 組裝權威 `publicUrl`，業務模組無須信任前端傳來之 URL。
 
 ---
 
@@ -439,6 +458,8 @@ export interface StorageGateway {
     buffer: Buffer
     contentType: string
   }): Promise<{ path: string; publicUrl: string | null }>
+  /** 以 metadata 檢查物件是否仍存在於指定 Bucket（不下載檔案本體） */
+  exists(bucket: StorageBucket, path: string): Promise<boolean>
   createSignedUrl(bucket: StorageBucket, path: string, expiresInSec: number): Promise<{
     signedUrl: string
     expiresAt: string
@@ -455,6 +476,31 @@ export interface UploadedImageDto {
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp'
   sizeBytes: number
   publicUrl: string | null
+}
+
+export interface VerifiedImageRef {
+  bucket: StorageBucket
+  path: string
+  publicUrl: string | null
+}
+
+export interface ImageUploadService {
+  uploadImage(
+    actorId: string,
+    purpose: UploadPurpose,
+    file: { buffer: Buffer; declaredMime?: string },
+  ): Promise<UploadedImageDto>
+  /** 查驗兩階段上傳之 paths 皆符合格式、歸屬 actorId 且仍存在於對應 Bucket */
+  verifyOwnedImages(params: {
+    actorId: string
+    purpose: UploadPurpose
+    paths: string[]
+  }): Promise<VerifiedImageRef[]>
+  getEvidenceSignedUrl(
+    actor: AuthContext,
+    path: string,
+    disputeId: string,
+  ): Promise<{ signedUrl: string; expiresAt: string }>
 }
 
 // server/modules/shared-infra/email.gateway.ts
@@ -547,6 +593,7 @@ export interface DeadlineClock {
 | `IMAGE_TOO_LARGE` | `413` | 上傳圖片超過單張 5 MB 上限（`NFR-007`） | `shared-infra` |
 | `IMAGE_UNSUPPORTED_FORMAT` | `422` | `sharp` 解碼後真實格式非 JPEG / PNG / WebP（`NFR-007`） | `shared-infra` |
 | `IMAGE_CORRUPTED` | `422` | 檔案無法正常解讀為有效圖片或影像資料損毀（`NFR-007`） | `shared-infra` |
+| `IMAGE_NOT_FOUND` | `422` | 兩階段送出之圖片路徑已不存在於對應 Storage Bucket（可能已刪除或為偽造路徑） | `shared-infra`, `listing`, `after-sales` |
 | `EXTERNAL_SERVICE_UNAVAILABLE` | `503` | 寄信服務暫時失敗等外部非預期錯誤 | `shared-infra` |
 | `INTERNAL_ERROR` | `500` | 未預期系統例外（僅記伺服器 Log，對外回傳通用訊息） | 全模組 |
 
@@ -582,6 +629,7 @@ export interface DeadlineClock {
 - **解碼前大小攔截**：於呼叫 `sharp` 前先行檢核 `byteLength ≤ 5 MB`，並設定 `limitInputPixels` 防止解壓縮炸彈（Image Bomb）。
 - **UUID 路徑防穿越**：完全捨棄使用者原始檔名，避免路徑穿越（`../`）、特殊字元注入或覆蓋他人檔案。
 - **格式白名單與真實解碼**：僅接受經 `sharp` 解碼確認之 `jpeg`、`png`、`webp`；SVG（含 XSS 風險）、GIF、偽造副檔名純文字檔與截斷損毀檔一律拒絕並回傳明確錯誤碼與原因。
+- **兩階段上傳 IDOR 與路徑穿越防護**：業務模組接收前端送出之 `photoPaths` 時，強制經 `ImageUploadService.verifyOwnedImages()` 驗證嚴格路徑格式（防 `../`）、`actorId` 擁有權前綴、`purpose` 桶隔離與 `StorageGateway.exists()` 存在性，杜絕偽造路徑與盜用他人已上傳照片。
 
 ### 5.5 非適用標準聲明
 
@@ -777,9 +825,9 @@ SELECT cron.schedule(
 | :--- | :--- | :--- |
 | **`NFR-001`** | `app/layouts/default.vue`, `app/layouts/admin.vue`, `shared/utils/date.ts` (`formatTaipeiDateTime`) | 專題展示手機與電腦 RWD 檢視＋`UT-INF-09` |
 | **`NFR-004`** | `NuxtSupabaseClientProvider`, `ServerGuards.resolveAuthContext`（GoTrue bcrypt cost = 10） | `UT-INF-11`＋抽查 `auth.users.encrypted_password` 前綴 |
-| **`NFR-005`** | `ServerGuards`（`requireAuth`, `requireVerifiedUser`, `requireAdmin`）、`0001_baseline_security.sql`（`is_admin()`, `REVOKE EXECUTE`） | `UT-INF-11`～`UT-INF-13`＋前端直呼 RPC 被拒整合測試 |
+| **`NFR-005`** | `ServerGuards`（`requireAuth`, `requireVerifiedUser`, `requireAdmin`）、`ImageUploadService.verifyOwnedImages`、`0001_baseline_security.sql`（`is_admin()`, `REVOKE EXECUTE`） | `UT-INF-11`～`UT-INF-13`, `UT-INF-15`～`UT-INF-16`＋前端直呼 RPC 被拒整合測試 |
 | **`NFR-006`** | `SupabaseAuditLogService`, `0002_audit_logs.sql`（`audit_logs` + `trg_audit_logs_immutable` + ADMIN RLS） | `UT-INF-14`＋資料庫 `UPDATE`/`DELETE` 遭 Trigger 拒絕測試 |
-| **`NFR-007`** | `POST /api/uploads/images`, `ImageUploadService`, `SharpImageValidator`, `SupabaseStorageAdapter` | `UT-INF-01`～`UT-INF-06` |
+| **`NFR-007`** | `POST /api/uploads/images`, `ImageUploadService`（含 `verifyOwnedImages` 支援 `FR-008` 刊登照片查驗）, `SharpImageValidator`, `SupabaseStorageAdapter` | `UT-INF-01`～`UT-INF-06`, `UT-INF-15`～`UT-INF-16` |
 | **`NFR-010`** | `nuxt.config.ts`, `InfraContainer`, `AppError`, `toHttpError`, `shared/` 契約 | 專案建置檢查＋`UT-INF-14` |
 | **`BR-003`** | `DeadlineClock.isBeforeDeadline`, `0003_cron_expiry.sql`（逾出貨自動取消與刊登轉 `INACTIVE`） | `UT-INF-07`～`UT-INF-08`＋`process_expired_orders()` 整合測試 |
 | **`BR-005`** | `DeadlineClock.isBeforeDeadline`, `0003_cron_expiry.sql`（逾確認自動完成與寫入 `review_deadline`） | `UT-INF-07`～`UT-INF-08`＋`process_expired_orders()` 整合測試 |
@@ -808,3 +856,5 @@ SELECT cron.schedule(
 | **`UT-INF-12`** | `ServerGuards` | 未驗證 Email 帳號（`isEmailVerified: false`）呼叫 `requireVerifiedUser` | 拋出 `AppError(403, 'EMAIL_NOT_VERIFIED')` |
 | **`UT-INF-13`** | `ServerGuards` | 一般會員（`role: 'MEMBER'`）呼叫 `requireAdmin` | 拋出 `AppError(403, 'FORBIDDEN')` |
 | **`UT-INF-14`** | `toHttpError` & `SupabaseAuditLogService` | 傳入未知原生 `Error` 測試錯誤遮蔽；呼叫 `AuditLogService.record()` 驗證透過 `service_role` 寫入必要 6 欄位 | `toHttpError` 回傳 `500 INTERNAL_ERROR` 且不洩漏內部堆疊；`record()` 寫入完整稽核欄位 |
+| **`UT-INF-15`** | `ImageUploadService` | 呼叫 `verifyOwnedImages`：傳入屬於 `actorId` 且存在的 1～5 筆 `listing_photo` 路徑；以及空陣列、重複路徑或含 `../` 路徑穿越 | 合法路徑回傳對應 `VerifiedImageRef[]` 與權威 `publicUrl`；空陣列、重複或非法路徑格式拋出 `AppError(400, 'VALIDATION_ERROR')` |
+| **`UT-INF-16`** | `ImageUploadService` | 呼叫 `verifyOwnedImages`：傳入他人 `actorId` 路徑、跨 `purpose` 路徑（如 `dispute_evidence/...`），或 `StorageGateway.exists()` 回傳 `false` 的不存在路徑 | 他人路徑或跨用途拋出 `AppError(403, 'FORBIDDEN')`；物件不存在拋出 `AppError(422, 'IMAGE_NOT_FOUND')` |

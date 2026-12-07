@@ -49,6 +49,7 @@ classDiagram
     class StorageGateway {
         <<interface>>
         +uploadObject(bucket, path, buffer, contentType) StorageUploadResult
+        +exists(bucket, path) Boolean
         +createSignedUrl(bucket, path, expiresInSec) SignedUrlResult
         +deleteObject(bucket, path) void
     }
@@ -56,14 +57,22 @@ classDiagram
     class SupabaseStorageAdapter {
         -SupabaseClientProvider clientProvider
         +uploadObject(bucket, path, buffer, contentType) StorageUploadResult
+        +exists(bucket, path) Boolean
         +createSignedUrl(bucket, path, expiresInSec) SignedUrlResult
         +deleteObject(bucket, path) void
+    }
+
+    class VerifiedImageRef {
+        +StorageBucket bucket
+        +String path
+        +String publicUrl
     }
 
     class ImageUploadService {
         -ImageValidator validator
         -StorageGateway storage
         +uploadImage(actorId, purpose, file) UploadedImageDto
+        +verifyOwnedImages(actorId, purpose, paths) VerifiedImageRef[]
         +getEvidenceSignedUrl(actor, path, disputeId) SignedUrlResult
     }
 
@@ -141,6 +150,7 @@ classDiagram
     SupabaseStorageAdapter --> SupabaseClientProvider
     ImageUploadService --> ImageValidator
     ImageUploadService --> StorageGateway
+    ImageUploadService ..> VerifiedImageRef : returns
     ImageUploadService ..> AppError : throws
 
     EmailGateway <|.. ResendEmailAdapter
