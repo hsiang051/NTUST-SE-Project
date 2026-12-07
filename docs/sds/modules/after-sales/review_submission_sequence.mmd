@@ -1,0 +1,52 @@
+sequenceDiagram
+    autonumber
+    actor Reviewer as 買家或賣家
+    participant API as Nitro API (POST /api/reviews)
+    participant Guard as ServerGuards (requireAuth)
+    participant Svc as ReviewService
+    participant OrderSvc as OrderService
+    participant Clock as DeadlineClock
+    participant Repo as SupabaseAfterSalesRepository
+    participant PG as PostgreSQL (submit_review_atomic RPC)
+
+    Reviewer->>API: POST /api/reviews (orderId, rating 1..5 整數, comment <= 500 字)
+    API->>Guard: requireAuth(event)
+    Guard-->>API: AuthContext (isActive=true)
+    API->>API: 驗證 CreateReviewSchema (.strict())
+    API->>Svc: submitReview(actor, input)
+    Svc->>OrderSvc: getOrderContextForAfterSales(orderId)
+    OrderSvc-->>Svc: OrderAfterSalesContext (buyerId, sellerId, status, reviewDeadline)
+    Svc->>Svc: AfterSalesPolicy.assertCanSubmitReview(actorId, orderCtx, nowUtc, clock)
+
+    alt 非該筆訂單買賣雙方
+        Svc-->>API: AppError(403, 'FORBIDDEN')
+        API-->>Reviewer: 403 僅限訂單參與者評價
+    else 訂單狀態非 COMPLETED（含 CANCELLED／DISPUTED）
+        Svc-->>API: AppError(409, 'INVALID_STATE_TRANSITION')
+        API-->>Reviewer: 409 僅已完成訂單可評價（已取消不可評 BR-009）
+    else nowUtc >= orderCtx.reviewDeadline（滿評價期限）
+        Clock-->>Svc: isBeforeDeadline -> false
+        Svc-->>API: AppError(422, 'DEADLINE_EXPIRED')
+        API-->>Reviewer: 422 已超過評價期限，拒絕評價
+    else 符合評價條件
+        Svc->>Repo: submitReviewAtomic(orderId, reviewerId, revieweeId, rating, comment)
+        Note over Repo,PG: service_role 呼叫 RPC（REVOKE EXECUTE 封鎖前端直呼）
+        Repo->>PG: RPC submit_review_atomic(...)
+        PG->>PG: BEGIN TRANSACTION
+        PG->>PG: SELECT * FROM public.orders WHERE id = p_order_id FOR UPDATE (複驗 COMPLETED 與 NOW() < review_deadline)
+        PG->>PG: SELECT id FROM public.users WHERE id = p_reviewee_id FOR UPDATE (序列化重算平均評價)
+        PG->>PG: INSERT INTO public.reviews (UNIQUE(order_id, reviewer_id) 防重複提交)
+        alt 同一方重複評價 (unique_violation 23505)
+            PG-->>Repo: RAISE 'CONFLICT:ALREADY_REVIEWED'
+            Repo-->>Svc: AppError(409, 'CONFLICT')
+            Svc-->>API: 409 每方每筆訂單僅限評價一次
+        else 寫入成功，原子重算算術平均（四捨五入至小數一位）
+            PG->>PG: SELECT ROUND(AVG(rating)::numeric, 1) FROM public.reviews WHERE reviewee_id = p_reviewee_id
+            PG->>PG: UPDATE public.users SET average_rating = v_avg_rating, updated_at = NOW() WHERE id = p_reviewee_id
+            PG->>PG: COMMIT
+            PG-->>Repo: ReviewDto + updatedAverageRating
+            Repo-->>Svc: ReviewDto
+            Svc-->>API: 201 Created (評價送出即公開，且不可修改或刪除)
+            API-->>Reviewer: 201 Created
+        end
+    end

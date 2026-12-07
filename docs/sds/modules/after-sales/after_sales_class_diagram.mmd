@@ -1,0 +1,169 @@
+classDiagram
+    direction TB
+
+    class DisputeRuling {
+        <<enumeration>>
+        PENDING
+        BUYER_FAVORED
+        SELLER_FAVORED
+    }
+
+    class DisputeReason {
+        <<enumeration>>
+        CONDITION_MISMATCH
+    }
+
+    class Dispute {
+        +UUID id
+        +UUID orderId
+        +UUID initiatorId
+        +DisputeReason reason
+        +String buyerDescription
+        +String[] buyerEvidencePaths
+        +String sellerResponse
+        +String[] sellerEvidencePaths
+        +DisputeRuling ruling
+        +UUID ruledByAdminId
+        +String adjudicationNote
+        +DateTime ruledAt
+        +DateTime createdAt
+        +DateTime updatedAt
+    }
+
+    class Review {
+        +UUID id
+        +UUID orderId
+        +UUID reviewerId
+        +UUID revieweeId
+        +String reviewerNickname
+        +Integer rating
+        +String comment
+        +DateTime createdAt
+    }
+
+    class EvidenceAssetDto {
+        +String path
+        +String signedUrl
+        +String expiresAt
+    }
+
+    class AfterSalesPolicy {
+        +assertCanRaiseDispute(actorId, orderCtx, now, clock) void
+        +assertCanSellerRespond(actorId, orderCtx, dispute) void
+        +assertCanViewDispute(actor, orderCtx) void
+        +assertCanAdjudicate(actor, dispute) void
+        +assertCanSubmitReview(actorId, orderCtx, now, clock) UUID
+        +calculateRoundedAverageRating(ratings) Number
+    }
+
+    class DisputeService {
+        -AfterSalesRepository repo
+        -AfterSalesPolicy policy
+        -OrderService orderService
+        -OrderStateMachine orderStateMachine
+        -ImageUploadService imageUploadService
+        -DeadlineClock clock
+        +raiseDispute(actor, input) DisputeDetailDto
+        +submitSellerResponse(actor, disputeId, input) DisputeDetailDto
+        +getDisputeById(actor, event, disputeId) DisputeDetailDto
+        +getDisputeByOrderId(actor, event, orderId) DisputeDetailDto
+        +adjudicateDispute(adminActor, disputeId, input) DisputeDetailDto
+        +authorizeEvidenceAccess(actor, disputeId, path) Boolean
+        +hasOpenDisputesForUser(userId) Boolean
+    }
+
+    class ReviewService {
+        -AfterSalesRepository repo
+        -AfterSalesPolicy policy
+        -OrderService orderService
+        -DeadlineClock clock
+        +submitReview(actor, input) ReviewDto
+        +listReviewsForOrder(actor, event, orderId) ReviewDto[]
+        +listReviewsForUser(event, userId, query) ReviewListDto
+    }
+
+    class AfterSalesRepository {
+        <<interface>>
+        +createDisputeAtomic(params) DisputeRow
+        +respondDisputeAtomic(params) DisputeRow
+        +adjudicateDisputeAtomic(params) DisputeRow
+        +findDisputeById(client, disputeId) DisputeRow
+        +findDisputeByOrderId(client, orderId) DisputeRow
+        +findDisputeForAuthCheck(disputeId) DisputeAuthContext
+        +hasOpenDisputesForUser(userId) Boolean
+        +submitReviewAtomic(params) SubmitReviewResult
+        +findReviewsByOrderId(client, orderId) ReviewViewRow[]
+        +findReviewsByReviewee(client, userId, query) ReviewListResult
+    }
+
+    class SupabaseAfterSalesRepository {
+        -SupabaseClientProvider clientProvider
+        +createDisputeAtomic(params) DisputeRow
+        +respondDisputeAtomic(params) DisputeRow
+        +adjudicateDisputeAtomic(params) DisputeRow
+        +findDisputeById(client, disputeId) DisputeRow
+        +findDisputeByOrderId(client, orderId) DisputeRow
+        +findDisputeForAuthCheck(disputeId) DisputeAuthContext
+        +hasOpenDisputesForUser(userId) Boolean
+        +submitReviewAtomic(params) SubmitReviewResult
+        +findReviewsByOrderId(client, orderId) ReviewViewRow[]
+        +findReviewsByReviewee(client, userId, query) ReviewListResult
+    }
+
+    class OrderService {
+        <<interface>>
+        +getOrderContextForAfterSales(orderId) OrderAfterSalesContext
+    }
+
+    class OrderStateMachine {
+        +assertTransition(from, event) OrderStatus
+    }
+
+    class ImageUploadService {
+        <<interface>>
+        +verifyOwnedImages(params) VerifiedImageRef[]
+        +getEvidenceSignedUrl(actor, path, disputeId) SignedUrlResult
+    }
+
+    class DeadlineClock {
+        <<interface>>
+        +nowUtc() Date
+        +isBeforeDeadline(now, deadline) Boolean
+    }
+
+    class AuditLogService {
+        <<interface>>
+        +record(entry) void
+    }
+
+    class SupabaseClientProvider {
+        <<interface>>
+        +getUserClient(event) SupabaseClient
+        +getServiceRoleClient() SupabaseClient
+    }
+
+    class AppError {
+        +ErrorCode code
+        +Integer httpStatus
+        +String message
+    }
+
+    AfterSalesRepository <|.. SupabaseAfterSalesRepository
+    SupabaseAfterSalesRepository --> SupabaseClientProvider
+    DisputeService --> AfterSalesRepository
+    DisputeService --> AfterSalesPolicy
+    DisputeService --> OrderService
+    DisputeService --> OrderStateMachine
+    DisputeService --> ImageUploadService
+    DisputeService --> DeadlineClock
+    DisputeService ..> AuditLogService : atomic RPC audit
+    DisputeService ..> AppError : throws
+    ReviewService --> AfterSalesRepository
+    ReviewService --> AfterSalesPolicy
+    ReviewService --> OrderService
+    ReviewService --> DeadlineClock
+    ReviewService ..> AppError : throws
+    AfterSalesPolicy ..> DeadlineClock : uses
+    Dispute --> DisputeRuling
+    Dispute --> DisputeReason
+    Dispute o-- EvidenceAssetDto

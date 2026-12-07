@@ -1,0 +1,55 @@
+sequenceDiagram
+    autonumber
+    actor Buyer as 買家
+    actor Seller as 賣家
+    actor Admin as 管理員
+    participant API as Nitro API (/api/disputes & /api/admin/disputes)
+    participant ImgSvc as ImageUploadService (shared-infra)
+    participant Svc as DisputeService
+    participant OrderSvc as OrderService
+    participant Clock as DeadlineClock
+    participant PG as PostgreSQL (Dispute RPCs)
+
+    Note over Buyer,PG: 【階段一：買家於待確認收貨期間提出書況不符爭議（FR-017, BR-006, NFR-007）】
+    Buyer->>ImgSvc: POST /api/uploads/images (purpose='dispute_evidence', sharp 解碼存私有桶)
+    ImgSvc-->>Buyer: 201 UploadedImageDto (path)
+    Buyer->>API: POST /api/disputes (orderId, reason='CONDITION_MISMATCH', description, buyerEvidencePaths[>=1])
+    API->>Svc: raiseDispute(buyerActor, input)
+    Svc->>OrderSvc: getOrderContextForAfterSales(orderId)
+    OrderSvc-->>Svc: OrderAfterSalesContext (PENDING_CONFIRMATION, confirmDeadline)
+    Svc->>Svc: OrderStateMachine.assertTransition(status, 'RAISE_DISPUTE')
+    Svc->>Clock: isBeforeDeadline(nowUtc, confirmDeadline) -> true (滿期限回 422 DEADLINE_EXPIRED)
+    Svc->>ImgSvc: verifyOwnedImages(buyerId, 'dispute_evidence', buyerEvidencePaths)
+    ImgSvc-->>Svc: VerifiedImageRef[]
+    Svc->>PG: RPC create_dispute_atomic(buyerId, orderId, description, paths) (service_role)
+    PG->>PG: FOR UPDATE 鎖定訂單，複驗 PENDING_CONFIRMATION 與 NOW() < confirm_deadline
+    PG->>PG: INSERT public.disputes (ruling='PENDING') & UPDATE orders.status='DISPUTED'
+    PG-->>Svc: DisputeDetailDto (暫停 pg_cron 自動完成；對賣家隱藏買家收件個資 BR-011)
+    Svc-->>API: 201 Created
+
+    Note over Seller,PG: 【階段二：賣家提交照片與外部對話截圖回應及雙方查閱證據（FR-018, BR-007）】
+    Seller->>ImgSvc: POST /api/uploads/images (purpose='dispute_evidence', 照片／外部對話截圖)
+    ImgSvc-->>Seller: 201 UploadedImageDto (path)
+    Seller->>API: POST /api/disputes/:id/respond (response, sellerEvidencePaths)
+    API->>Svc: submitSellerResponse(sellerActor, disputeId, input)
+    Svc->>ImgSvc: verifyOwnedImages(sellerId, 'dispute_evidence', sellerEvidencePaths)
+    Svc->>PG: RPC respond_dispute_atomic(sellerId, disputeId, response, paths) (service_role)
+    PG-->>API: 200 OK (買賣雙方與管理員可透過 /api/uploads/signed-url 取得 300 秒簽章 URL 檢視)
+
+    Note over Admin,PG: 【階段三：管理員二元裁決原子更新與稽核紀錄（FR-018, FR-023, BR-008, NFR-006）】
+    Admin->>API: POST /api/admin/disputes/:id/adjudicate (ruling, note) [requireAdmin]
+    API->>Svc: adjudicateDispute(adminActor, disputeId, input)
+    Svc->>PG: RPC adjudicate_dispute_atomic(adminId, disputeId, ruling, note) (service_role)
+    PG->>PG: FOR UPDATE 鎖定 disputes、orders、listings，確認 ruling='PENDING' 與 orders.status='DISPUTED'
+    alt 裁決結果 == BUYER_FAVORED（買家有理）
+        PG->>PG: orders.status='CANCELLED', listings.status='INACTIVE' (BR-013 不自動重上架)
+        PG->>PG: disputes.ruling='BUYER_FAVORED', ruled_by_admin_id=adminId, ruled_at=NOW()
+        PG->>PG: INSERT public.audit_logs (action_type='DISPUTE_ADJUDICATE', 前後狀態與備註)
+    else 裁決結果 == SELLER_FAVORED（賣家有理）
+        PG->>PG: 讀取 system_settings.review_deadline_hours (預設 336h, BR-012)
+        PG->>PG: orders.status='COMPLETED', review_deadline=NOW()+interval, listings.status='SOLD'
+        PG->>PG: disputes.ruling='SELLER_FAVORED', ruled_by_admin_id=adminId, ruled_at=NOW()
+        PG->>PG: INSERT public.audit_logs (action_type='DISPUTE_ADJUDICATE', 前後狀態與備註)
+    end
+    PG-->>Svc: DisputeDetailDto
+    Svc-->>API: 200 OK
