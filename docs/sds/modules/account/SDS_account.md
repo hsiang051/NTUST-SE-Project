@@ -196,9 +196,142 @@ classDiagram
 
 ## 3. 核心流程與演算法（Workflows and Algorithms）
 
-<!-- TODO: Commit 2 補齊註冊驗證、登入改密與刪帳流程及循序圖 -->
+### 3.1 註冊帳號、補償回滾與混合式 Email 驗證流程（`FR-001`, `FR-003`）
 
-`TBD`
+原始圖檔（Diagrams as Code）：[account_verification_sequence.mmd](./account_verification_sequence.mmd)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as 使用者瀏覽器 (Nuxt App)
+    participant API as Nitro API (/api/auth/*)
+    participant Svc as AccountService
+    participant Auth as AuthAdminAdapter (GoTrue)
+    participant Repo as AccountRepository (PostgreSQL)
+    participant Mail as EmailGateway (Resend / SMTP)
+
+    Note over User,Mail: 【階段一：註冊帳號與發放驗證信（FR-001, FR-003）】
+    User->>API: POST /api/auth/register (email, password, nickname)
+    API->>Svc: register(input)
+    Svc->>Svc: 正規化 Email、驗證密碼強度與暱稱
+    Svc->>Auth: createAuthUser(email, password, email_confirm=true)
+    alt Email 已被註冊
+        Auth-->>API: 409 CONFLICT (此 Email 已被註冊)
+        API-->>User: 409 CONFLICT
+    else 建立 GoTrue 帳號成功（bcrypt cost=10）
+        Auth-->>Svc: authUserId
+        Svc->>Svc: 產生 32-byte 隨機 rawToken 並計算 SHA-256 tokenHash
+        Svc->>Repo: createUserWithToken(authUserId, email, nickname, tokenHash, now+24h)
+        alt 資料庫寫入失敗（補償回滾）
+            Repo-->>Svc: DB Error
+            Svc->>Auth: deleteAuthUser(authUserId)（補償清除孤兒認證帳號）
+            Svc-->>API: 500 INTERNAL_ERROR
+            API-->>User: 500 INTERNAL_ERROR
+        else 寫入 public.users (is_email_verified=false) 與 Token 成功
+            Repo-->>Svc: UserRow
+            Svc->>Mail: sendVerificationEmail(email, nickname, verifyUrl)
+            Mail-->>Svc: 寄送完成（失敗僅記 Log，使用者可稍後重寄）
+            Svc-->>API: UserProfileDto (isEmailVerified=false)
+            API-->>User: 201 Created
+        end
+    end
+
+    Note over User,Mail: 【階段二：未驗證可登入瀏覽，點擊驗證連結後解鎖刊登／下單（FR-002, FR-003）】
+    User->>API: POST /api/auth/login (email, password)
+    API-->>User: 200 OK (isEmailVerified=false，可瀏覽但禁刊登／下單)
+    User->>User: 點擊驗證信連結開啟 /auth/verify?token=rawToken
+    User->>API: POST /api/auth/verify-email (token=rawToken)
+    API->>Svc: verifyEmail(rawToken)
+    Svc->>Svc: 計算 tokenHash = sha256(rawToken)
+    Svc->>Repo: consumeVerificationTokenRpc(tokenHash)
+    alt Token 無效、已使用或逾 24h
+        Repo-->>API: 409 CONFLICT (驗證連結無效或已過期)
+        API-->>User: 409 CONFLICT
+    else 驗證通過（原子更新 used_at 與 is_email_verified=true）
+        Repo-->>Svc: userId
+        Svc-->>API: verified=true
+        API-->>User: 200 OK (解鎖建立刊登與下單權限)
+    end
+```
+
+#### 驗證 Token 核發與重寄演算法
+1. **高熵 Token 與單向雜湊**：以 `crypto.randomBytes(32).toString('hex')` 產生 64 字元十六進位 `rawToken`，寫入資料庫前以 `SHA-256` 雜湊為 `tokenHash`，確保資料庫外洩時無法偽造驗證連結；有效期限設為 `clock.addHours(now, 24)`。
+2. **防預載消費**：驗證信連結指向前端頁面 `/auth/verify?token=<rawToken>`，由頁面掛載後發送 `POST /api/auth/verify-email`，避免企業郵件掃描器對 `GET` 連結預載時提前消耗單次 Token。
+3. **重寄驗證信冷卻（`POST /api/auth/verification/resend`）**：
+   - 若 `actor.isEmailVerified === true`，拒絕並回 `409 CONFLICT`（「此帳號已完成 Email 驗證」）。
+   - 查詢該使用者最近一筆驗證 Token 建立時間，若 `now - lastSentAt < 60 秒` 則拒絕並回 `409 CONFLICT`。
+   - 通過冷卻檢查後，於單一交易將該使用者先前未使用的舊 Token 全數標記失效、寫入新 `tokenHash`（24h 效期），再呼叫 `EmailGateway.sendVerificationEmail()`。
+
+---
+
+### 3.2 登入認證、防枚舉與停用帳號攔截（`FR-002`, `FR-003`, `FR-020`）
+
+1. 前端送出 `POST /api/auth/login`，經 `LoginSchema` 正規化 Email（trim + 小寫）。
+2. 呼叫 `AuthAdminAdapter.signInWithPassword(event, email, password)`（透過 `serverSupabaseClient` 寫入 SSR Session Cookie）；凡帳號不存在、已刪帳或密碼錯誤，一律拋出 `401 UNAUTHORIZED`（「Email 或密碼不正確」），不透露該 Email 是否存在。
+3. 驗證通過後讀取 `public.users`：
+   - 若 `is_active === false`（已被管理員停用或已刪除），立即呼叫 `signOut(event)` 清除 Session 並回傳 `403 ACCOUNT_SUSPENDED`。
+   - 若 `is_email_verified === false`，**允許登入成功**（`200 OK`），回傳 `UserProfileDto`（`isEmailVerified: false`），前端可正常瀏覽並在頁首提示完成 Email 驗證。
+
+---
+
+### 3.3 個人檔案查詢、編輯暱稱與修改密碼（`FR-004`, `NFR-004`）
+
+1. **公開檔案（`GET /api/users/:id/public`）**：透過 `User Client` 查詢指定使用者，經 `AccountPolicy.toPublicProfileDto()` 嚴格投影僅輸出 `{ id, nickname, averageRating }`；即使該帳號已刪帳仍可安全呈現 `nickname = '已刪除使用者'`。
+2. **個人檔案（`GET /api/auth/me`）**：經 `requireAuth` 後透過 `User Client`（受 RLS 約束）讀取本人資料與 `countListingsBySeller`，經 `AccountPolicy.toPrivateProfileDto()` 輸出完整欄位（`email`, `nickname`, `averageRating`, `registeredAt`, `listingCount`, `isEmailVerified`, `role`）。
+3. **編輯暱稱（`PATCH /api/auth/profile`）**：`UpdateProfileSchema` 使用 `.strict()` 嚴格白名單僅接受 `nickname`（若夾帶 `email` 直接回 `400 VALIDATION_ERROR`），更新 `public.users.nickname` 後回傳最新 `UserProfileDto`。
+4. **修改密碼（`PUT /api/auth/password`）**：先以 `AuthAdminAdapter.verifyCurrentPassword(actor.email, currentPassword)` 重新驗證舊密碼（防範遭竊 Session 靜默竄改密碼），驗證通過且 `newPassword` 通過強度檢核後，呼叫 GoTrue `updateUserById(actor.userId, { password: newPassword })` 以 bcrypt（cost=10）重新雜湊保存。
+
+---
+
+### 3.4 申請刪除帳號防競態交易與評價去識別化流程（`FR-024`, `Q-017`）
+
+原始圖檔（Diagrams as Code）：[account_deletion_sequence.mmd](./account_deletion_sequence.mmd)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as 會員本人 (Nuxt App)
+    participant API as Nitro API (POST /api/auth/account/delete)
+    participant Guard as ServerGuards (requireAuth)
+    participant Svc as AccountService
+    participant Auth as AuthAdminAdapter (GoTrue)
+    participant PG as PostgreSQL RPC (delete_user_account_data)
+
+    User->>API: POST /api/auth/account/delete (currentPassword)
+    API->>Guard: requireAuth(event)
+    Guard-->>API: AuthContext (actorId, email)
+
+    API->>Svc: requestAccountDeletion(event, actor, currentPassword)
+    Svc->>Auth: verifyCurrentPassword(actor.email, currentPassword)
+    alt 目前密碼不正確
+        Auth-->>API: 401 UNAUTHORIZED
+        API-->>User: 401 UNAUTHORIZED
+    else 密碼確認通過
+        Svc->>PG: SELECT public.delete_user_account_data(actorId) (service_role)
+        PG->>PG: BEGIN TRANSACTION
+        PG->>PG: 1. SELECT ... FROM public.users WHERE id = actorId FOR UPDATE
+        PG->>PG: 2. 鎖定並將本人剩餘 ACTIVE 刊登更新為 INACTIVE（阻斷並發下單競態）
+        PG->>PG: 3. 檢查是否存在未結束訂單（非 COMPLETED/CANCELLED）或 PENDING 爭議
+        alt 存在未結束訂單或未結爭議
+            PG->>PG: RAISE EXCEPTION (自動 ROLLBACK 步驟 2 之下架異動)
+            PG-->>API: 409 CONFLICT (尚有未結束訂單或爭議，無法刪除帳號)
+            API-->>User: 409 CONFLICT
+        else 符合刪帳條件（FR-024, Q-017）
+            PG->>PG: 4. 刪除 email_verification_tokens
+            PG->>PG: 5. 去識別化 public.users (email=NULL, nickname='已刪除使用者', is_active=false, deleted_at=NOW())
+            PG->>PG: COMMIT（既有訂單、評價與稽核日誌外鍵完整保留）
+            PG-->>Svc: 資料庫去識別化完成
+            Svc->>Auth: deleteAuthUser(actorId)（永久刪除 auth.users 登入憑證）
+            Svc->>Auth: signOut(event)（清除瀏覽器 Session Cookie）
+            Svc-->>API: deleted=true
+            API-->>User: 200 OK (帳號已刪除，既有評價顯示「已刪除使用者」)
+        end
+    end
+```
+
+#### 防競態鎖定順序與外鍵完整性設計說明
+- **為何先下架 `ACTIVE` 刊登再檢查未結束訂單**：下單交易（`order` 模組）會對 `listings` 列加 `FOR UPDATE` 鎖；本 RPC 於同一交易內先鎖定並將該賣家所有 `ACTIVE` 刊登轉 `INACTIVE`，再檢查 `orders` 與 `disputes`。若並發下單搶先成立，步驟 3 立即偵測到新訂單並 `RAISE EXCEPTION`（連帶自動回滾步驟 2，不影響原本刊登）；若步驟 2 搶先完成，並發下單會看到 `INACTIVE` 而失敗，徹底消除刪帳當下被下單的競態漏洞。
+- **為何保留去識別化之 `public.users` 列而硬刪 `auth.users`**：`orders`、`reviews` 與 `audit_logs` 皆以外鍵參照 `public.users(id)`，且 SRS `FR-024` / `Q-017` 明訂「刪除登入憑證與個人檔案、不連帶刪除既有交易、既有評價改署名『已刪除使用者』」。硬刪 `auth.users` 徹底清除密碼與登入憑證，將 `public.users` 改寫為 `email = NULL`、`nickname = '已刪除使用者'`、`is_active = false`、`deleted_at = NOW()` 既清除個人檔案又維持 100% 外鍵完整性，且歷史評價查詢無須額外遷移即自動顯示「已刪除使用者」。
 
 ---
 

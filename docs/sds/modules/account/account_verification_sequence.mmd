@@ -1,0 +1,51 @@
+sequenceDiagram
+    autonumber
+    actor User as 使用者瀏覽器 (Nuxt App)
+    participant API as Nitro API (/api/auth/*)
+    participant Svc as AccountService
+    participant Auth as AuthAdminAdapter (GoTrue)
+    participant Repo as AccountRepository (PostgreSQL)
+    participant Mail as EmailGateway (Resend / SMTP)
+
+    Note over User,Mail: 【階段一：註冊帳號與發放驗證信（FR-001, FR-003）】
+    User->>API: POST /api/auth/register (email, password, nickname)
+    API->>Svc: register(input)
+    Svc->>Svc: 正規化 Email、驗證密碼強度與暱稱
+    Svc->>Auth: createAuthUser(email, password, email_confirm=true)
+    alt Email 已被註冊
+        Auth-->>API: 409 CONFLICT (此 Email 已被註冊)
+        API-->>User: 409 CONFLICT
+    else 建立 GoTrue 帳號成功（bcrypt cost=10）
+        Auth-->>Svc: authUserId
+        Svc->>Svc: 產生 32-byte 隨機 rawToken 並計算 SHA-256 tokenHash
+        Svc->>Repo: createUserWithToken(authUserId, email, nickname, tokenHash, now+24h)
+        alt 資料庫寫入失敗（補償回滾）
+            Repo-->>Svc: DB Error
+            Svc->>Auth: deleteAuthUser(authUserId)（補償清除孤兒認證帳號）
+            Svc-->>API: 500 INTERNAL_ERROR
+            API-->>User: 500 INTERNAL_ERROR
+        else 寫入 public.users (is_email_verified=false) 與 Token 成功
+            Repo-->>Svc: UserRow
+            Svc->>Mail: sendVerificationEmail(email, nickname, verifyUrl)
+            Mail-->>Svc: 寄送完成（失敗僅記 Log，使用者可稍後重寄）
+            Svc-->>API: UserProfileDto (isEmailVerified=false)
+            API-->>User: 201 Created
+        end
+    end
+
+    Note over User,Mail: 【階段二：未驗證可登入瀏覽，點擊驗證連結後解鎖刊登／下單（FR-002, FR-003）】
+    User->>API: POST /api/auth/login (email, password)
+    API-->>User: 200 OK (isEmailVerified=false，可瀏覽但禁刊登／下單)
+    User->>User: 點擊驗證信連結開啟 /auth/verify?token=rawToken
+    User->>API: POST /api/auth/verify-email (token=rawToken)
+    API->>Svc: verifyEmail(rawToken)
+    Svc->>Svc: 計算 tokenHash = sha256(rawToken)
+    Svc->>Repo: consumeVerificationTokenRpc(tokenHash)
+    alt Token 無效、已使用或逾 24h
+        Repo-->>API: 409 CONFLICT (驗證連結無效或已過期)
+        API-->>User: 409 CONFLICT
+    else 驗證通過（原子更新 used_at 與 is_email_verified=true）
+        Repo-->>Svc: userId
+        Svc-->>API: verified=true
+        API-->>User: 200 OK (解鎖建立刊登與下單權限)
+    end
