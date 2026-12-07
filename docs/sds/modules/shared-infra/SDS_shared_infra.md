@@ -554,30 +554,257 @@ export interface DeadlineClock {
 
 ## 5. 安全與存取控制設計（Component & Interface Secure Design）
 
-<!-- TODO: Commit 3 補齊環境變數隔離、雙 Client 規則、Storage Bucket 權限與圖片防偽防護 -->
+### 5.1 金鑰與環境變數隔離（`nuxt.config.ts` `runtimeConfig`）
 
-`TBD`
+| 環境變數／設定鍵 | 作用域 | 是否暴露至瀏覽器 | 用途 |
+| :--- | :--- | :---: | :--- |
+| `NUXT_PUBLIC_SUPABASE_URL` | `runtimeConfig.public` | 是 | Supabase 專案 URL（`@nuxtjs/supabase` 初始化） |
+| `NUXT_PUBLIC_SUPABASE_KEY` | `runtimeConfig.public` | 是 | Supabase Publishable / Anon Key（僅搭配 RLS 使用） |
+| `NUXT_PUBLIC_APP_BASE_URL` | `runtimeConfig.public` | 是 | 前端網站基底網址（組合註冊驗證連結） |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-only `runtimeConfig` | **否** | `getServiceRoleClient()` 專用密鑰，絕不納入前端 Bundle |
+| `EMAIL_PROVIDER` / `RESEND_API_KEY` / `SMTP_URL` | Server-only `runtimeConfig` | **否** | `EmailGateway` 寄信憑證（`FR-003`） |
+| `GOOGLE_BOOKS_API_KEY` | Server-only `runtimeConfig` | **否** | `GoogleBooksAdapter` 伺服器端查詢配額金鑰（`FR-006`） |
+
+### 5.2 雙 Supabase Client 最小權限守則（對齊架構 `v0.1.1`）
+
+- **`User Client`（`getUserClient(event)`）**：所有公開與本人唯讀查詢一律優先使用，受 PostgreSQL RLS 強制約束，作為防止查詢條件遺漏的第二層防線。
+- **`Service Role Client`（`getServiceRoleClient()`）**：因會繞過 RLS，僅允許於通過 `ServerGuards` 之後呼叫，用於：(1) 寫入 `audit_logs`、(2) 上傳／簽發 Supabase Storage 物件、(3) 執行已撤銷 `PUBLIC/anon/authenticated` 權限之跨實體原子 RPC、(4) `account` 刪帳與驗證 Token 操作及 `admin` 後台操作。
+
+### 5.3 Storage Bucket 存取控制矩陣
+
+| Bucket 名稱 | 適用用途 | 讀取權限 | 寫入／刪除權限 | 安全設計 |
+| :--- | :--- | :--- | :--- | :--- |
+| **`listing-photos`** | `listing_photo`（刊登實拍照片） | 公開唯讀（Public Read） | **僅限 `service_role`**（禁止瀏覽器直傳） | 強制經過 `POST /api/uploads/images` 與 `sharp` 實圖解碼驗證後才寫入 |
+| **`dispute-evidence`** | `dispute_evidence`（爭議照片與外部對話截圖） | **私有（Private）**，僅透過 `GET /api/uploads/signed-url` 取得 300 秒簽章 URL | **僅限 `service_role`**（禁止瀏覽器直傳） | 簽發簽章 URL 前強制檢核呼叫者為該爭議關聯訂單之買家、賣家或 `ADMIN`（`FR-018`） |
+
+### 5.4 圖片防偽與記憶體 DoS 防護
+
+- **解碼前大小攔截**：於呼叫 `sharp` 前先行檢核 `byteLength ≤ 5 MB`，並設定 `limitInputPixels` 防止解壓縮炸彈（Image Bomb）。
+- **UUID 路徑防穿越**：完全捨棄使用者原始檔名，避免路徑穿越（`../`）、特殊字元注入或覆蓋他人檔案。
+- **格式白名單與真實解碼**：僅接受經 `sharp` 解碼確認之 `jpeg`、`png`、`webp`；SVG（含 XSS 風險）、GIF、偽造副檔名純文字檔與截斷損毀檔一律拒絕並回傳明確錯誤碼與原因。
+
+### 5.5 非適用標準聲明
+
+- 醫療器材網路安全與風險標準（IEC 81001-5-1、ISO 14971）依課程 HW5 規範標註為 **`N/A`**；本模組資安設計完全對齊 [SRS.md](../../../../SRS.md) 之 `NFR-004`～`NFR-009`。
 
 ---
 
 ## 6. 資料模型與持久化設計（Data Schema & Persistence）
 
-<!-- TODO: Commit 3 補齊 0001_baseline_security.sql、0002_audit_logs.sql、0003_cron_expiry.sql -->
+本模組維護三份基準資料庫 Migration，作為全系統所有業務模組 Migration 的共同前置依賴：
 
-`TBD`
+### 6.1 基準安全與 RPC 權限撤銷（`supabase/migrations/0001_baseline_security.sql`）
+
+```sql
+-- 1. 防止未來於 public schema 新增的 RPC 預設開放給 PUBLIC / anon / authenticated
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+  REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
+
+-- 2. 管理員角色判斷輔助函式（供各表 RLS SELECT Policy 共用）
+CREATE OR REPLACE FUNCTION public.is_admin()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.users
+    WHERE id = auth.uid()
+      AND role = 'ADMIN'
+      AND is_active = true
+  );
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.is_admin() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated, service_role;
+
+-- 3. 全系統特權／寫入 RPC 標準權限範本（供各業務模組 Migration 遵循）：
+-- REVOKE EXECUTE ON FUNCTION public.<rpc_name>(...) FROM PUBLIC, anon, authenticated;
+-- GRANT EXECUTE ON FUNCTION public.<rpc_name>(...) TO service_role;
+```
+
+### 6.2 永久不可變稽核日誌（`supabase/migrations/0002_audit_logs.sql`，對應 `NFR-006`, `NFR-009`）
+
+```sql
+CREATE TABLE public.audit_logs (
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  created_at     timestamptz NOT NULL DEFAULT NOW(),
+  operator_id    uuid NOT NULL REFERENCES public.users(id),
+  action_type    text NOT NULL CHECK (action_type IN (
+                   'USER_SUSPEND',
+                   'USER_RESTORE',
+                   'LISTING_FORCE_DELIST',
+                   'DISPUTE_ADJUDICATE',
+                   'DEADLINE_SETTING_UPDATE',
+                   'RECIPIENT_PII_VIEW'
+                 )),
+  target_entity  text NOT NULL CHECK (target_entity IN (
+                   'USER', 'LISTING', 'ORDER', 'DISPUTE', 'SYSTEM_SETTING'
+                 )),
+  target_id      uuid NOT NULL,
+  previous_state jsonb,
+  new_state      jsonb,
+  note           text
+);
+
+CREATE INDEX idx_audit_logs_created_at ON public.audit_logs (created_at DESC);
+CREATE INDEX idx_audit_logs_operator_id ON public.audit_logs (operator_id);
+CREATE INDEX idx_audit_logs_target ON public.audit_logs (target_entity, target_id);
+
+-- RLS：僅管理員可透過 User Client 查閱；禁止 anon / authenticated 任何寫入
+ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "audit_logs_admin_select"
+  ON public.audit_logs
+  FOR SELECT
+  TO authenticated
+  USING (public.is_admin());
+
+-- 永久保留與不可竄改保護：即使使用 service_role 亦禁止 UPDATE 或 DELETE
+CREATE OR REPLACE FUNCTION public.prevent_audit_log_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  RAISE EXCEPTION 'audit_logs is append-only and immutable (NFR-006)';
+END;
+$$;
+
+CREATE TRIGGER trg_audit_logs_immutable
+  BEFORE UPDATE OR DELETE ON public.audit_logs
+  FOR EACH ROW
+  EXECUTE FUNCTION public.prevent_audit_log_mutation();
+```
+
+### 6.3 逾期訂單自動結轉排程（`supabase/migrations/0003_cron_expiry.sql`，對應 `BR-003`, `BR-005`, `BR-012`）
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pg_cron;
+
+CREATE OR REPLACE FUNCTION public.process_expired_orders()
+RETURNS TABLE (auto_cancelled_count integer, auto_completed_count integer)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_review_hours integer;
+  v_cancelled integer := 0;
+  v_completed integer := 0;
+BEGIN
+  -- 1. BR-003 & BR-013：逾出貨期限自動取消並將刊登轉為 INACTIVE
+  WITH expired_ship AS (
+    SELECT id, listing_id
+    FROM public.orders
+    WHERE status = 'PENDING_SHIPMENT'
+      AND ship_deadline <= NOW()
+    FOR UPDATE SKIP LOCKED
+  ),
+  upd_orders AS (
+    UPDATE public.orders o
+    SET status = 'CANCELLED',
+        updated_at = NOW()
+    FROM expired_ship e
+    WHERE o.id = e.id
+    RETURNING e.listing_id
+  ),
+  upd_listings AS (
+    UPDATE public.listings l
+    SET status = 'INACTIVE',
+        updated_at = NOW()
+    FROM upd_orders u
+    WHERE l.id = u.listing_id
+    RETURNING l.id
+  )
+  SELECT count(*) INTO v_cancelled FROM upd_orders;
+
+  -- 2. BR-005 & BR-012：逾確認期限且未進入爭議之訂單自動完成，並讀取現行評價期限
+  SELECT review_deadline_hours INTO v_review_hours
+  FROM public.system_settings
+  LIMIT 1;
+  v_review_hours := COALESCE(v_review_hours, 336);
+
+  WITH expired_confirm AS (
+    SELECT id, listing_id
+    FROM public.orders
+    WHERE status = 'PENDING_CONFIRMATION'
+      AND confirm_deadline <= NOW()
+    FOR UPDATE SKIP LOCKED
+  ),
+  upd_done_orders AS (
+    UPDATE public.orders o
+    SET status = 'COMPLETED',
+        review_deadline = NOW() + make_interval(hours => v_review_hours),
+        updated_at = NOW()
+    FROM expired_confirm e
+    WHERE o.id = e.id
+    RETURNING e.listing_id
+  ),
+  upd_sold_listings AS (
+    UPDATE public.listings l
+    SET status = 'SOLD',
+        updated_at = NOW()
+    FROM upd_done_orders u
+    WHERE l.id = u.listing_id
+    RETURNING l.id
+  )
+  SELECT count(*) INTO v_completed FROM upd_done_orders;
+
+  RETURN QUERY SELECT v_cancelled, v_completed;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.process_expired_orders() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.process_expired_orders() TO service_role;
+
+-- 每 30 秒執行一次，確保所有到期訂單於 60 秒內完成狀態收斂
+SELECT cron.schedule(
+  'process-expired-orders',
+  '30 seconds',
+  $$SELECT public.process_expired_orders();$$
+);
+```
 
 ---
 
 ## 7. 需求追溯矩陣（Software Requirements Mapping）
 
-<!-- TODO: Commit 3 補齊完整追溯矩陣 -->
-
-`TBD`
+| 需求編號 | 負責元件／介面／SQL | 驗證方式與測試編號 |
+| :--- | :--- | :--- |
+| **`NFR-001`** | `app/layouts/default.vue`, `app/layouts/admin.vue`, `shared/utils/date.ts` (`formatTaipeiDateTime`) | 專題展示手機與電腦 RWD 檢視＋`UT-INF-09` |
+| **`NFR-004`** | `NuxtSupabaseClientProvider`, `ServerGuards.resolveAuthContext`（GoTrue bcrypt cost = 10） | `UT-INF-11`＋抽查 `auth.users.encrypted_password` 前綴 |
+| **`NFR-005`** | `ServerGuards`（`requireAuth`, `requireVerifiedUser`, `requireAdmin`）、`0001_baseline_security.sql`（`is_admin()`, `REVOKE EXECUTE`） | `UT-INF-11`～`UT-INF-13`＋前端直呼 RPC 被拒整合測試 |
+| **`NFR-006`** | `SupabaseAuditLogService`, `0002_audit_logs.sql`（`audit_logs` + `trg_audit_logs_immutable` + ADMIN RLS） | `UT-INF-14`＋資料庫 `UPDATE`/`DELETE` 遭 Trigger 拒絕測試 |
+| **`NFR-007`** | `POST /api/uploads/images`, `ImageUploadService`, `SharpImageValidator`, `SupabaseStorageAdapter` | `UT-INF-01`～`UT-INF-06` |
+| **`NFR-010`** | `nuxt.config.ts`, `InfraContainer`, `AppError`, `toHttpError`, `shared/` 契約 | 專案建置檢查＋`UT-INF-14` |
+| **`BR-003`** | `DeadlineClock.isBeforeDeadline`, `0003_cron_expiry.sql`（逾出貨自動取消與刊登轉 `INACTIVE`） | `UT-INF-07`～`UT-INF-08`＋`process_expired_orders()` 整合測試 |
+| **`BR-005`** | `DeadlineClock.isBeforeDeadline`, `0003_cron_expiry.sql`（逾確認自動完成與寫入 `review_deadline`） | `UT-INF-07`～`UT-INF-08`＋`process_expired_orders()` 整合測試 |
+| **`FR-003`** | `EmailGateway`, `ResendEmailAdapter`, `NodemailerEmailAdapter`, `requireVerifiedUser` | `UT-INF-12`＋Fake `EmailGateway` 單元測試 |
+| **`FR-006`** | `ExternalBookClient`, `GoogleBooksAdapter`, `OpenLibraryAdapter`, `FallbackBookClient` | `UT-INF-10` |
 
 ---
 
 ## 8. 單元測試規劃（Unit Test Plan）
 
-<!-- TODO: Commit 3 補齊 UT-INF-01 ~ UT-INF-14 測試案例 -->
+所有測試置於 `tests/unit/shared-infra/`，透過 Vitest（`pnpm test`）搭配 Fake/Stub 執行，無須連線真實 Supabase 或外部網路（可直接銜接 HW5 Part B）：
 
-`TBD`
+| 測試編號 | 目標元件 | 測試情境 | 預期結果 |
+| :--- | :--- | :--- | :--- |
+| **`UT-INF-01`** | `SharpImageValidator` | 傳入合法之 JPEG、PNG、WebP 影像 Buffer（均 < 5 MB） | 回傳 `ValidatedImage`，`format`、`mimeType` 與 `sizeBytes` 正確 |
+| **`UT-INF-02`** | `SharpImageValidator` | 傳入超過 5 MB（`5 * 1024 * 1024 + 1` bytes）之 Buffer | 未呼叫 `sharp` 即拋出 `AppError(413, 'IMAGE_TOO_LARGE')` |
+| **`UT-INF-03`** | `SharpImageValidator` | 傳入空檔案（0 bytes） | 拋出 `AppError(400, 'VALIDATION_ERROR')` |
+| **`UT-INF-04`** | `SharpImageValidator` | 傳入偽造為 `photo.jpg` 之純文字檔或 SVG／GIF 檔案 | 拋出 `AppError(422, 'IMAGE_UNSUPPORTED_FORMAT')` 或 `IMAGE_CORRUPTED` |
+| **`UT-INF-05`** | `SharpImageValidator` | 傳入標頭為 JPEG 但後半部遭截斷損毀之影像 Buffer | `stats()` 解碼失敗，拋出 `AppError(422, 'IMAGE_CORRUPTED')` |
+| **`UT-INF-06`** | `ImageUploadService` | 分別以 `purpose = 'listing_photo'` 與 `'dispute_evidence'` 上傳合法圖檔（注入 Fake `StorageGateway`） | 前者寫入 `listing-photos` 並回傳 `publicUrl`；後者寫入 `dispute-evidence` 且 `publicUrl === null`，路徑均採 UUID 格式 |
+| **`UT-INF-07`** | `SystemDeadlineClock` | 呼叫 `isBeforeDeadline(now, deadline)`，測試 `now < deadline`（早 1 毫秒） | 回傳 `true`（允許操作） |
+| **`UT-INF-08`** | `SystemDeadlineClock` | 呼叫 `isBeforeDeadline(now, deadline)`，測試 `now === deadline`（剛好滿期限）與 `now > deadline` | 兩者皆回傳 `false`（滿期限即拒絕，符合 `BR-003`～`BR-005`） |
+| **`UT-INF-09`** | `SystemDeadlineClock` | 呼叫 `formatTaipei(new Date('2026-12-07T16:00:00Z'))` | 正確輸出 `Asia/Taipei` 翌日 `2026/12/08 00:00:00` 格式 |
+| **`UT-INF-10`** | `FallbackBookClient` | Primary（Google Books Stub）逾時或回傳 `null`，Fallback（Open Library Stub）命中書目 | 自動降級並回傳 `source: 'OPEN_LIBRARY'` 之正規化書目；兩者皆查無時回傳 `null` |
+| **`UT-INF-11`** | `ServerGuards` | 未攜帶有效 Session 呼叫 `requireAuth`；以及已停用帳號（`isActive: false`）呼叫 `requireAuth` | 分別拋出 `AppError(401, 'UNAUTHORIZED')` 與 `AppError(403, 'ACCOUNT_SUSPENDED')` |
+| **`UT-INF-12`** | `ServerGuards` | 未驗證 Email 帳號（`isEmailVerified: false`）呼叫 `requireVerifiedUser` | 拋出 `AppError(403, 'EMAIL_NOT_VERIFIED')` |
+| **`UT-INF-13`** | `ServerGuards` | 一般會員（`role: 'MEMBER'`）呼叫 `requireAdmin` | 拋出 `AppError(403, 'FORBIDDEN')` |
+| **`UT-INF-14`** | `toHttpError` & `SupabaseAuditLogService` | 傳入未知原生 `Error` 測試錯誤遮蔽；呼叫 `AuditLogService.record()` 驗證透過 `service_role` 寫入必要 6 欄位 | `toHttpError` 回傳 `500 INTERNAL_ERROR` 且不洩漏內部堆疊；`record()` 寫入完整稽核欄位 |
