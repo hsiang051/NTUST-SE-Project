@@ -95,24 +95,25 @@ classDiagram
 
     class ExternalBookClient {
         <<interface>>
-        +lookupByIsbn(isbn) ExternalBookMetadata
+        +lookupByIsbn(isbn13) ExternalBookMetadata
     }
+    note for ExternalBookClient "Receives validated ISBN-13 from Listing"
 
     class GoogleBooksAdapter {
         -String apiKey
         -Integer timeoutMs
-        +lookupByIsbn(isbn) ExternalBookMetadata
+        +lookupByIsbn(isbn13) ExternalBookMetadata
     }
 
     class OpenLibraryAdapter {
         -Integer timeoutMs
-        +lookupByIsbn(isbn) ExternalBookMetadata
+        +lookupByIsbn(isbn13) ExternalBookMetadata
     }
 
     class FallbackBookClient {
         -ExternalBookClient primary
         -ExternalBookClient fallback
-        +lookupByIsbn(isbn) ExternalBookMetadata
+        +lookupByIsbn(isbn13) ExternalBookMetadata
     }
 
     class AuditLogService {

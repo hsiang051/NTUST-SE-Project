@@ -27,6 +27,11 @@ classDiagram
         +findBookDetail(bookId) BookDetailDto?
     }
     class SupabaseBrowseRepository
+    class IsbnUtils {
+        <<shared/utils/isbn.ts>>
+        +compactIsbn(input) string
+        +normalizeIsbn(input) string?
+    }
     class SupabaseClientProvider {
         <<Shared Infra>>
         +getUserClient(event) SupabaseClient
@@ -54,6 +59,7 @@ classDiagram
     BooksApi ..> SupabaseClientProvider : inject User Client
     BrowseService --> BrowseRepository
     BrowseRepository <|.. SupabaseBrowseRepository
+    SupabaseBrowseRepository ..> IsbnUtils : derive ISBN search terms
     SupabaseBrowseRepository ..> ListingReadProjection : SELECT
     SupabaseBrowseRepository ..> PublicUserProfiles : SELECT
     SupabaseBrowseRepository ..> ListingPhotoBucket : resolve public URLs

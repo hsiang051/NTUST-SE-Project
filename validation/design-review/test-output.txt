@@ -1,0 +1,58 @@
+$ node --version
+v24.23.0
+$ npm --version
+11.21.3
+$ npm ci --ignore-scripts --offline --no-audit --no-fund
+
+added 37 packages in 581ms
+$ npm run typecheck
+
+> ntust-design-review-validation@0.1.0 typecheck
+> tsc --noEmit
+
+$ npm test -- --reporter=verbose
+
+> ntust-design-review-validation@0.1.0 test
+> vitest run --reporter=verbose
+
+
+ RUN  v5.1.2 validation/design-review
+
+ ✓ tests/isbn.spec.ts > 共用完整 ISBN > 將 0-8044-2957-X 正規化為 9780804429573 1ms
+ ✓ tests/isbn.spec.ts > 共用完整 ISBN > 將  0-8044 2957-x	 正規化為 9780804429573 0ms
+ ✓ tests/isbn.spec.ts > 共用完整 ISBN > 將 978-0-8044-2957-3 正規化為 9780804429573 0ms
+ ✓ tests/isbn.spec.ts > 共用完整 ISBN > 將 0-306-40615-2 正規化為 9780306406157 0ms
+ ✓ tests/isbn.spec.ts > 共用完整 ISBN > 將 979-10-90636-07-1 正規化為 9791090636071 0ms
+ ✓ tests/isbn.spec.ts > 共用完整 ISBN > 將 9780000000040 正規化為 9780000000040 0ms
+ ✓ tests/isbn.spec.ts > 共用完整 ISBN > 拒絕 ISBN-10 校驗碼錯誤（0-8044-2957-9） 0ms
+ ✓ tests/isbn.spec.ts > 共用完整 ISBN > 拒絕 ISBN-13 校驗碼錯誤（9780804429574） 0ms
+ ✓ tests/isbn.spec.ts > 共用完整 ISBN > 拒絕 校驗碼正確但前綴無效（9771234567898） 0ms
+ ✓ tests/isbn.spec.ts > 共用完整 ISBN > 拒絕 X 出現在 ISBN-10 中間（08044X9570） 0ms
+ ✓ tests/isbn.spec.ts > 共用完整 ISBN > 拒絕 ISBN-13 末碼為 X（978080442957X） 0ms
+ ✓ tests/isbn.spec.ts > 共用完整 ISBN > 拒絕 只有部分數字（442957） 0ms
+ ✓ tests/isbn.spec.ts > 共用完整 ISBN > 拒絕 只有分隔符（ - - ） 0ms
+ ✓ tests/isbn.spec.ts > 共用完整 ISBN > 拒絕 夾帶其他符號（ISBN:9780804429573） 0ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > 把 0-8044-2957-X 用於相同的刊登鍵與完整 ISBN 搜尋 1ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > 把  0-8044 2957-x	 用於相同的刊登鍵與完整 ISBN 搜尋 0ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > 把 978-0-8044-2957-3 用於相同的刊登鍵與完整 ISBN 搜尋 0ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > 把 0-306-40615-2 用於相同的刊登鍵與完整 ISBN 搜尋 0ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > 把 979-10-90636-07-1 用於相同的刊登鍵與完整 ISBN 搜尋 0ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > 把 9780000000040 用於相同的刊登鍵與完整 ISBN 搜尋 0ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > Listing 拒絕 44-295，Browse 保留原詞及 ISBN 片段 0ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > Listing 拒絕 442957-x，Browse 保留原詞及 ISBN 片段 0ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > Listing 拒絕 0-8044-2957-9，Browse 保留原詞及 ISBN 片段 0ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > Listing 拒絕 978-0-8044-2957-4，Browse 保留原詞及 ISBN 片段 1ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > Listing 拒絕 9771234567898，Browse 保留原詞及 ISBN 片段 0ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > 讓 ISBN 片段命中 Listing 產生的儲存鍵 0ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > 保留一般搜尋文字的大小寫和符號供字面比對 0ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > Listing 將選填空值 undefined 解析為 null 0ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > Listing 將選填空值 null 解析為 null 0ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > Listing 將選填空值 "" 解析為 null 0ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > Listing 將選填空值 " \t " 解析為 null 0ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > 必填查詢拒絕空白，Browse 空白查詢不加關鍵字條件 0ms
+ ✓ tests/isbn.spec.ts > Listing 與 Browse 的呼叫端 > 只含連字號的輸入保留為 Browse 原詞 0ms
+
+ Test Files  1 passed (1)
+      Tests  33 passed (33)
+   Start at  01:42:14
+   Duration  112ms (transform 59%, import 22%, tests 14%, worker 5%)

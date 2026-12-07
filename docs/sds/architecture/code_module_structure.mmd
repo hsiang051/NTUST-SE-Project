@@ -9,6 +9,7 @@ flowchart LR
     subgraph SharedDir["shared/（前後端共用契約層）"]
         SharedTypes["types/ (領域實體與枚舉)"]
         SharedSchemas["schemas/ (Zod DTO 驗證)"]
+        SharedIsbn["utils/isbn.ts (ISBN 正規化)"]
         SharedConst["constants/ (12 分類 / 狀態 / 錯誤碼)"]
     end
 
@@ -41,6 +42,8 @@ flowchart LR
     ServerAPI --> ServerMW
     ServerMW -->|"僅呼叫公開 Service"| ServerMods
     ServerDir --> SharedDir
+    SharedSchemas -->|"Listing ISBN 欄位"| SharedIsbn
+    ModBrowse -->|"完整 ISBN 查詢"| SharedIsbn
     ModAcc --> ModInfra
     ModList --> ModInfra
     ModBrowse --> ModInfra

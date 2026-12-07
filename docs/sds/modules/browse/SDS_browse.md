@@ -39,7 +39,7 @@ Browse 提供公開唯讀的書籍搜尋、分類與價格篩選，以及書目�
 | 首頁、書籍頁與顯示元件 | `app/pages/index.vue`、`app/pages/books/[id].vue`、`app/components/browse/` | 首頁管理篩選表單與結果；書籍頁顯示書目、一覽刊登及載入、空結果或錯誤狀態。兩頁沿用共用前台版型。 | 兩支 GET API、共用 Zod schema／DTO、`@nuxt/ui` |
 | Books API | `server/api/books/index.get.ts`、`server/api/books/[id].get.ts` | 驗證參數；取得請求範圍的 User Client 並組裝 Repository 與 Service；統一轉換 HTTP 錯誤。 | `BrowseSearchQuerySchema`、`BookIdParamSchema`、`getUserClient`、`BrowseService`、`toHttpError` |
 | `BrowseService` | `server/modules/browse/browse.service.ts` | 公開應用入口。委派搜尋與詳情查詢，將詳情查無結果轉成 `NOT_FOUND`。 | `BrowseRepository`、共用 `AppError` |
-| `BrowseRepository` 與 `SupabaseBrowseRepository` | `server/modules/browse/browse.repository.ts` | Repository 介面供 Service 注入及測試。Supabase 實作組合參數化讀取、分批關聯、欄位投影與公開照片網址。 | User Client、Listing 與 Account 公開讀取契約、`listing-photos` |
+| `BrowseRepository` 與 `SupabaseBrowseRepository` | `server/modules/browse/browse.repository.ts` | Repository 介面供 Service 注入及測試。Supabase 實作組合參數化讀取、分批關聯、欄位投影與公開照片網址。 | User Client、Listing 與 Account 公開讀取契約、`listing-photos`、`shared/utils/isbn.ts` |
 | Policy | `shared/schemas/browse.schema.ts`、查詢與投影規則見 §3、§5 | Zod 處理輸入，資料庫投影限制 `ACTIVE`，Repository 明列輸出欄位。獨立 Policy 類別為 `N/A`。 | 共用分類、價格常數 |
 | Adapter | User Client 與其 Storage API，由 Repository 使用 | 重用既有 Supabase 持久化介接與公開 URL 產生器。Browse 專屬 Adapter 為 `N/A`。 | User Client 的 `storage.from('listing-photos').getPublicUrl(path)` |
 
@@ -77,6 +77,11 @@ classDiagram
         +findBookDetail(bookId) BookDetailDto?
     }
     class SupabaseBrowseRepository
+    class IsbnUtils {
+        <<shared/utils/isbn.ts>>
+        +compactIsbn(input) string
+        +normalizeIsbn(input) string?
+    }
     class SupabaseClientProvider {
         <<Shared Infra>>
         +getUserClient(event) SupabaseClient
@@ -104,6 +109,7 @@ classDiagram
     BooksApi ..> SupabaseClientProvider : inject User Client
     BrowseService --> BrowseRepository
     BrowseRepository <|.. SupabaseBrowseRepository
+    SupabaseBrowseRepository ..> IsbnUtils : derive ISBN search terms
     SupabaseBrowseRepository ..> ListingReadProjection : SELECT
     SupabaseBrowseRepository ..> PublicUserProfiles : SELECT
     SupabaseBrowseRepository ..> ListingPhotoBucket : resolve public URLs
@@ -114,7 +120,9 @@ classDiagram
 ### 3.1 搜尋與交集篩選（FR-009、FR-010）
 
 1. 首頁送出 `GET /api/books`。Nitro 依 §4.3 驗證並正規化參數。首頁初次載入以無篩選條件取得在售書目。
-2. `q` 有值時，對書名、作者及 ISBN 取 OR，採不分大小寫的字面子字串比對。對符合 ISBN 片段形狀的輸入（去除空白與連字號後為 1～13 位數字，或 1～9 位數字加末碼 `X`），ISBN 條件也比對去除分隔符後的值。完整且通過校驗的 ISBN-10 另比對其等價 ISBN-13（加 `978` 並重算校驗碼），對齊 Listing 的儲存格式。書名與作者仍使用修剪後的原詞，部分 ISBN 及未通過校驗的詞仍可做字面比對。空的 ISBN 欄位僅略過該欄比對。
+2. `q` 有值時，`SupabaseBrowseRepository` 以修剪後的原詞對書名、作者及 ISBN 做不分大小寫的字面子字串比對，三欄取 OR。ISBN 欄位額外加入下列 OR 條件，欄位為 `NULL` 時僅略過該欄。
+   - 使用 `compactIsbn(q)` 去除分隔符並轉大寫。結果為 1～13 位數字，或 1～9 位數字加末碼 `X` 時，加入 ISBN 字面子字串條件。此片段規則屬 Browse，可使用校驗失敗的輸入。
+   - 呼叫共用 `normalizeIsbn(q)`。成功時加上與 Listing 儲存鍵相同的 ISBN-13 等值條件。回傳 `null` 時保留原詞與適用的片段條件。[Listing §3.2](../listing/SDS_listing.md#32-書目識別與去重fr-007br-010)
 3. 書目需同時符合關鍵字及分類（有提供時），且至少有**同一筆** `ACTIVE` 刊登同時滿足已填的價格下限、上限，兩界皆含端點。只填一側時只套用該側，兩側留空時仍需至少一筆在售刊登。
 4. 以書目為查詢根，透過 Listing 投影做存在性條件，等價於 `EXISTS`。例如 PostgREST 空嵌入 `offer:browse_active_listings()` 加 `offer=not.is.null`，將兩價格條件都放在 `offer.price`，確保多筆刊登不會重複列出書目，也不會分別湊成價格條件。分類與價格分別採固定欄位的型別化相等／範圍過濾。
 5. 書目以 `title ASC, id ASC` 排序，每頁 24 筆，多取 1 筆判斷 `hasNext`。僅回傳該頁最多 24 筆書目，查無符合結果或頁碼越界時回 `200` 與空陣列。
@@ -136,7 +144,7 @@ sequenceDiagram
     participant UI as Nuxt Browse 頁面
     participant API as Nitro Books API
     participant Svc as BrowseService
-    participant Repo as BrowseRepository
+    participant Repo as SupabaseBrowseRepository
     participant DB as Supabase User Client 與 RLS
 
     Reader->>UI: 開啟首頁或送出搜尋及篩選
@@ -147,6 +155,10 @@ sequenceDiagram
     else 輸入合法
         API->>Svc: searchBooks(query)
         Svc->>Repo: searchBooks(query)
+        opt q 有值
+            Repo->>Repo: 保留原詞與適用的 ISBN 片段
+            Repo->>Repo: 以 normalizeIsbn 加查合法 ISBN-13
+        end
         Repo->>DB: 查書目及符合價格條件的 ACTIVE 刊登存在性
         DB-->>Repo: 排序後的一頁及下一頁判斷資料
         Repo-->>Svc: BrowseSearchDto
@@ -342,7 +354,7 @@ Listing §6.2 定義投影、依序聚合照片與底層欄位授權。PostgREST
 | :--- | :--- | :--- | :--- |
 | UT-BRW-01 | `browse.schema.spec.ts` | 空白參數、12 項合法分類、未知分類、重複鍵、未知鍵及過長關鍵字 | 空白選填值省略，12 項合法值通過，其餘不合法輸入拒絕。 |
 | UT-BRW-02 | `browse.schema.spec.ts` | 僅填上限／下限、兩界相等、價格 1／100,000、倒置區間、0／100,001、小數及科學記號 | 接受合法價格與相等區間，拒絕超限、倒置及不合法格式。 |
-| UT-BRW-03 | `browse.repository.spec.ts` | 混合大小寫關鍵字、ISBN 片段、連字 ISBN、完整 ISBN-10（含末碼 X）、符號與引號 | 固定書名／作者／ISBN OR 條件，原詞保留字面意義，按規則增加 ISBN 候選。 |
+| UT-BRW-03 | `browse.repository.spec.ts` | 混合大小寫關鍵字、ISBN 片段、連字 ISBN、完整 ISBN-10（含末碼 X）、錯誤校驗碼、符號與引號 | 固定書名／作者／ISBN OR 條件，原詞保留字面意義，符合形狀時加入 ISBN 片段，只有完整且合法的 ISBN 加入等價 ISBN-13。 |
 | UT-BRW-04 | `browse.repository.spec.ts` | 兩價格界線、相同書名、24／25 筆及超出最後一頁 | 同一投影別名套用兩界；書目以標題與 ID 排序；回應裁切至 24 筆並正確設定 `hasNext`。 |
 | UT-BRW-05 | `browse.schema.spec.ts` | 有效及無效的 UUID；缺省、零、負值及超出上限的頁碼 | UUID 與合法頁碼通過，缺省頁碼為 1，其他遭拒。 |
 | UT-BRW-06 | `browse.service.spec.ts` | 搜尋無結果；詳情不存在或在售刊登消失 | 搜尋回空清單；詳情查無資料轉 `NOT_FOUND`。 |

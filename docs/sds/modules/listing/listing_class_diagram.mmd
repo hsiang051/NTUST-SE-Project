@@ -1,8 +1,23 @@
 classDiagram
     direction TB
 
+    class ListingApi {
+        <<Nitro>>
+    }
+
+    class ListingSchemas {
+        <<Zod>>
+        +IsbnLookupSchema
+        +BookInputSchema
+    }
+
+    class IsbnUtils {
+        <<shared/utils/isbn.ts>>
+        +normalizeIsbn(input) string?
+    }
+
     class ListingService {
-        +lookupBookByIsbn(actor, isbn) IsbnLookupDto
+        +lookupBookByIsbn(actor, isbn13) IsbnLookupDto
         +listMyListings(actor) ListingDtoArray
         +getMyListing(actor, listingId) ListingDto
         +createListing(actor, input) ListingDto
@@ -29,7 +44,7 @@ classDiagram
 
     class ExternalBookClient {
         <<interface>>
-        +lookupByIsbn(isbn) ExternalBookMetadata
+        +lookupByIsbn(isbn13) ExternalBookMetadata
     }
 
     class ImageUploadService {
@@ -90,6 +105,9 @@ classDiagram
         OTHER
     }
 
+    ListingApi ..> ListingSchemas : validate
+    ListingApi ..> ListingService : delegate
+    ListingSchemas ..> IsbnUtils : normalize full ISBN
     ListingService --> ListingPolicy
     ListingService --> ListingRepository
     ListingService --> ExternalBookClient : shared-infra
