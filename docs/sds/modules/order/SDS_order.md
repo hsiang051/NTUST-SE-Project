@@ -226,7 +226,7 @@ classDiagram
 
     class DeadlineClock {
         <<interface>>
-        +receivedAt() Date
+        +nowUtc() Date
         +addHours(base, hours) Date
         +isBeforeDeadline(now, deadline) Boolean
         +formatTaipei(utcDate) String

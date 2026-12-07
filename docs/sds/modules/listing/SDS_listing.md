@@ -4,7 +4,8 @@
 | :--- | :--- |
 | 文件編號 | `SDS-MOD-02` |
 | 所屬模組 | 書籍與刊登管理模組（`listing`） |
-| 文件狀態 | **HW5 Part A 設計稿／待人工確認** |
+| 文件版本 | `v1.0` |
+| 文件狀態 | **Part A 已整合（待團隊 PR 審查）** |
 | 負責組員 | `@hsiang051`（Issue #8 指派） |
 | 對應程式碼目錄 | `app/pages/listings/`, `app/components/listing/`, `server/api/books/`, `server/api/listings/`, `server/modules/listing/`, `tests/unit/listing/` |
 | 同資料夾圖檔規範 | 本模組之 `.mmd` 檔一律存放於本資料夾（例如 `./listing_class_diagram.mmd`、`./listing_publish_sequence.mmd`） |

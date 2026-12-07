@@ -52,9 +52,9 @@
 
 | 元件／介面名稱 | 檔案路徑 | 職責說明 | 依賴介面／SOUP |
 | :--- | :--- | :--- | :--- |
-| **`AccountService`** | `server/modules/account/account.service.ts` | 本模組唯一對外公開入口；編排註冊補償回滾、登入、驗證 Token 核發／重寄／消費、個人檔案讀寫、修改密碼、安全刪帳與帳號停用／恢復 | `AccountPolicy`, `AccountRepository`, `AuthAdminAdapter`, `EmailGateway`, `DeadlineClock` |
+| **`AccountService`** | `server/modules/account/account.service.ts` | 本模組唯一對外公開入口；編排註冊補償回滾、登入、驗證 Token 核發／重寄／消費、個人檔案讀寫、修改密碼、安全刪帳與帳號停用／恢復 | `AccountPolicy`, `AccountRepository`, `ListingService`, `AuthAdminAdapter`, `EmailGateway`, `DeadlineClock` |
 | **`AccountPolicy`** | `server/modules/account/account.policy.ts` | 零外部依賴純函式：Email 正規化、密碼強度驗證、暱稱修剪驗證、60 秒重寄冷卻判斷、刪帳資格判斷、公開／私人檔案 DTO 投影 | 僅 `shared/types`, `shared/constants` |
-| **`AccountRepository` / `SupabaseAccountRepository`** | `server/modules/account/account.repository.ts` | 封裝 `public.users`、`public.email_verification_tokens` 查詢與兩支 `service_role` 原子 RPC（驗證 Token 消耗、刪帳去識別化）；一般讀取走 `User Client` + RLS | `SupabaseClientProvider` |
+| **`AccountRepository` / `SupabaseAccountRepository`** | `server/modules/account/account.repository.ts` | 封裝 `public.users`、`public.email_verification_tokens` 查詢與 `service_role` 原子 RPC（驗證 Token 消耗、刪帳去識別化、後台帳號管理）；一般讀取走 `User Client` + RLS | `SupabaseClientProvider` |
 | **`AuthAdminAdapter` / `SupabaseAuthAdminAdapter`** | `server/modules/account/auth-admin.adapter.ts` | 以 DIP 封裝 Supabase Auth（GoTrue）操作：`createUser(email_confirm: true)`、`deleteUser`、`signInWithPassword`、`signOut`、`verifyCurrentPassword`、`updateUserById`（僅改密碼） | `SupabaseClientProvider` |
 
 ### 2.2 模組類別與介面結構圖
@@ -68,6 +68,7 @@ classDiagram
     class AccountService {
         -AccountPolicy policy
         -AccountRepository repo
+        -ListingService listingService
         -AuthAdminAdapter authAdapter
         -EmailGateway emailGateway
         -DeadlineClock clock
@@ -82,6 +83,14 @@ classDiagram
         +changePassword(actor, input) void
         +requestAccountDeletion(event, actor, input) void
         +setUserActiveStatus(operatorId, targetUserId, isActive) UserProfileDto
+        +listUsersForAdmin(actor, page) Page~AdminUserSummary~
+        +getUserForAdmin(actor, id) AdminUserDetail
+        +grantAdmin(actor, id) void
+    }
+
+    class ListingService {
+        <<interface>>
+        +countListingsBySeller(actor, sellerId) Integer
     }
 
     class AccountPolicy {
@@ -99,12 +108,12 @@ classDiagram
         +createUserWithToken(params) UserRow
         +findById(event, userId) UserRow
         +findPublicById(event, userId) PublicUserRow
-        +countListingsBySeller(event, userId) Integer
         +findLatestTokenCreatedAt(userId) Date
         +replaceVerificationToken(userId, tokenHash, expiresAt) void
         +consumeVerificationTokenRpc(tokenHash) UUID
         +updateNickname(userId, nickname) UserRow
-        +updateActiveStatus(userId, isActive) UserRow
+        +setUserActiveStatusRpc(operatorId, targetUserId, isActive) UserRow
+        +grantAdminRpc(operatorId, targetUserId) void
         +deleteAccountDataRpc(userId) void
     }
 
@@ -113,12 +122,12 @@ classDiagram
         +createUserWithToken(params) UserRow
         +findById(event, userId) UserRow
         +findPublicById(event, userId) PublicUserRow
-        +countListingsBySeller(event, userId) Integer
         +findLatestTokenCreatedAt(userId) Date
         +replaceVerificationToken(userId, tokenHash, expiresAt) void
         +consumeVerificationTokenRpc(tokenHash) UUID
         +updateNickname(userId, nickname) UserRow
-        +updateActiveStatus(userId, isActive) UserRow
+        +setUserActiveStatusRpc(operatorId, targetUserId, isActive) UserRow
+        +grantAdminRpc(operatorId, targetUserId) void
         +deleteAccountDataRpc(userId) void
     }
 
@@ -183,6 +192,7 @@ classDiagram
 
     AccountService --> AccountPolicy
     AccountService --> AccountRepository
+    AccountService --> ListingService : 取得賣家刊登數
     AccountService --> AuthAdminAdapter
     AccountService --> EmailGateway
     AccountService --> DeadlineClock
@@ -278,7 +288,7 @@ sequenceDiagram
 ### 3.3 個人檔案查詢、編輯暱稱與修改密碼（`FR-004`, `NFR-004`）
 
 1. **公開檔案（`GET /api/users/:id/public`）**：透過 `User Client` 查詢指定使用者，經 `AccountPolicy.toPublicProfileDto()` 嚴格投影僅輸出 `{ id, nickname, averageRating }`；即使該帳號已刪帳仍可安全呈現 `nickname = '已刪除使用者'`。
-2. **個人檔案（`GET /api/auth/me`）**：經 `requireAuth` 後透過 `User Client`（受 RLS 約束）讀取本人資料與 `countListingsBySeller`，經 `AccountPolicy.toPrivateProfileDto()` 輸出完整欄位（`email`, `nickname`, `averageRating`, `registeredAt`, `listingCount`, `isEmailVerified`, `role`）。
+2. **個人檔案（`GET /api/auth/me`）**：經 `requireAuth` 後透過 `User Client`（受 RLS 約束）讀取本人資料，並透過 `ListingService.countListingsBySeller(actor, actor.userId)` 取得刊登數，經 `AccountPolicy.toPrivateProfileDto()` 輸出完整欄位（`email`, `nickname`, `averageRating`, `registeredAt`, `listingCount`, `isEmailVerified`, `role`）。
 3. **編輯暱稱（`PATCH /api/auth/profile`）**：`UpdateProfileSchema` 使用 `.strict()` 嚴格白名單僅接受 `nickname`（若夾帶 `email` 直接回 `400 VALIDATION_ERROR`），更新 `public.users.nickname` 後回傳最新 `UserProfileDto`。
 4. **修改密碼（`PUT /api/auth/password`）**：先以 `AuthAdminAdapter.verifyCurrentPassword(actor.email, currentPassword)` 重新驗證舊密碼（防範遭竊 Session 靜默竄改密碼），驗證通過且 `newPassword` 通過強度檢核後，呼叫 GoTrue `updateUserById(actor.userId, { password: newPassword })` 以 bcrypt（cost=10）重新雜湊保存。
 

@@ -4,6 +4,7 @@ classDiagram
     class AccountService {
         -AccountPolicy policy
         -AccountRepository repo
+        -ListingService listingService
         -AuthAdminAdapter authAdapter
         -EmailGateway emailGateway
         -DeadlineClock clock
@@ -18,6 +19,14 @@ classDiagram
         +changePassword(actor, input) void
         +requestAccountDeletion(event, actor, input) void
         +setUserActiveStatus(operatorId, targetUserId, isActive) UserProfileDto
+        +listUsersForAdmin(actor, page) Page~AdminUserSummary~
+        +getUserForAdmin(actor, id) AdminUserDetail
+        +grantAdmin(actor, id) void
+    }
+
+    class ListingService {
+        <<interface>>
+        +countListingsBySeller(actor, sellerId) Integer
     }
 
     class AccountPolicy {
@@ -35,12 +44,12 @@ classDiagram
         +createUserWithToken(params) UserRow
         +findById(event, userId) UserRow
         +findPublicById(event, userId) PublicUserRow
-        +countListingsBySeller(event, userId) Integer
         +findLatestTokenCreatedAt(userId) Date
         +replaceVerificationToken(userId, tokenHash, expiresAt) void
         +consumeVerificationTokenRpc(tokenHash) UUID
         +updateNickname(userId, nickname) UserRow
-        +updateActiveStatus(userId, isActive) UserRow
+        +setUserActiveStatusRpc(operatorId, targetUserId, isActive) UserRow
+        +grantAdminRpc(operatorId, targetUserId) void
         +deleteAccountDataRpc(userId) void
     }
 
@@ -49,12 +58,12 @@ classDiagram
         +createUserWithToken(params) UserRow
         +findById(event, userId) UserRow
         +findPublicById(event, userId) PublicUserRow
-        +countListingsBySeller(event, userId) Integer
         +findLatestTokenCreatedAt(userId) Date
         +replaceVerificationToken(userId, tokenHash, expiresAt) void
         +consumeVerificationTokenRpc(tokenHash) UUID
         +updateNickname(userId, nickname) UserRow
-        +updateActiveStatus(userId, isActive) UserRow
+        +setUserActiveStatusRpc(operatorId, targetUserId, isActive) UserRow
+        +grantAdminRpc(operatorId, targetUserId) void
         +deleteAccountDataRpc(userId) void
     }
 
@@ -119,6 +128,7 @@ classDiagram
 
     AccountService --> AccountPolicy
     AccountService --> AccountRepository
+    AccountService --> ListingService : 取得賣家刊登數
     AccountService --> AuthAdminAdapter
     AccountService --> EmailGateway
     AccountService --> DeadlineClock

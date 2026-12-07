@@ -12,7 +12,7 @@ sequenceDiagram
     alt receivedAt >= stageDeadline（剛好滿期限或逾期）
         Clock-->>API: false
         API-->>User: 422 DEADLINE_EXPIRED（即時拒絕逾期操作）
-    else nowUtc < stageDeadline
+    else receivedAt < stageDeadline
         Clock-->>API: true
         API-->>User: 以同一 receivedAt 委派 Service 並傳入 RPC
     end
