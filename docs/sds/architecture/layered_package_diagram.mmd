@@ -1,0 +1,69 @@
+flowchart TB
+    subgraph L1["Presentation Layer（app/）"]
+        Pages["Pages & Layouts (@nuxt/ui v4 RWD)"]
+        Components["Module UI Components"]
+        Composables["Composables & Pinia Stores"]
+        Pages --> Components --> Composables
+    end
+
+    subgraph L2["API & Transport Layer（server/api/ & middleware/）"]
+        Routes["Nitro Route Handlers (HTTP DTO)"]
+        Guards["Auth / Verified / RBAC Guards & Error Mapper"]
+        Routes --> Guards
+    end
+
+    subgraph L3["Domain & Application Layer（server/modules/）"]
+        M_Account["account (Service / Policy / Repo)"]
+        M_Listing["listing (Service / Policy / Repo)"]
+        M_Browse["browse (Service / Repo)"]
+        M_Order["order (Service / StateMachine / Repo)"]
+        M_AfterSales["after-sales (Service / Policy / Repo)"]
+        M_Admin["admin (Service / Policy / Repo)"]
+    end
+
+    subgraph L4["Shared Infrastructure & Adapters（server/modules/shared-infra/）"]
+        Infra_DB["SupabaseClient & PostgreSQL RPC Adapter"]
+        Infra_Img["ImageValidator (sharp) & Storage Adapter"]
+        Infra_Mail["EmailGateway (Resend / Nodemailer)"]
+        Infra_Book["ExternalBookClient (Google Books / Open Library)"]
+        Infra_Audit["AuditLogService (永久稽核寫入)"]
+        Infra_Clock["DeadlineClock & pg_cron Jobs"]
+    end
+
+    subgraph SharedKernel["Shared Contracts（shared/）"]
+        Types["Domain Types & Enums (shared/types)"]
+        Schemas["Zod Schemas (shared/schemas)"]
+        Constants["Categories / Error Codes / Constants"]
+    end
+
+    Composables -->|"HTTP $fetch / useFetch"| Routes
+    Guards --> M_Account
+    Guards --> M_Listing
+    Guards --> M_Browse
+    Guards --> M_Order
+    Guards --> M_AfterSales
+    Guards --> M_Admin
+
+    M_Order -.->|"公開 Service 介面"| M_Listing
+    M_AfterSales -.->|"公開 Service 介面"| M_Order
+    M_Admin -.->|"公開 Service 介面"| M_Account
+    M_Admin -.->|"公開 Service 介面"| M_Listing
+    M_Admin -.->|"公開 Service 介面"| M_AfterSales
+
+    M_Account --> Infra_DB
+    M_Account --> Infra_Mail
+    M_Listing --> Infra_DB
+    M_Listing --> Infra_Img
+    M_Listing --> Infra_Book
+    M_Browse --> Infra_DB
+    M_Order --> Infra_DB
+    M_Order --> Infra_Clock
+    M_AfterSales --> Infra_DB
+    M_AfterSales --> Infra_Img
+    M_Admin --> Infra_DB
+    M_Admin --> Infra_Audit
+
+    L1 -.-> SharedKernel
+    L2 -.-> SharedKernel
+    L3 -.-> SharedKernel
+    L4 -.-> SharedKernel
