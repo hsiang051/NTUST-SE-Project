@@ -1,0 +1,59 @@
+classDiagram
+    direction LR
+
+    class BrowsePage {
+        <<Nuxt>>
+    }
+    class BookDetailPage {
+        <<Nuxt>>
+    }
+    class BooksApi {
+        <<Nitro>>
+        +search()
+        +detail()
+    }
+    class BrowseSchemas {
+        <<Zod>>
+        +BrowseSearchQuerySchema
+        +BookIdParamSchema
+    }
+    class BrowseService {
+        +searchBooks(query) BrowseSearchDto
+        +getBookDetail(bookId) BookDetailDto
+    }
+    class BrowseRepository {
+        <<interface>>
+        +searchBooks(query) BrowseSearchDto
+        +findBookDetail(bookId) BookDetailDto?
+    }
+    class SupabaseBrowseRepository
+    class SupabaseClientProvider {
+        <<Shared Infra>>
+        +getUserClient(event) SupabaseClient
+    }
+    class ListingReadProjection {
+        <<Listing>>
+        +books
+        +browse_active_listings
+    }
+    class PublicUserProfiles {
+        <<Account>>
+        +id
+        +nickname
+        +average_rating
+    }
+    class ListingPhotoBucket {
+        <<Shared Infra>>
+        +getPublicUrl(storagePath) string
+    }
+
+    BrowsePage ..> BooksApi : search
+    BookDetailPage ..> BooksApi : open detail
+    BooksApi ..> BrowseSchemas : validate
+    BooksApi ..> BrowseService : delegate
+    BooksApi ..> SupabaseClientProvider : inject User Client
+    BrowseService --> BrowseRepository
+    BrowseRepository <|.. SupabaseBrowseRepository
+    SupabaseBrowseRepository ..> ListingReadProjection : SELECT
+    SupabaseBrowseRepository ..> PublicUserProfiles : SELECT
+    SupabaseBrowseRepository ..> ListingPhotoBucket : resolve public URLs
