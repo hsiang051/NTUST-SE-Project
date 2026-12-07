@@ -1,0 +1,190 @@
+classDiagram
+    direction TB
+
+    class OrderStatus {
+        <<enumeration>>
+        PENDING_SHIPMENT
+        SHIPPING
+        PENDING_CONFIRMATION
+        COMPLETED
+        CANCELLED
+        DISPUTED
+    }
+
+    class DeliveryType {
+        <<enumeration>>
+        HOME_DELIVERY
+        CONVENIENCE_STORE
+    }
+
+    class ShipmentStatus {
+        <<enumeration>>
+        SHIPPED
+        DELIVERED
+    }
+
+    class OrderTransitionEvent {
+        <<enumeration>>
+        SHIP
+        PICKUP
+        CONFIRM_RECEIPT
+        CANCEL_MANUAL
+        AUTO_CANCEL_EXPIRED
+        AUTO_COMPLETE_EXPIRED
+        RAISE_DISPUTE
+        ADJUDICATE_BUYER_FAVORED
+        ADJUDICATE_SELLER_FAVORED
+    }
+
+    class BookSnapshot {
+        +String title
+        +String author
+        +String isbn
+        +String publisher
+        +String edition
+        +BookCategory category
+        +String coverUrl
+    }
+
+    class RecipientPii {
+        +DeliveryType deliveryType
+        +String recipientName
+        +String recipientPhone
+        +String recipientAddress
+        +String storeChain
+        +String storeName
+    }
+
+    class Shipment {
+        +UUID id
+        +UUID orderId
+        +String shippingMethod
+        +String trackingNumber
+        +ShipmentStatus status
+        +DateTime shippedAt
+        +DateTime pickedUpAt
+    }
+
+    class Order {
+        +UUID id
+        +UUID listingId
+        +UUID buyerId
+        +UUID sellerId
+        +Integer closingPrice
+        +BookSnapshot bookSnapshot
+        +String snapshotCondition
+        +OrderStatus status
+        +RecipientPii recipientPii
+        +UUID cancelledBy
+        +String cancelReason
+        +DateTime createdAt
+        +DateTime updatedAt
+        +DateTime shipDeadline
+        +DateTime confirmDeadline
+        +DateTime reviewDeadline
+        +Shipment shipment
+    }
+
+    class OrderStateMachine {
+        +canTransition(from, event) Boolean
+        +assertTransition(from, event) OrderStatus
+        +getAllowedEvents(status) OrderTransitionEvent[]
+        +isTerminalStatus(status) Boolean
+    }
+
+    class OrderPolicy {
+        +assertCanCreateOrder(actor, listing) void
+        +assertParticipantRole(actorId, order, requiredRole) void
+        +assertWithinDeadline(clock, now, deadline, stage) void
+        +canViewRecipientPii(viewerRole, viewerId, order) Boolean
+        +maskRecipientPii(viewerRole, viewerId, order) RecipientPii
+    }
+
+    class OrderRepository {
+        <<interface>>
+        +createOrderAtomic(params) OrderDetailDto
+        +shipOrderAtomic(params) OrderDetailDto
+        +markPickedUpAtomic(params) OrderDetailDto
+        +confirmReceiptAtomic(params) OrderDetailDto
+        +cancelOrderAtomic(params) OrderDetailDto
+        +findOrderById(client, orderId) OrderRow
+        +findOrdersByParticipant(client, userId, query) OrderSummaryDto[]
+        +findOrderForPrivilegedRead(orderId) OrderRow
+        +hasOpenOrdersForUser(userId) Boolean
+    }
+
+    class SupabaseOrderRepository {
+        -SupabaseClientProvider clientProvider
+        +createOrderAtomic(params) OrderDetailDto
+        +shipOrderAtomic(params) OrderDetailDto
+        +markPickedUpAtomic(params) OrderDetailDto
+        +confirmReceiptAtomic(params) OrderDetailDto
+        +cancelOrderAtomic(params) OrderDetailDto
+        +findOrderById(client, orderId) OrderRow
+        +findOrdersByParticipant(client, userId, query) OrderSummaryDto[]
+        +findOrderForPrivilegedRead(orderId) OrderRow
+        +hasOpenOrdersForUser(userId) Boolean
+    }
+
+    class OrderService {
+        -OrderRepository repo
+        -OrderStateMachine stateMachine
+        -OrderPolicy policy
+        -DeadlineClock clock
+        -AuditLogService auditLog
+        +createOrder(actor, input) OrderDetailDto
+        +getOrderDetail(actor, event, orderId) OrderDetailDto
+        +listMyOrders(actor, event, query) OrderSummaryDto[]
+        +markShipped(actor, orderId, input) OrderDetailDto
+        +markPickedUp(actor, orderId) OrderDetailDto
+        +confirmReceipt(actor, orderId) OrderDetailDto
+        +cancelOrder(actor, orderId, input) OrderDetailDto
+        +getOrderDetailForAdmin(adminActor, orderId, includePii, note) AdminOrderDetailDto
+        +getOrderContextForAfterSales(orderId) OrderAfterSalesContext
+        +hasOpenOrdersForUser(userId) Boolean
+    }
+
+    class SupabaseClientProvider {
+        <<interface>>
+        +getUserClient(event) SupabaseClient
+        +getServiceRoleClient() SupabaseClient
+    }
+
+    class DeadlineClock {
+        <<interface>>
+        +nowUtc() Date
+        +addHours(base, hours) Date
+        +isBeforeDeadline(now, deadline) Boolean
+        +formatTaipei(utcDate) String
+    }
+
+    class AuditLogService {
+        <<interface>>
+        +record(entry) void
+    }
+
+    class AppError {
+        +ErrorCode code
+        +Integer httpStatus
+        +String message
+        +Object details
+    }
+
+    OrderRepository <|.. SupabaseOrderRepository
+    SupabaseOrderRepository --> SupabaseClientProvider
+    OrderService --> OrderRepository
+    OrderService --> OrderStateMachine
+    OrderService --> OrderPolicy
+    OrderService --> DeadlineClock
+    OrderService --> AuditLogService
+    OrderService ..> AppError : throws
+    OrderPolicy ..> DeadlineClock : uses
+    OrderPolicy ..> OrderStatus : checks
+    OrderStateMachine ..> OrderStatus : validates
+    OrderStateMachine ..> OrderTransitionEvent : maps
+    Order *-- BookSnapshot
+    Order o-- RecipientPii
+    Order "1" o-- "0..1" Shipment
+    Order --> OrderStatus
+    RecipientPii --> DeliveryType
+    Shipment --> ShipmentStatus
