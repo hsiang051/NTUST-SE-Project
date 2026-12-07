@@ -1,0 +1,46 @@
+sequenceDiagram
+    autonumber
+    actor User as 使用者瀏覽器 (Nuxt App)
+    participant API as Nitro API (/api/uploads/images)
+    participant Guard as ServerGuards
+    participant Svc as ImageUploadService
+    participant Val as SharpImageValidator (sharp)
+    participant Store as SupabaseStorageAdapter
+    participant Bucket as Supabase Storage
+
+    User->>API: POST multipart/form-data (file, purpose)
+    alt purpose == listing_photo
+        API->>Guard: requireVerifiedUser(event)
+    else purpose == dispute_evidence
+        API->>Guard: requireAuth(event)
+    end
+    Guard-->>API: AuthContext (或拋出 401 / 403)
+
+    API->>Svc: uploadImage(actorId, purpose, fileBuffer)
+    Svc->>Val: validateAndDecode(fileBuffer, declaredMime)
+
+    alt fileBuffer.byteLength == 0 或超過 5 MB
+        Val-->>API: 拋出 AppError (400 / 413 IMAGE_TOO_LARGE)
+        API-->>User: 回傳統一錯誤 JSON（含原因）
+    else 檔案大小合法
+        Val->>Val: sharp(buffer, failOn=error).metadata()
+        alt 真實格式不屬於 jpeg / png / webp
+            Val-->>API: 拋出 AppError (422 IMAGE_UNSUPPORTED_FORMAT)
+            API-->>User: 回傳統一錯誤 JSON（格式不符）
+        else 格式合法，執行完整像素解碼
+            Val->>Val: sharp(buffer, failOn=error).stats()
+            alt 影像截斷或損毀無法解碼
+                Val-->>API: 拋出 AppError (422 IMAGE_CORRUPTED)
+                API-->>User: 回傳統一錯誤 JSON（無法解讀為圖片）
+            else 解碼驗證通過
+                Val-->>Svc: ValidatedImage (format, mimeType, sizeBytes)
+                Svc->>Svc: 決定目標桶 (listing-photos / dispute-evidence) 與 UUID 路徑
+                Svc->>Store: uploadObject(bucket, path, buffer, mimeType)
+                Store->>Bucket: 透過 service_role 上傳物件
+                Bucket-->>Store: 上傳成功
+                Store-->>Svc: StorageUploadResult
+                Svc-->>API: UploadedImageDto
+                API-->>User: 201 Created (bucket, path, mimeType, sizeBytes, publicUrl)
+            end
+        end
+    end
