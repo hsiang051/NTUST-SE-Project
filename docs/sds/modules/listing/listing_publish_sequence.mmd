@@ -39,23 +39,29 @@ sequenceDiagram
             Repo-->>Service: 本人刊登或查無
         end
         Service->>Policy: 檢核擁有權、狀態與上架條件
-        Service->>Shared: verifyListingPhotos(actorId, photoPaths)
-        alt Policy 或照片驗證失敗
-            Service-->>API: 4xx 或驗證服務失敗，無刊登異動
+        alt 擁有權、狀態或上架條件不符
+            Service-->>API: 業務錯誤，無刊登異動
             API-->>Seller: 統一錯誤回應
-        else 檢核通過
-            Service->>Repo: createListing 或 relistListing
-            Repo->>DB: listing_create 或 listing_relist（Service Role Client、actorId）
-            alt 建立
-                DB->>DB: 重驗帳號，按 ISBN 規則建立或重用書目
-                DB->>DB: 同交易寫入 ACTIVE 刊登與實拍照片
-            else 重新上架
-                DB->>DB: 重驗帳號並鎖定刊登列，重驗本人與 INACTIVE
-                DB->>DB: 同交易更新書況、價格及照片，轉 ACTIVE
+        else 上架條件通過
+            Service->>Shared: verifyOwnedImages({ actorId, purpose: listing_photo, paths: photoPaths })
+            Shared-->>Service: VerifiedImageRef[] 或查驗錯誤
+            alt 查驗失敗
+                Service-->>API: 400／403／422 或 503，無刊登異動
+                API-->>Seller: 統一錯誤回應
+            else 查驗通過
+                Service->>Repo: createListing 或 relistListing
+                Repo->>DB: listing_create 或 listing_relist（Service Role Client、actorId）
+                alt 建立
+                    DB->>DB: 重驗帳號，按 ISBN 規則建立或重用書目
+                    DB->>DB: 同交易寫入 ACTIVE 刊登與實拍照片
+                else 重新上架
+                    DB->>DB: 重驗帳號並鎖定刊登列，重驗本人與 INACTIVE
+                    DB->>DB: 同交易更新書況、價格及照片，轉 ACTIVE
+                end
+                DB-->>Repo: 已提交的刊登或回滾錯誤
+                Repo-->>Service: 刊登資料或錯誤
+                Service-->>API: ListingDto 或錯誤
+                API-->>Seller: 建立 201、重新上架 200 或統一錯誤回應
             end
-            DB-->>Repo: 已提交的刊登或回滾錯誤
-            Repo-->>Service: 刊登資料或錯誤
-            Service-->>API: ListingDto 或錯誤
-            API-->>Seller: 建立 201、重新上架 200 或統一錯誤回應
         end
     end

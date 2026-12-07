@@ -7,6 +7,7 @@
 | 任務 | [GitHub Issue #8](https://github.com/hsiang051/NTUST-SE-Project/issues/8) 的 Listing 細部設計 |
 | 基線 | `origin/main` 的 `757db03c44cad9f7b22e8a048ddf5bc4fa8f567d`。使用 SRS v1.0、UML v1.2（含五份原始圖檔）、SDS v0.1.1 與 Listing 模板。 |
 | 補充參考 | Shared Infra 尚未合併的 SDS 草稿（`docs/sds-shared-infra` 分支，文件 blob `f0191db519bc93fde19861204ce183760f225a99`）。借用候選上傳與 ISBN 介面，擁有權查驗及公開照片行為列入團隊確認。 |
+| 後續契約對齊 | [PR #13](https://github.com/hsiang051/NTUST-SE-Project/pull/13) 合併後，以 `5c8cddc` 的 Shared Infra SDS 更新照片查驗方法、回傳值、錯誤碼、流程圖及測試規劃。 |
 | AI 協作 | Codex 根據既有需求與架構擬定元件、流程、資料與權限、介面和測試規劃，並將人工待確認事項寫入 SDS。 |
 | AI 產出 | [Listing SDS](./SDS_listing.md) ｜ [類別圖](./listing_class_diagram.mmd) ｜ [刊登循序圖](./listing_publish_sequence.mmd) |
 | 人工確認 | 待使用者與團隊確認。設計決策與具體待確認事項見 Listing SDS 第 9 節。 |
@@ -41,6 +42,6 @@
 ## 驗證紀錄
 
 - Issue #8 的 8 項需求均可追溯至 SRS、Listing 元件及驗證方式（8/8）。規劃 10 項 Vitest 單元測試與必要的整合驗證。
-- 交付文件中的 20 個相對連結皆可解析。
+- 交付文件中的 22 個相對連結皆可解析。
 - 兩份 Mermaid 原始檔與文件內嵌版本逐位元組相同。兩圖以本機 VS Code 內附 Mermaid 渲染器及 Chrome 離線檢查，均成功產出 SVG。類別圖的狀態、分類及公開方法分別與 UML 及 Listing 介面一致。
 - 本次驗證為文件及圖檔檢查，Vitest、資料庫及正式 Part B 審查均留待後續階段。

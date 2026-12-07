@@ -34,7 +34,7 @@ classDiagram
 
     class ImageUploadService {
         <<shared-infra>>
-        +verifyListingPhotos(actorId, photoPaths)
+        +verifyOwnedImages(params) VerifiedImageRef[]
     }
 
     class Book {

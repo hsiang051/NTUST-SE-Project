@@ -41,9 +41,9 @@
 | `ListingPolicy` | `server/modules/listing/listing.policy.ts` | 以純函式檢查擁有權、操作與狀態、價格、書況、照片數量與實拍聲明。 | `shared/types`、`shared/constants` |
 | `ListingRepository` | `server/modules/listing/listing.repository.ts` | 定義資料存取介面並封裝 Supabase 實作。一般讀取走 User Client，寫入呼叫特定 PostgreSQL RPC。 | `SupabaseClientProvider`、`shared/types` |
 | `ExternalBookClient` | `server/modules/shared-infra/external-book.client.ts` | 依 ISBN 向 Google Books API 或 Open Library API 查詢，封裝供應商選擇、資料轉換、逾時與降級。 | 由 `shared-infra` 管理 Adapter |
-| `ImageUploadService` | `server/modules/shared-infra/image-upload.service.ts`（草稿） | 共用上傳端點委派格式、大小及完整解碼檢核。建立、換照片及重新上架前，Listing 向它確認照片路徑屬於該賣家且為已驗證的刊登照片。 | 由 `shared-infra` 管理圖片驗證與 Storage Adapter |
+| `ImageUploadService` | `server/modules/shared-infra/image-upload.service.ts` | 共用上傳端點委派格式、大小及完整解碼檢核。Listing 在建立、換照片及重新上架前，透過 `verifyOwnedImages` 查驗照片路徑的用途、歸屬與存在性。 | 由 `shared-infra` 管理圖片驗證與 Storage Adapter |
 
-前端以 HTTP 與 `shared/` 共用契約互動。Nitro Route Handler 執行守衛、解析 DTO、呼叫 Service 和轉換 HTTP 錯誤。Service 接收伺服器建立的權限上下文，依賴透過建構子或工廠注入。Listing 沿用 `DD-03` 的共用 Adapter，Policy 維持純函式。圖中 `ListingPhoto` 為持久化明細，對應 UML 的 `Listing.photoUrls`。`Book` 的選填欄位與刪帳後 `sellerId` 的空值規則見第 6 節。圖中的 `verifyListingPhotos` 為待團隊確認的共用介面。
+前端以 HTTP 與 `shared/` 共用契約互動。Nitro Route Handler 執行守衛、解析 DTO、呼叫 Service 和轉換 HTTP 錯誤。Service 接收伺服器建立的權限上下文，依賴透過建構子或工廠注入。Listing 沿用 `DD-03` 的共用 Adapter，Policy 維持純函式。圖中 `ListingPhoto` 為持久化明細，對應 UML 的 `Listing.photoUrls`。`Book` 的選填欄位與刪帳後 `sellerId` 的空值規則見第 6 節。照片查驗採用已合併的 [PR #13](https://github.com/hsiang051/NTUST-SE-Project/pull/13) 所定義的 `ImageUploadService.verifyOwnedImages`。
 
 原始圖檔：[listing_class_diagram.mmd](./listing_class_diagram.mmd)
 
@@ -84,7 +84,7 @@ classDiagram
 
     class ImageUploadService {
         <<shared-infra>>
-        +verifyListingPhotos(actorId, photoPaths)
+        +verifyOwnedImages(params) VerifiedImageRef[]
     }
 
     class Book {
@@ -168,7 +168,7 @@ classDiagram
 ### 3.3 建立刊登並上架（UC10，FR-005、FR-008、BR-001、NFR-007）
 
 1. 賣家經 `POST /api/uploads/images` 逐張上傳實拍照片，指定用途 `listing_photo`。共用服務驗證 JPEG／PNG／WebP、單張 ≤ 5 MB 及實際解碼，成功才寫入 Storage。表單收集回傳的 `path`。
-2. 賣家送出書目、書況、價格、1～5 個互異的照片路徑及實拍聲明 `true`。Service 檢核寫入身分與業務條件，委派共用服務確認每張照片的存在、用途與擁有者。由經驗證的上傳物件重驗引用資格，沿用其格式、大小與解碼檢核結果；失敗時提示原因。
+2. 賣家送出書目、書況、價格、1～5 個互異的照片路徑及實拍聲明 `true`。Service 檢核寫入身分與業務條件，呼叫 `verifyOwnedImages({ actorId: actor.userId, purpose: "listing_photo", paths: photoPaths })`。共用服務查驗每張照片的存在、用途與擁有者，沿用上傳時的格式、大小及解碼結果。查驗成功後用 `VerifiedImageRef[]` 的 `path` 寫入照片明細，並使用伺服器產生的 `publicUrl` 組裝回應。失敗時依 §4.2 回應，停止寫入。
 3. `listing_create` 在同一交易重驗賣家、建立或重用書目、建立一筆對應一本實體書的 `Listing` 和所有照片明細。建立成功即為 `ACTIVE` 並回 `201`。資料庫寫入失敗時書目、刊登、照片明細一起回滾，已驗證的上傳照片仍可用於重送表單。若請求逾時而結果不明，先重新整理本人刊登清單確認結果，避免重複建立。
 
 ### 3.4 編輯、下架與手動重新上架（UC11，FR-005、FR-008、BR-013）
@@ -184,9 +184,9 @@ classDiagram
 | 訂單完成 | `LOCKED` → `SOLD` | Order 或裁決流程依架構原子更新 |
 | 管理員強制下架 | `ACTIVE` → `INACTIVE` | Admin 守衛及稽核，Listing 端契約見第 9.2 節（FR-021） |
 
-- `LOCKED` 與 `SOLD` 禁止賣家編輯、下架及重新上架。賣家端點僅支援表中列出的操作。編輯採欄位更新，§4.3 定義照片替換條件。
+- `LOCKED` 與 `SOLD` 禁止賣家編輯、下架及重新上架。賣家端點僅支援表中列出的操作。編輯採欄位更新，有換照片時依 §3.3 呼叫 `verifyOwnedImages`；§4.3 定義照片替換條件。
 - 下架由 Listing 經 Repository 呼叫 `listing_delist`，將原刊登轉為 `INACTIVE`。此流程使用 `shared-infra` 提供的 Supabase Client；照片物件、照片明細與原有公開網址均保留。
-- 重新上架須於同一請求送出 `inStockConfirmed: true`、本次書況、價格及照片集合。可沿用仍有效的既有照片。賣家重新檢視後可送出與原值相同的書況描述。成功後沿用原刊登 ID，舊訂單資料及快照保持原樣，新下單由 Order 建立新訂單並按 BR-002 競爭鎖定。
+- 重新上架須於同一請求送出 `inStockConfirmed: true`、本次書況、價格及照片集合。可沿用仍有效的既有照片，完整照片集合須依 §3.3 呼叫 `verifyOwnedImages` 查驗。賣家重新檢視後可送出與原值相同的書況描述。成功後沿用原刊登 ID，舊訂單資料及快照保持原樣，新下單由 Order 建立新訂單並按 BR-002 競爭鎖定。
 - 更新前 Service 查驗目前擁有權與狀態，再由 RPC 對 `listings` 同一列取鎖並重新判定。若下單先取得鎖並已轉 `LOCKED`，賣家寫入回 `409`。若賣家先完成編輯，後續成功下單以新資料建立快照。若賣家先下架，後續下單無法通過 `ACTIVE` 條件。
 
 原始圖檔：[listing_publish_sequence.mmd](./listing_publish_sequence.mmd)
@@ -233,24 +233,30 @@ sequenceDiagram
             Repo-->>Service: 本人刊登或查無
         end
         Service->>Policy: 檢核擁有權、狀態與上架條件
-        Service->>Shared: verifyListingPhotos(actorId, photoPaths)
-        alt Policy 或照片驗證失敗
-            Service-->>API: 4xx 或驗證服務失敗，無刊登異動
+        alt 擁有權、狀態或上架條件不符
+            Service-->>API: 業務錯誤，無刊登異動
             API-->>Seller: 統一錯誤回應
-        else 檢核通過
-            Service->>Repo: createListing 或 relistListing
-            Repo->>DB: listing_create 或 listing_relist（Service Role Client、actorId）
-            alt 建立
-                DB->>DB: 重驗帳號，按 ISBN 規則建立或重用書目
-                DB->>DB: 同交易寫入 ACTIVE 刊登與實拍照片
-            else 重新上架
-                DB->>DB: 重驗帳號並鎖定刊登列，重驗本人與 INACTIVE
-                DB->>DB: 同交易更新書況、價格及照片，轉 ACTIVE
+        else 上架條件通過
+            Service->>Shared: verifyOwnedImages({ actorId, purpose: listing_photo, paths: photoPaths })
+            Shared-->>Service: VerifiedImageRef[] 或查驗錯誤
+            alt 查驗失敗
+                Service-->>API: 400／403／422 或 503，無刊登異動
+                API-->>Seller: 統一錯誤回應
+            else 查驗通過
+                Service->>Repo: createListing 或 relistListing
+                Repo->>DB: listing_create 或 listing_relist（Service Role Client、actorId）
+                alt 建立
+                    DB->>DB: 重驗帳號，按 ISBN 規則建立或重用書目
+                    DB->>DB: 同交易寫入 ACTIVE 刊登與實拍照片
+                else 重新上架
+                    DB->>DB: 重驗帳號並鎖定刊登列，重驗本人與 INACTIVE
+                    DB->>DB: 同交易更新書況、價格及照片，轉 ACTIVE
+                end
+                DB-->>Repo: 已提交的刊登或回滾錯誤
+                Repo-->>Service: 刊登資料或錯誤
+                Service-->>API: ListingDto 或錯誤
+                API-->>Seller: 建立 201、重新上架 200 或統一錯誤回應
             end
-            DB-->>Repo: 已提交的刊登或回滾錯誤
-            Repo-->>Service: 刊登資料或錯誤
-            Service-->>API: ListingDto 或錯誤
-            API-->>Seller: 建立 201、重新上架 200 或統一錯誤回應
         end
     end
 ```
@@ -290,19 +296,21 @@ interface ListingService {
 }
 ```
 
-`ListingDto` 含 `id`、`book`（`id` 及七項書目欄位）、`price`、`conditionDescription`、`status`、`photoDeclaration`、按位置排序的 `photos: { path, url }[]`、`createdAt`、`updatedAt`（ISO 8601）。賣家回填 `path` 以保留既有照片。`url` 由伺服器根據受信任的 Storage 路徑產生。`IsbnLookupDto` 為 `{ found: true, book: { title, author, publisher, coverUrl } }` 或 `{ found: false, message: "查無資料，請手動填寫" }`，其中 `publisher`、`coverUrl` 可為 `null`。
+`ListingDto` 含 `id`、`book`（`id` 及七項書目欄位）、`price`、`conditionDescription`、`status`、`photoDeclaration`、按位置排序的 `photos: { path, url }[]`、`createdAt`、`updatedAt`（ISO 8601）。賣家回填 `path` 以保留既有照片。`url` 由伺服器根據受信任的 Storage 路徑產生；寫入時可採用 `VerifiedImageRef.publicUrl`。`IsbnLookupDto` 為 `{ found: true, book: { title, author, publisher, coverUrl } }` 或 `{ found: false, message: "查無資料，請手動填寫" }`，其中 `publisher`、`coverUrl` 可為 `null`。
 
-錯誤依 [PR #13 的共用契約](https://github.com/hsiang051/NTUST-SE-Project/blob/1137fc4ed3fcfdddc1a5a8b615d093a4fccea612/docs/sds/modules/shared-infra/SDS_shared_infra.md#L520-L551)，由 `toHttpError` 統一成 `{ error: { code, message, details, requestId } }`。欄位驗證可在 `details` 附安全的欄位路徑。資料庫錯誤轉成對應業務碼。
+錯誤依 [Shared Infra SDS](../shared-infra/SDS_shared_infra.md) §4.3，由 `toHttpError` 統一成 `{ error: { code, message, details, requestId } }`。欄位驗證可在 `details` 附安全的欄位路徑。資料庫錯誤轉成對應業務碼。
 
 | HTTP | code | 情境／顯示訊息 |
 | :--- | :--- | :--- |
-| 400 | `VALIDATION_ERROR` | 缺少欄位、ISBN 格式或校驗碼錯誤、文字或價格超限、照片數量或路徑格式錯誤、缺少聲明或庫存確認。若引用的照片不存在、非本人上傳或用途錯誤，在 `details` 標示對應的 `photoPaths` 欄位並提示「請重新上傳該張實拍照片」。 |
+| 400 | `VALIDATION_ERROR` | 缺少欄位、ISBN 格式或校驗碼錯誤、文字或價格超限、照片數量或路徑格式錯誤、路徑重複、缺少聲明或庫存確認。可在 `details` 標示對應欄位。 |
 | 401 | `UNAUTHORIZED` | 未登入或工作階段失效。請先登入。 |
 | 403 | `EMAIL_NOT_VERIFIED` | 查詢 ISBN、建立或上架時未驗證 Email。請先完成 Email 驗證。 |
 | 403 | `ACCOUNT_SUSPENDED` | 停用帳號嘗試寫入。帳號已停用。 |
+| 403 | `FORBIDDEN` | 引用他人上傳的照片或跨用途引用。請使用本人上傳的刊登照片。 |
 | 404 | `NOT_FOUND` | 刊登不存在或非本人，統一顯示「找不到刊登」。 |
 | 409 | `INVALID_STATE_TRANSITION` | 操作不適用當前狀態（含並行狀態轉移）。刊登狀態已變更或無法執行此操作。 |
 | 409 | `CONFLICT` | ISBN 已對應其他版次或既有書目無可比對版次。請確認 ISBN 與版次。 |
+| 422 | `IMAGE_NOT_FOUND` | 照片路徑對應的物件不存在。請重新上傳該張實拍照片。 |
 | 413／422 | `IMAGE_TOO_LARGE`／`IMAGE_UNSUPPORTED_FORMAT`／`IMAGE_CORRUPTED` | 共用上傳端點回報超過 5 MB、實際格式不支援或解碼失敗。 |
 | 503 | `EXTERNAL_SERVICE_UNAVAILABLE` | 照片驗證所需的 Storage 暫時無法存取。請稍後重試。ISBN 查無資料或逾時降級見 §3.1。 |
 | 500 | `INTERNAL_ERROR` | 未預期例外。暫時無法處理刊登。 |
@@ -325,7 +333,7 @@ interface ListingService {
 | `RelistListingSchema` | 必填 `conditionDescription`、`price`、`photoPaths`、`photoDeclaration` 且 `inStockConfirmed: true`。 |
 | `conditionDescription` | 必填時修剪後 1～2,000 字，自由文字。 |
 | `price` | JSON 數字，限新臺幣整數 1～100,000（含邊界）。 |
-| `photoPaths`、`photoDeclaration` | 照片路徑為 1～5 個互異、符合共用上傳格式的 UUID 物件路徑，依輸入順序顯示。聲明須為布林字面值 `true`。Zod 檢查形狀，伺服器依 §5 查驗實際物件與擁有者。 |
+| `photoPaths`、`photoDeclaration` | 照片路徑為 1～5 個互異、符合共用上傳格式的 UUID 物件路徑，副檔名為 `jpg`、`png` 或 `webp`，依輸入順序顯示。聲明須為布林字面值 `true`。Zod 檢查形狀，伺服器依 §5 查驗照片用途、擁有者及實際物件是否存在。 |
 
 | `BookCategory` | 顯示名稱 | `BookCategory` | 顯示名稱 |
 | :--- | :--- | :--- | :--- |
@@ -344,10 +352,10 @@ interface ListingService {
 | Nitro User Client | `serverSupabaseClient(event)` 帶入請求的 JWT，由本人列表／詳情查詢使用。Browse 公開讀取同樣受 RLS 約束，匿名僅可看允許公開的在售資料。 |
 | Nitro Service Role Client | `serverSupabaseServiceRole(event)` 限第 6.3 節的原子寫入或特權狀態操作。守衛完成後由伺服器傳入 `actorId`，RPC 按操作重查帳號、擁有權及前置狀態。瀏覽器只經 Nitro 呼叫業務操作，金鑰留在伺服器。 |
 | 前端輸入 | Zod 拒絕額外鍵（如 `sellerId`、`actorId`、`status`）。任意 URL 只允許用作書目封面，刊登實拍引用只能來自共用上傳。書況與書目文字以純文字顯示。 |
-| 實拍照片 | Storage 寫入限通過共用上傳管線。Listing 送出或上架時，透過共用服務確認物件存在於 `listing-photos`、用途為 `listing_photo`，且屬於可信 `actorId`。擁有權以伺服器在上傳時產生、瀏覽器無法寫入的路徑前綴或等價的可信 Storage 資訊驗證，檔案禁止使用者覆寫或刪除。重新上架沿用原物件時也須重新確認引用資格。 |
+| 實拍照片 | Storage 寫入限通過共用上傳管線。Listing 透過 `verifyOwnedImages` 確認物件存在於 `listing-photos`、用途為 `listing_photo`，且路徑的賣家 UUID 等於伺服器驗證取得的 `actorId`。該路徑前綴由伺服器在上傳時產生，檔案禁止使用者覆寫或刪除。重新上架沿用原物件時也須重新確認引用資格。 |
 | 個資最小化 | Listing 僅使用賣家識別碼做授權與關聯。公開刊登回應限展示內容及賣家公開暱稱、平均評價（FR-004、FR-011），本人 DTO 限第 4.2 節欄位。帳號憑證、Email 及買家收件資料均由原主責模組管理。醫療器材相關網路安全與風險條款（IEC 81001-5-1、ISO 14971）為 `N/A`。 |
 
-錯誤輸出省略權限查驗細節、原始 SQL、堆疊及憑證。`listing-photos` 沿用 [PR #13 的公開唯讀設定](https://github.com/hsiang051/NTUST-SE-Project/blob/1137fc4ed3fcfdddc1a5a8b615d093a4fccea612/docs/sds/modules/shared-infra/SDS_shared_infra.md#L573-L578)。下架後，公開瀏覽只顯示仍為 `ACTIVE` 的刊登；持有原照片網址的人仍可讀取保留的照片。
+錯誤輸出省略權限查驗細節、原始 SQL、堆疊及憑證。`listing-photos` 沿用 [Shared Infra SDS](../shared-infra/SDS_shared_infra.md) §5.3 的公開唯讀設定。下架後，公開瀏覽只顯示仍為 `ACTIVE` 的刊登；持有原照片網址的人仍可讀取保留的照片。
 
 ## 6. 資料模型與持久化設計（Data Schema & Persistence）
 
@@ -434,7 +442,7 @@ GRANT EXECUTE ON FUNCTION public.listing_relist(uuid, uuid, jsonb) TO service_ro
 | `UT-LST-04` | `listing.service.spec.ts` | 外部回傳命中、查無、逾時後回 `null` | 命中僅回四個候選欄位；無結果回指定提示；查詢不呼叫寫入 |
 | `UT-LST-05` | `listing.schema.spec.ts` | 價格 0／1／100,000／100,001／小數／數字字串；文字全空白、200／201、2,000／2,001 字；有效和無效分類 | 僅接受合法範圍及 12 項分類，去除前後空白 |
 | `UT-LST-06` | `listing.schema.spec.ts` | 0／1／5／6 張照片、重複路徑、聲明缺失或為 `false`、替換照片未聲明 | 只接受 1～5 個互異有效路徑且聲明為 `true`；替換照片必須同送聲明 |
-| `UT-LST-07` | `listing.service.spec.ts` | 共用驗證拒絕不存在、他人、錯用途照片；Storage 暫不可用 | 照片引用無效回 `400 VALIDATION_ERROR`，Storage 暫不可用回 `503 EXTERNAL_SERVICE_UNAVAILABLE`，兩者均停止寫入 |
+| `UT-LST-07` | `listing.service.spec.ts` | 注入 Fake 圖片服務，查驗成功或回報路徑格式錯誤、他人或錯用途照片、物件不存在、Storage 暫不可用 | 成功時寫入已驗證的 `path`；分別回 `400 VALIDATION_ERROR`、`403 FORBIDDEN`、`422 IMAGE_NOT_FOUND`、`503 EXTERNAL_SERVICE_UNAVAILABLE` 並停止寫入 |
 | `UT-LST-08` | `listing.service.spec.ts` | 合法建立；編輯／下架時 RPC 回報刊登已被下單鎖定 | 建立發出一次原子寫入並回傳一筆 `ACTIVE`；前置狀態失效回 `409` |
 | `UT-LST-09` | `listing.service.spec.ts` | `INACTIVE` 缺少庫存確認、缺書況、照片失效、沿用仍有效照片 | 無法通過檢核時保留 `INACTIVE`；合法請求更新書況並在相同 ID 重新上架 |
 | `UT-LST-10` | `listing.service.spec.ts` | Fake Repository 回傳既有 ISBN 書目、回傳無 ISBN 新書目，或回報相同 ISBN 版次衝突 | 回應反映實際關聯的書目；衝突回 `409` |
@@ -457,7 +465,7 @@ GRANT EXECUTE ON FUNCTION public.listing_relist(uuid, uuid, jsonb) TO service_ro
 | 確認對象 | 事項 |
 | :--- | :--- |
 | Listing／需求負責人 | 確認 ISBN 正規化與同 ISBN／不同明填版次回 `409` 的做法，包含既有版次空白時如何補正、重用既有書目時如何呈現實際欄位。確認編輯只變更刊登資料，以及重上架時重新檢視後可提交相同書況文字。 |
-| [Shared Infra](../shared-infra/SDS_shared_infra.md) | 確認 `verifyListingPhotos(actorId, photoPaths)` 或等價介面，以及未附掛照片的保留方式。 |
+| [Shared Infra](../shared-infra/SDS_shared_infra.md) | 確認未附掛照片的保留方式。 |
 | [Account](../account/SDS_account.md) | 確認登入身分、`users` 欄位與 FK。刪除賣家個人檔案前，由帳號流程協調刊登退出可售狀態及防止同時下單，保留交易所引用的刊登與書目，再清空刊登的賣家關聯。確認實際交易邊界、鎖順序與刪帳後顯示。 |
 | [Browse](../browse/SDS_browse.md) | 確認公開唯讀投影或公開 Service 查詢介面、`ACTIVE` 篩選、書目與刊登照片串接及賣家公開欄位。查詢不得跨模組存取 Listing 內部 Repository；兩側對齊 RLS 可見性與投影欄位。 |
 | [Order](../order/SDS_order.md)／[After-Sales](../after-sales/SDS_after_sales.md) | 確認跨實體 RPC 的刊登列鎖、鎖順序與狀態／欄位契約。下單須凍結成交價、書況與書目七欄；三種取消均轉 `INACTIVE`。重新上架之後保留舊單且遵守 BR-002。 |
