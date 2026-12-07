@@ -1,0 +1,129 @@
+classDiagram
+    direction TB
+
+    class AccountService {
+        -AccountPolicy policy
+        -AccountRepository repo
+        -AuthAdminAdapter authAdapter
+        -EmailGateway emailGateway
+        -DeadlineClock clock
+        +register(input) UserProfileDto
+        +login(event, input) LoginResultDto
+        +logout(event) void
+        +verifyEmail(rawToken) void
+        +resendVerification(actor) void
+        +getMyProfile(event, actor) UserProfileDto
+        +getPublicProfile(event, userId) PublicUserProfileDto
+        +updateNickname(actor, input) UserProfileDto
+        +changePassword(actor, input) void
+        +requestAccountDeletion(event, actor, input) void
+        +setUserActiveStatus(operatorId, targetUserId, isActive) UserProfileDto
+    }
+
+    class AccountPolicy {
+        +normalizeEmail(rawEmail) String
+        +validatePasswordStrength(password) Boolean
+        +validateNickname(rawNickname) String
+        +canResendVerification(lastSentAt, now, cooldownSec) Boolean
+        +canDeleteAccount(unfinishedOrderCount, pendingDisputeCount) Boolean
+        +toPublicProfileDto(userRow) PublicUserProfileDto
+        +toPrivateProfileDto(userRow, listingCount) UserProfileDto
+    }
+
+    class AccountRepository {
+        <<interface>>
+        +createUserWithToken(params) UserRow
+        +findById(event, userId) UserRow
+        +findPublicById(event, userId) PublicUserRow
+        +countListingsBySeller(event, userId) Integer
+        +findLatestTokenCreatedAt(userId) Date
+        +replaceVerificationToken(userId, tokenHash, expiresAt) void
+        +consumeVerificationTokenRpc(tokenHash) UUID
+        +updateNickname(userId, nickname) UserRow
+        +updateActiveStatus(userId, isActive) UserRow
+        +deleteAccountDataRpc(userId) void
+    }
+
+    class SupabaseAccountRepository {
+        -SupabaseClientProvider clientProvider
+        +createUserWithToken(params) UserRow
+        +findById(event, userId) UserRow
+        +findPublicById(event, userId) PublicUserRow
+        +countListingsBySeller(event, userId) Integer
+        +findLatestTokenCreatedAt(userId) Date
+        +replaceVerificationToken(userId, tokenHash, expiresAt) void
+        +consumeVerificationTokenRpc(tokenHash) UUID
+        +updateNickname(userId, nickname) UserRow
+        +updateActiveStatus(userId, isActive) UserRow
+        +deleteAccountDataRpc(userId) void
+    }
+
+    class AuthAdminAdapter {
+        <<interface>>
+        +createAuthUser(email, password) UUID
+        +deleteAuthUser(userId) void
+        +signInWithPassword(event, email, password) UUID
+        +signOut(event) void
+        +verifyCurrentPassword(email, password) Boolean
+        +updatePassword(userId, newPassword) void
+    }
+
+    class SupabaseAuthAdminAdapter {
+        -SupabaseClientProvider clientProvider
+        +createAuthUser(email, password) UUID
+        +deleteAuthUser(userId) void
+        +signInWithPassword(event, email, password) UUID
+        +signOut(event) void
+        +verifyCurrentPassword(email, password) Boolean
+        +updatePassword(userId, newPassword) void
+    }
+
+    class EmailGateway {
+        <<interface>>
+        +sendVerificationEmail(payload) void
+    }
+
+    class DeadlineClock {
+        <<interface>>
+        +nowUtc() Date
+        +addHours(base, hours) Date
+        +isBeforeDeadline(now, deadline) Boolean
+        +formatTaipei(utcDate) String
+    }
+
+    class SupabaseClientProvider {
+        <<interface>>
+        +getUserClient(event) SupabaseClient
+        +getServiceRoleClient() SupabaseClient
+    }
+
+    class UserProfileDto {
+        +UUID id
+        +String email
+        +String nickname
+        +SystemRole role
+        +Boolean isEmailVerified
+        +Float averageRating
+        +Integer listingCount
+        +String registeredAt
+    }
+
+    class PublicUserProfileDto {
+        +UUID id
+        +String nickname
+        +Float averageRating
+    }
+
+    AccountRepository <|.. SupabaseAccountRepository
+    AuthAdminAdapter <|.. SupabaseAuthAdminAdapter
+
+    AccountService --> AccountPolicy
+    AccountService --> AccountRepository
+    AccountService --> AuthAdminAdapter
+    AccountService --> EmailGateway
+    AccountService --> DeadlineClock
+    AccountService ..> UserProfileDto : returns
+    AccountService ..> PublicUserProfileDto : returns
+
+    SupabaseAccountRepository --> SupabaseClientProvider
+    SupabaseAuthAdminAdapter --> SupabaseClientProvider
