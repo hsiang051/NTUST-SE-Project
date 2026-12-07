@@ -1,0 +1,61 @@
+sequenceDiagram
+    autonumber
+    actor Seller as 賣家
+    actor Buyer as 買家
+    participant API as Nitro API (/api/orders/*)
+    participant Svc as OrderService
+    participant SM as OrderStateMachine
+    participant Clock as DeadlineClock
+    participant PG as PostgreSQL (Order Atomic RPCs)
+
+    alt 分支 A：待出貨期間主動取消（FR-016, BR-013）
+        Buyer->>API: POST /api/orders/:id/cancel (或賣家發起取消)
+        API->>Svc: cancelOrder(actor, orderId, input)
+        Svc->>SM: assertTransition(PENDING_SHIPMENT, CANCEL_MANUAL)
+        Svc->>Clock: isBeforeDeadline(nowUtc, order.shipDeadline)
+        alt nowUtc >= shipDeadline（已滿出貨期限）
+            Clock-->>Svc: false
+            Svc-->>API: AppError(422, 'DEADLINE_EXPIRED')
+            API-->>Buyer: 422 逾出貨期限，拒絕操作
+        else nowUtc < shipDeadline
+            Clock-->>Svc: true
+            Svc->>PG: RPC cancel_order_atomic(orderId, actorId, reason)
+            PG->>PG: FOR UPDATE 鎖定訂單與刊登，複驗 PENDING_SHIPMENT 與 NOW() < ship_deadline
+            PG->>PG: orders.status = 'CANCELLED', listings.status = 'INACTIVE' (不自動恢復可售)
+            PG-->>Svc: OrderDetailDto (賣家側遮蔽買家收件個資 BR-011)
+            Svc-->>API: OrderDetailDto
+            API-->>Buyer: 200 OK (訂單已取消，刊登轉已下架)
+        end
+
+    else 分支 B：正常履約出貨、取貨與確認收貨（FR-013 ~ FR-015）
+        Seller->>API: POST /api/orders/:id/ship (shippingMethod 1~50字, trackingNumber 1~100英數連字號)
+        API->>Svc: markShipped(sellerActor, orderId, input)
+        Svc->>SM: assertTransition(PENDING_SHIPMENT, SHIP)
+        Svc->>Clock: isBeforeDeadline(nowUtc, order.shipDeadline) -> true
+        Svc->>PG: RPC ship_order_atomic(orderId, sellerId, method, tracking)
+        PG->>PG: INSERT shipments (status='SHIPPED', shipped_at=NOW()) & orders.status='SHIPPING'
+        PG-->>API: 200 OK (訂單轉運送中)
+
+        Buyer->>API: POST /api/orders/:id/pickup (手動點選已取貨 FR-014)
+        API->>Svc: markPickedUp(buyerActor, orderId)
+        Svc->>SM: assertTransition(SHIPPING, PICKUP)
+        Svc->>PG: RPC mark_order_picked_up_atomic(orderId, buyerId)
+        PG->>PG: 讀取現行 system_settings.confirm_deadline_hours (BR-012)
+        PG->>PG: UPDATE shipments (status='DELIVERED', picked_up_at=NOW())
+        PG->>PG: UPDATE orders (status='PENDING_CONFIRMATION', 寫入 confirm_deadline)
+        PG-->>API: 200 OK (待確認收貨，啟動確認計時)
+
+        Buyer->>API: POST /api/orders/:id/confirm (確認期限內點選確認收貨 FR-015)
+        API->>Svc: confirmReceipt(buyerActor, orderId)
+        Svc->>SM: assertTransition(PENDING_CONFIRMATION, CONFIRM_RECEIPT)
+        Svc->>Clock: isBeforeDeadline(nowUtc, order.confirmDeadline) -> true
+        Svc->>PG: RPC confirm_order_receipt_atomic(orderId, buyerId)
+        PG->>PG: 讀取現行 system_settings.review_deadline_hours (BR-012)
+        PG->>PG: orders.status='COMPLETED', listings.status='SOLD', 寫入 review_deadline
+        PG-->>Svc: OrderDetailDto (賣家側立即遮蔽買家收件個資 BR-011)
+        Svc-->>API: 200 OK (訂單完成，開啟評價期限)
+
+    else 分支 C：逾期操作閘門與 pg_cron 自動結轉（BR-003, BR-005）
+        Note over Clock,PG: 滿期限 (nowUtc >= deadline) API 立即回 422 DEADLINE_EXPIRED
+        Note over Clock,PG: shared-infra pg_cron 每 30 秒執行 process_expired_orders()，於 60 秒內自動取消或自動完成
+    end

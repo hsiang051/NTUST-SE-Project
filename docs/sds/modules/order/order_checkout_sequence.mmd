@@ -1,0 +1,43 @@
+sequenceDiagram
+    autonumber
+    actor BuyerA as 買家 A (先取得鎖)
+    actor BuyerB as 買家 B (並發競爭)
+    participant API as Nitro API (POST /api/orders)
+    participant Guard as ServerGuards (requireVerifiedUser)
+    participant Svc as OrderService
+    participant Repo as SupabaseOrderRepository
+    participant PG as PostgreSQL (create_order_atomic RPC)
+
+    BuyerA->>API: POST /api/orders (listingId, deliveryType, 收件個資 NFR-008)
+    BuyerB->>API: POST /api/orders (同一 listingId 同時送出)
+
+    Note over API,Guard: 各自通過 CreateOrderSchema (.strict()) 與帳號／已驗證守衛
+    API->>Guard: requireVerifiedUser(event)
+    Guard-->>API: AuthContext (isActive=true, isEmailVerified=true)
+    API->>Svc: createOrder(actor, input)
+    Svc->>Repo: createOrderAtomic(buyerId, input)
+
+    Note over Repo,PG: 僅能由 service_role 呼叫 RPC（已對 PUBLIC / anon / authenticated REVOKE EXECUTE）
+    Repo->>PG: RPC create_order_atomic(buyerA, listingId, deliveryPayload)
+    Repo->>PG: RPC create_order_atomic(buyerB, listingId, deliveryPayload)
+
+    PG->>PG: BEGIN TRANSACTION (Buyer A 先取得 listings 列鎖)
+    PG->>PG: SELECT * FROM public.listings WHERE id = p_listing_id FOR UPDATE
+    PG->>PG: 檢核 seller_id != buyerA 與 status == 'ACTIVE'
+    PG->>PG: 讀取 books 完整 7 項書目欄位＋成交價與書況說明
+    PG->>PG: 讀取 system_settings.ship_deadline_hours (預設 72h, BR-012)
+    PG->>PG: UPDATE public.listings SET status = 'LOCKED' (BR-002)
+    PG->>PG: INSERT INTO public.orders (status='PENDING_SHIPMENT', 凍結快照與 ship_deadline)
+    PG->>PG: COMMIT
+    PG-->>Repo: 201 OrderDetailDto (Buyer A 建單成功)
+    Repo-->>Svc: OrderDetailDto
+    Svc-->>API: OrderDetailDto
+    API-->>BuyerA: 201 Created (建立待出貨訂單，啟動出貨計時)
+
+    Note over PG: Buyer B 待列鎖釋放後讀取已提交狀態
+    PG->>PG: SELECT status FROM public.listings WHERE id = p_listing_id FOR UPDATE -> 'LOCKED'
+    PG->>PG: RAISE EXCEPTION 'LISTING_ALREADY_ORDERED' (ROLLBACK，不建立重複訂單)
+    PG-->>Repo: 錯誤碼 LISTING_ALREADY_ORDERED
+    Repo-->>Svc: AppError(409, 'LISTING_ALREADY_ORDERED')
+    Svc-->>API: 拋出 AppError
+    API-->>BuyerB: 409 Conflict「此刊登已被下單，無法購買」
