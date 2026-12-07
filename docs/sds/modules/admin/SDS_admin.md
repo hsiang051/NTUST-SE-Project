@@ -454,7 +454,7 @@ Shared Infra 待提供 SQL 入口 `append_audit_log(uuid, text, text, uuid, json
 | 操作 | RPC 主責與交易要件 | 稽核 |
 | :--- | :--- | :--- |
 | 停用／恢復 | Account 提供受限 RPC，依下列管理員人數保護規則序列化。使用者列先於刊登列鎖定；停用與 Listing 建立／重上架共用帳號列互斥，再按固定順序鎖及重驗適用的 `ACTIVE` 刊登。與 Order 下單共享刊登列鎖，競爭時保留先成立的合法狀態。 | `USER_SUSPEND`／`USER_RESTORE`，`USER`，前後活躍狀態及適用的下架數量。 |
-| 管理員指定 | Account 對指定、停用及恢復共用一把資料庫交易級鎖，以序列化有效管理員集合的變更。在取得使用者列鎖前先取得該鎖，再重驗操作者、目標及有效管理員數。若 Account 的自助刪帳適用管理員，須由 Account 對齊同一序列化與最後一位管理員規則。 | `USER_ADMIN_GRANT`，`USER`，前後角色。 |
+| 管理員指定 | Account 對指定、停用及恢復共用一把資料庫交易級鎖，以序列化有效管理員集合的變更。在取得使用者列鎖前先取得該鎖，再重驗操作者、目標及有效管理員數。 | `USER_ADMIN_GRANT`，`USER`，前後角色。 |
 | 強制下架 | Listing 的專用 RPC 鎖定該筆刊登並重驗 `ACTIVE`。 | `LISTING_FORCE_DELIST`，`LISTING`，前後狀態。 |
 | 裁決 | 提議由 After-Sales 專用 RPC 取得相關列鎖，與 Order／Listing 按合法狀態與快照契約更新。鎖定順序以現有 Order 先訂單、後刊登的轉移為基礎。 | `DISPUTE_ADJUDICATE`，`DISPUTE`，前後裁決、訂單及刊登狀態。 |
 | 期限調整 | Admin 的 `update_deadline_hours`。 | `DEADLINE_SETTING_UPDATE`，`SYSTEM_SETTING`，種類與前後小時值。 |
@@ -506,4 +506,6 @@ Vitest 規劃置於 `tests/unit/admin/`，使用 Fake 公開介面與 Repository
 
 ## 9. 整合前確認
 
-四項人工決議及理由見 [Admin AI Usage Log](./admin_ai_usage_log.md)。主責模組須對齊 §4.4 的公開投影／操作、§6.3 交易內稽核介面及角色指定事件。After-Sales 須確認提議契約與證據關聯，Account 須確認自助刪帳與有效管理員保護的交界。UML 爭議證據讀取的稽核標註依 §3.4 提交團隊確認。這些項目是跨模組實作的前置條件。
+四項人工決議及理由見 [Admin AI Usage Log](./admin_ai_usage_log.md)。主責模組須對齊 §4.4 的公開投影／操作、§6.3 交易內稽核介面及角色指定事件。After-Sales 須確認提議契約與證據關聯。UML 爭議證據讀取的稽核標註依 §3.4 提交團隊確認。
+
+最後一位有效管理員經 Account 自助刪帳時的保護，依使用者決議留待 Part B 處理。本次 Part A 的有效管理員人數檢核適用於 §3.1 的後台停用流程。
