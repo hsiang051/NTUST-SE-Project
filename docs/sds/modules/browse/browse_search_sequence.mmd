@@ -1,0 +1,63 @@
+sequenceDiagram
+    actor Reader as 訪客或會員
+    participant UI as Nuxt Browse 頁面
+    participant API as Nitro Books API
+    participant Svc as BrowseService
+    participant Repo as BrowseRepository
+    participant DB as Supabase User Client 與 RLS
+
+    Reader->>UI: 開啟首頁或送出搜尋及篩選
+    UI->>API: GET /api/books
+    API->>API: 驗證 BrowseSearchQuerySchema
+    alt 輸入不合法
+        API-->>UI: 400 VALIDATION_ERROR
+    else 輸入合法
+        API->>Svc: searchBooks(query)
+        Svc->>Repo: searchBooks(query)
+        Repo->>DB: 查書目及符合價格條件的 ACTIVE 刊登存在性
+        DB-->>Repo: 排序後的一頁及下一頁判斷資料
+        Repo-->>Svc: BrowseSearchDto
+        Svc-->>API: BrowseSearchDto
+        API-->>UI: 200 書目清單或空結果
+    end
+
+    opt 選取書目或直接開啟書籍頁
+        Reader->>UI: 開啟書籍頁
+        UI->>API: GET /api/books/:id
+        API->>API: 驗證 BookIdParamSchema
+        alt UUID 格式不合法
+            API-->>UI: 400 VALIDATION_ERROR
+        else UUID 合法
+            API->>Svc: getBookDetail(bookId)
+            Svc->>Repo: findBookDetail(bookId)
+            Repo->>DB: 查書目及其 ACTIVE 刊登存在性
+            alt 書目不存在或無 ACTIVE 刊登
+                DB-->>Repo: 無公開書目
+                Repo-->>Svc: null
+                Svc-->>API: NOT_FOUND
+                API-->>UI: 404 NOT_FOUND
+            else 書目可見
+                DB-->>Repo: 書目公開欄位
+                loop 依刊登 ID 分批讀取，直到沒有下一批
+                    Repo->>DB: 查 ACTIVE 刊登與其依序排列的照片路徑
+                    DB-->>Repo: 一批公開刊登及照片路徑
+                end
+                alt 刊登已全數離開 ACTIVE
+                    Repo-->>Svc: null
+                    Svc-->>API: NOT_FOUND
+                    API-->>UI: 404 NOT_FOUND
+                else 仍有可顯示刊登
+                    loop 依不重複的賣家 ID 分批
+                        Repo->>DB: 讀取 Account 公開暱稱與平均評價
+                        DB-->>Repo: 公開賣家資料
+                    end
+                    Repo->>Repo: 產生公開照片 URL 並投影 DTO
+                    Repo-->>Svc: BookDetailDto
+                    Svc-->>API: BookDetailDto
+                    API-->>UI: 200 書目與在售刊登
+                end
+            end
+        end
+    end
+
+    Note over API,DB: 任何查詢失敗皆由 API 轉為 500 INTERNAL_ERROR
