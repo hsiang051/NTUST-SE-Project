@@ -3,7 +3,7 @@
 | 項目 | 內容 |
 | :--- | :--- |
 | 文件名稱 | 二手書交易平台軟體設計規格書（Software Design Specification, SDS） |
-| 文件版本 | `v0.1`（系統架構基線與模組模板） |
+| 文件版本 | `v0.1.1`（系統架構基線與模組模板） |
 | 制定日期 | 2026-12-07 |
 | 專案方法 | Waterfall + AI |
 | 依據文件 | [SRS.md](../../SRS.md)（v1.0 需求基線定稿）、[UML_DIAGRAMS.md](../uml/UML_DIAGRAMS.md)（v1.2 系統分析模型） |
@@ -102,3 +102,4 @@
 | 版本 | 日期 | 修訂摘要 | 狀態 |
 | :--- | :--- | :--- | :--- |
 | `v0.1` | 2026-12-07 | 建立 SDS 總覽入口、第 1 節簡介、第 2 節系統架構總覽、第 3 節設計決策（`DD-01`～`DD-05`）、第 4 節 Nuxt 4 程式模組組織規範、第 5～6 節 SOUP 與關鍵需求總表、7 大模組 SDS 模板及 HW5 Part B 附錄模板。 | 架構層初版定稿；模組細部設計待撰寫 |
+| `v0.1.1` | 2026-12-07 | 依 PR Review（`@hsiang051`）明確區分 Nitro `serverSupabaseClient`（受 RLS 約束）與 `serverSupabaseServiceRole` 權限邊界、補齊 PostgreSQL 表層 RLS 禁寫與 RPC `REVOKE EXECUTE` 規範，並新增 `auth.users` `BEFORE UPDATE` Trigger 阻斷繞過 Nitro 直呼 Supabase Auth API 修改 Email 之機制與實測備案。 | PR Review 修訂完成；模組細部設計待撰寫 |

@@ -37,13 +37,16 @@
 ## DD-02：關鍵寫入與敏感查詢強制經由 Nitro BFF API + PostgreSQL RPC，禁止前端直寫關鍵資料表
 
 - **背景與問題**：`@nuxtjs/supabase` 允許瀏覽器端直接透過 `useSupabaseClient()` 查詢或寫入 PostgreSQL。然而本系統包含嚴格並發鎖定（`BR-002`、`NFR-003`）、6 狀態訂單狀態機（`NFR-002`）、7 項書目快照凍結（`FR-012`）、依狀態動態隱藏買家收件個資（`BR-011`、`NFR-009`）及管理員查閱個資必留稽核（`NFR-006`）。若由前端直連資料庫，將導致業務規則外洩於前端、權限邏輯分散且難以撰寫自動化單元測試。
-- **決策內容**：所有核心寫入操作（註冊驗證、刊登管理、下單、出貨、取貨、確認收貨、取消、爭議舉證與裁決、評價、後台管理、刪帳）與敏感資料查詢（含收件個資與稽核日誌）**一律透過 Nuxt `server/api/` → Domain Service → PostgreSQL RPC 執行**；Supabase RLS 保留作為第二層縱深防禦，禁止匿名或一般使用者憑前端 Token 直接 `INSERT/UPDATE/DELETE` 關鍵業務表。
+- **決策內容**：
+  1. 所有核心寫入操作（註冊驗證、刊登管理、下單、出貨、取貨、確認收貨、取消、爭議舉證與裁決、評價、後台管理、刪帳）與敏感資料查詢（含收件個資與稽核日誌）**一律透過 Nuxt `server/api/` → Domain Service → PostgreSQL RPC 執行**。
+  2. **Nitro 雙 Client 最小權限分層**：一般讀取使用 `serverSupabaseClient`（帶使用者 JWT，受 RLS 約束，讓 RLS 實質作為後端讀取的第二層防線）；跨實體原子寫入 RPC 與系統特權操作始得使用 `serverSupabaseServiceRole`（繞過 RLS，故強制於呼叫前通過 Nitro Guard 並於 RPC 內部執行 `actorId` 與前置狀態檢核）。
+  3. **資料庫層封鎖前端直連繞過**：所有業務表啟用 RLS 且不授予 `anon`/`authenticated` 寫入權限、敏感表禁直讀；所有核心寫入與特權 RPC 明確執行 `REVOKE EXECUTE ON FUNCTION ... FROM PUBLIC, anon, authenticated; GRANT EXECUTE ... TO service_role;`（並設定 `ALTER DEFAULT PRIVILEGES`）。
 - **Ch.5 原則**：
   - **Information Hiding（資訊隱藏）**：將資料表結構、`SELECT ... FOR UPDATE` 鎖定細節、快照複製邏輯、收件個資過濾規則與稽核寫入完全隱藏在 Server 模組之後，前端僅能看到精簡、安全的 DTO。
   - **Deep Modules（深模組）**：對呼叫端提供簡潔單一語意介面（例如 `POST /api/orders`），內部吸收所有複雜前置檢核、並發鎖定與交易一致性處理。
 - **Trade-off 與緩解措施**：
-  - *Trade-off*：相較前端直連 Supabase，增加了 Nitro Route Handler 與 Service 層的開發工作量，且每次請求多一次瀏覽器 → Nitro → Supabase 的網路跳轉。
-  - *緩解措施*：透過 `shared/schemas` 共用 Zod 驗證減少重複定義；本專題不追求毫秒級高併發指標（Q-020），換取 100% 一致性、資料安全與可測性遠比省去一層 API 重要。
+  - *Trade-off*：相較前端直連 Supabase，增加了 Nitro Route Handler 與 Service 層的開發工作量，且每次請求多一次瀏覽器 → Nitro → Supabase 的網路跳轉；此外 `service_role` 操作會繞過 RLS，須嚴格控管使用範圍。
+  - *緩解措施*：透過 `shared/schemas` 共用 Zod 驗證減少重複定義，並以 `SupabaseClientProvider` 明確隔離 `User Client` 與 `Service Role Client` 及搭配 RPC `REVOKE EXECUTE`；本專題不追求毫秒級高併發指標（Q-020），換取 100% 一致性、資料安全與可測性遠比省去一層 API 重要。
 
 ---
 
@@ -62,18 +65,19 @@
 
 ## DD-04：混合式 Email 驗證架構與雙重時間邊界保障（即時閘門 + `pg_cron`）
 
-- **背景與問題**：本系統在整合 Supabase 時存在兩項微妙的規格衝突風險：
+- **背景與問題**：本系統在整合 Supabase 時存在三項微妙的規格衝突風險：
   1. `NFR-004` 要求密碼以 bcrypt（cost ≥ 10）雜湊，`FR-003` 要求「未驗證帳號可登入與瀏覽，但不可建立刊登與下單」；但 Supabase Auth 若開啟內建 Confirm Email，會直接拒絕未驗證帳號登入。
   2. `BR-003` 與 `BR-005` 要求「滿期限即到期並拒絕逾期操作，且到期後 60 秒內完成自動取消／自動確認」；若只依賴背景排程更新狀態，排程尚未執行的數十秒空窗期內可能誤接受逾期出貨或逾期爭議。
+  3. `FR-004` / `Q-010` 要求 Email 於註冊後不可修改，但 Supabase Auth（GoTrue）本身提供 `PUT /auth/v1/user` 更新 Email 端點且無內建停用開關；若僅在 Nitro 不提供端點，持有 JWT 的使用者仍可能繞過 Nitro 直接呼叫 Supabase Auth API。
 - **決策內容**：
-  1. **混合式驗證**：由 Supabase Auth 專責密碼 bcrypt（cost=10）雜湊與 Session JWT 核發並關閉登入前強制確認；應用層另維護 `users.is_email_verified` 與單次驗證 Token，經 `EmailGateway` 寄送驗證連結，並由 `requireVerifiedUser` Guard 嚴格封鎖未驗證使用者執行刊登與下單。
+  1. **混合式驗證與 Email 不可修改硬防護**：由 Supabase Auth 專責密碼 bcrypt（cost=10）雜湊與 Session JWT 核發並關閉登入前強制確認；應用層另維護 `users.is_email_verified` 與單次驗證 Token，經 `EmailGateway` 寄送驗證連結，並由 `requireVerifiedUser` Guard 嚴格封鎖未驗證使用者執行刊登與下單。同時於 PostgreSQL `auth.users` 建立 **`BEFORE UPDATE` Trigger**，偵測到 `email` 或 `email_change` 異動即 `RAISE EXCEPTION` 中止交易，從資料庫層阻斷繞過 Nitro 直呼 `PUT /auth/v1/user` 修改 Email。
   2. **雙重時間邊界**：訂單進入各階段時即快照寫入截止時間（`BR-012`）；所有操作 API 均先以伺服器當下時間即時判定 `now < deadline`（滿期限立即拒絕）；同時由 Supabase `pg_cron` 每 30 秒執行原子 PostgreSQL Function 完成逾期自動取消或自動完成。
 - **Ch.5 原則**：
   - **Single Responsibility Principle (SRP)**：將「身分認證（Authentication）」與「業務操作授權（Email Verified Authorization）」拆責；將「即時正確性防線（API Guard）」與「最終狀態收斂（`pg_cron`）」拆責。
   - **Separation of Concerns（關注點分離）**：期限規則與時間比較抽離為純函式 `DeadlineClock`／`OrderStateMachine`，便於針對邊界時間點（`now === deadline`、`now < deadline`）撰寫精準單元測試。
 - **Trade-off 與緩解措施**：
-  - *Trade-off*：需額外維護驗證 Token 資料表與寄信 Adapter；`pg_cron` 每 30 秒掃描會對資料庫產生微小常駐查詢負載。
-  - *緩解措施*：對 `orders(status, ship_deadline)` 與 `orders(status, confirm_deadline)` 建立部分索引（Partial Index），使 30 秒輪詢僅掃描極少量待處理列，幾乎無效能負擔。
+  - *Trade-off*：需額外維護驗證 Token 資料表與寄信 Adapter；`pg_cron` 每 30 秒掃描會對資料庫產生微小常駐查詢負載；於 `auth.users` 建立 Trigger 屬於跨 `auth` schema 客製，須驗證託管平台權限。
+  - *緩解措施*：對 `orders(status, ship_deadline)` 與 `orders(status, confirm_deadline)` 建立部分索引（Partial Index），使 30 秒輪詢僅掃描極少量待處理列；實作階段即以整合測試實測直呼 `PUT /auth/v1/user` 確認被 Trigger 拒絕，若未來託管環境限制 `auth.users` Trigger 權限，則切換至「純 Server-Only HttpOnly BFF Session（不對瀏覽器暴露 Supabase JWT）」備案。
 
 ---
 

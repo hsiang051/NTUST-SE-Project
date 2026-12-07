@@ -161,6 +161,7 @@ flowchart LR
 2. **`server/api/` 禁止直接呼叫 `*.repository.ts` 或直接執行 SQL**：Route Handler 僅負責驗證 Zod DTO、執行守衛（`requireAuth` / `requireVerifiedUser` / `requireAdmin`）、呼叫對應 `Service` 並轉換 HTTP 狀態碼。
 3. **跨模組遵循 Law of Demeter**：模組 A 僅能呼叫模組 B 的公開 `Service` 方法或 `shared-infra` 介面；不得跨模組 `import` 對方內部 `repository` 或直接讀寫他模組擁有的狀態欄位。
 4. **跨實體強一致性統一收斂至 PostgreSQL RPC**：如「下單鎖定刊登（`order` + `listing`）」或「爭議裁決更新訂單與刊登（`after-sales` + `order` + `listing`）」，由主責模組 Repository 透過單一 RPC Transaction 原子執行。
+5. **Supabase Client 最小權限與 RPC 權限撤銷規範**：各模組 `*.repository.ts` 一般讀取查詢須注入 `User Client`（`serverSupabaseClient`，受 RLS 約束），禁止隨意使用 `Service Role Client`；僅跨實體原子寫入 RPC 與系統特權操作允許注入 `Service Role Client`（`serverSupabaseServiceRole`），且呼叫前必經 Nitro Guard 並傳入已驗證之 `actorId`。所有寫入與特權 RPC Migration 一律須附 `REVOKE EXECUTE ON FUNCTION ... FROM PUBLIC, anon, authenticated; GRANT EXECUTE ... TO service_role;`。
 
 ---
 

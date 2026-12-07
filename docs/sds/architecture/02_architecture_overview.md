@@ -66,8 +66,27 @@ flowchart TB
 | 信任邊界 | 邊界跨越對象 | 強制執行之安全與完整性檢核 |
 | :--- | :--- | :--- |
 | **邊界 1 → 邊界 2** | 瀏覽器 → Nuxt Nitro BFF | 全數請求視為不可信輸入：執行 Zod Schema 驗證、Session Cookie／JWT 驗證、`is_email_verified` 與 `is_active` 狀態檢核、管理員 RBAC 驗證、圖片檔案大小與 `sharp` 實際解碼驗證。 |
-| **邊界 2 → 邊界 3** | Nitro BFF → Supabase | 關鍵寫入透過 PostgreSQL RPC Transaction 執行原子鎖定與狀態機驗證；PostgreSQL RLS 作為第二層防線，防止前端憑 `anon` key 越權存取收件個資、稽核紀錄或直接竄改訂單狀態。 |
+| **邊界 2 → 邊界 3** | Nitro BFF → Supabase | 區分 `User Client`（`serverSupabaseClient`，帶使用者 JWT 並受 PostgreSQL RLS 約束）與 `Service Role Client`（`serverSupabaseServiceRole`，繞過 RLS，僅限經 Nitro Guard 授權之原子寫入 RPC 與系統特權操作）；同時於資料庫層以 RLS 禁寫、敏感表禁讀與 RPC `REVOKE EXECUTE` 封鎖前端直連繞過。 |
 | **邊界 2 → 邊界 4** | Nitro BFF → 外部書目／寄信 API | API Key 與 SMTP 憑證僅存於伺服器環境變數，絕不暴露至瀏覽器；外部書目查詢實作逾時與查無資料降級提示（「查無資料，請手動填寫」）。 |
+
+### Supabase Client 權限分層與防前端繞過規範
+
+為避免各模組混用金鑰導致 RLS 失效或前端繞過 Nitro 直接操作資料庫，系統嚴格定義三類存取角色之權限邊界：
+
+| 存取角色／Client | 允許使用範圍 | 是否受 RLS 約束 | 安全防護機制 |
+| :--- | :--- | :---: | :--- |
+| **Browser Client**（`anon` / `authenticated` JWT） | 僅用於 `@nuxtjs/supabase` 維護登入 Session 狀態；**禁止**直接寫入業務資料表或呼叫寫入／特權 RPC | 是 | 全業務表啟用 RLS 且不授予任何寫入 Policy；敏感表與欄位（`audit_logs`、`email_verification_tokens`、買家收件個資）禁止前端直讀；寫入／特權 RPC 全面 `REVOKE EXECUTE` |
+| **Nitro `User Client`**（`serverSupabaseClient(event)`） | 一般公開與本人低風險讀取（`browse` 搜尋、本人檔案、本人刊登與訂單非敏感欄位） | **是** | 帶入當前使用者 JWT，使 PostgreSQL RLS 實質作為後端一般讀取的第二層防護（防止漏寫查詢條件時越權讀取） |
+| **Nitro `Service Role Client`**（`serverSupabaseServiceRole(event)`） | **僅限**跨實體原子寫入 RPC（下單鎖定、訂單狀態機轉移、爭議裁決）與系統特權作業（驗證 Token 管理、`audit_logs` 寫入、刪帳 `auth.admin.deleteUser`、後台管理操作） | **否（繞過 RLS）** | 強制於呼叫前通過 Nitro Guard（`requireAuth` / `requireVerifiedUser` / `requireAdmin`），並將已驗證之 `actorId` 傳入領域 Policy 與 RPC 內部執行擁有權及前置狀態檢核 |
+
+**PostgreSQL 層防繞過強制原則**：
+1. **資料表層**：所有業務表一律 `ENABLE ROW LEVEL SECURITY`，對 `anon` / `authenticated` 不開任何 `INSERT / UPDATE / DELETE` Policy；高敏感資料表（`audit_logs`、`email_verification_tokens`）與買家收件個資禁止 `anon` / `authenticated` 直接 `SELECT`。
+2. **RPC 函式層**：因 PostgreSQL 預設將新建 Function 的 `EXECUTE` 權限授予 `PUBLIC`（含 `anon` 與 `authenticated`），所有核心寫入與特權 RPC Migration 均須明確執行：
+   ```sql
+   REVOKE EXECUTE ON FUNCTION public.<rpc_name>(...) FROM PUBLIC, anon, authenticated;
+   GRANT EXECUTE ON FUNCTION public.<rpc_name>(...) TO service_role;
+   ```
+   並於基準 Migration 設定 `ALTER DEFAULT PRIVILEGES ... REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;` 防止日後新增 RPC 遺漏撤權。
 
 ---
 
@@ -174,7 +193,8 @@ flowchart TB
 ### 2. 混合式帳號認證與未驗證權限隔離（`FR-001`～`FR-004`, `FR-024`, `NFR-004`）
 - Supabase Auth（GoTrue）預設以 bcrypt（cost factor = 10）雜湊儲存密碼並簽發 Session JWT，天然滿足 `NFR-004`。
 - 為解決 Supabase 內建 Confirm Email 會阻擋未驗證使用者登入而與 `FR-003`（「未驗證帳號可登入與瀏覽，但不可建立刊登與下單」）衝突之限制，本架構關閉 GoTrue 登入前強制驗證開關，改由應用層維護 `users.is_email_verified`（預設 `false`）與單次驗證 Token（經 `EmailGateway` 寄送驗證連結）。
-- 所有「建立刊登、上架、下單」API 皆強制套用 `requireVerifiedUser` 伺服器守衛與 RLS 檢核；Email 欄位註冊後即為唯讀，不提供修改端點（對齊 Q-010）。
+- 所有「建立刊登、上架、下單」API 皆強制套用 `requireVerifiedUser` 伺服器守衛與 RPC 內部前置狀態檢核。
+- **Email 註冊後不可修改（對齊 Q-010）之防繞過機制**：除 Nitro 不提供修改 Email 端點外，考量 Supabase Auth（GoTrue）無內建停用 `PUT /auth/v1/user` 修改 Email 的設定開關，本架構於 PostgreSQL `auth.users` 建立 **`BEFORE UPDATE` Trigger**，一旦偵測 `OLD.email IS DISTINCT FROM NEW.email` 或 `NEW.email_change` 有異動／非空值即 `RAISE EXCEPTION` 中止交易（不影響註冊 `INSERT`、修改密碼與刪帳 `DELETE`）。實作階段須於託管 Supabase 實測繞過 Nitro 直呼 `PUT /auth/v1/user` 確認被拒；若託管平台未來限制 `auth` schema trigger 權限，則啟用「純 Server-Only HttpOnly BFF Session（前端不持有 Supabase JWT）」作為降級備案。
 
 ### 3. 雙重時間邊界與 60 秒內自動結轉（`FR-015`, `FR-016`, `FR-028`, `BR-003`～`BR-005`, `BR-012`）
 - **階段快照期限**：每當訂單進入待出貨、待確認收貨或訂單完成時，立即讀取當時有效的系統期限設定（預設 72h／72h／336h；管理員可調整為 1～720 整數小時）寫入該訂單之截止時間欄位；已開始計時之階段不受後續調整影響（`BR-012`）。

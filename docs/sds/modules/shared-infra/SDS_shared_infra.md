@@ -38,7 +38,7 @@
 
 | 元件／介面名稱 | 檔案路徑 | 職責說明 | 依賴之 SOUP |
 | :--- | :--- | :--- | :--- |
-| `SupabaseClientProvider` | `server/modules/shared-infra/supabase.client.ts` | `TBD` | `@nuxtjs/supabase`, `@supabase/supabase-js` |
+| `SupabaseClientProvider`（區分 `userClient` 與 `serviceRoleClient`） | `server/modules/shared-infra/supabase.client.ts` | `TBD`（依最小權限分流 `serverSupabaseClient` 與 `serverSupabaseServiceRole`） | `@nuxtjs/supabase`, `@supabase/supabase-js` |
 | `ImageUploadService` / `SharpImageValidator` | `server/modules/shared-infra/image-validator.adapter.ts` | `TBD` | `sharp`, Supabase Storage |
 | `EmailGateway`（`Resend` / `Nodemailer`） | `server/modules/shared-infra/email.gateway.ts` | `TBD` | `resend` / `nodemailer` |
 | `ExternalBookClient` | `server/modules/shared-infra/external-book.client.ts` | `TBD` | Google Books API / Open Library API |
@@ -81,9 +81,9 @@
 
 ## 5. 安全與存取控制設計（Component & Interface Secure Design）
 
-<!-- TODO: 下一階段補充 Supabase Service Role Key 隔離、Storage Bucket 存取政策、外部 API 金鑰管理與防偽造圖片檔機制 -->
+<!-- TODO: 下一階段補充 Supabase User Client vs Service Role Client 分流規則、Service Role Key 隔離、Storage Bucket 存取政策、外部 API 金鑰管理與防偽造圖片檔機制 -->
 
-- **金鑰與環境變數隔離**：`TBD`
+- **金鑰、Client 分層與環境變數隔離**：`TBD`
 - **Storage Bucket 權限策略**：`TBD`
 - **其他非適用法規資安條款**：醫療器材資安條款標註 `N/A`
 
@@ -91,9 +91,9 @@
 
 ## 6. 資料模型與持久化設計（Data Schema & Persistence）
 
-<!-- TODO: 下一階段填寫 audit_logs 表結構（僅允許 INSERT 與 ADMIN SELECT）、pg_cron 註冊腳本與共用 RLS 輔助函式 -->
+<!-- TODO: 下一階段填寫 audit_logs 表結構（僅允許 INSERT 與 ADMIN SELECT）、pg_cron 註冊腳本、ALTER DEFAULT PRIVILEGES 與 RPC REVOKE EXECUTE FROM PUBLIC/anon/authenticated 基準 Migration -->
 
-- **共用資料表與 `pg_cron` 排程 SQL**：`TBD`
+- **共用資料表、權限撤銷（`REVOKE EXECUTE`）與 `pg_cron` 排程 SQL**：`TBD`
 
 ---
 

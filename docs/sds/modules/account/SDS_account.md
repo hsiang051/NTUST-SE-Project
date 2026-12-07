@@ -83,6 +83,7 @@
 <!-- TODO: 下一階段補充信任邊界、驗證 Token 效期與單次使用防護、個人檔案欄位可見性（公開 vs 本人／管理員） -->
 
 - **密碼雜湊與工作階段**：`TBD`（對齊 `DD-04` 混合驗證架構與 `NFR-004`）
+- **Email 不可修改防繞過**：`TBD`（除 Nitro 不提供修改端點外，於 `auth.users` 建立 `BEFORE UPDATE` Trigger 阻斷直呼 `PUT /auth/v1/user` 修改 `email` / `email_change`；實作階段須實測驗證，若平台權限受限則啟用 Server-Only HttpOnly BFF 備案）
 - **欄位權限隔離**：`TBD`（暱稱與平均評價公開；其餘限本人與管理員）
 - **其他非適用法規資安條款**：醫療器材資安條款（IEC 81001-5-1）標註 `N/A`
 
@@ -90,10 +91,10 @@
 
 ## 6. 資料模型與持久化設計（Data Schema & Persistence）
 
-<!-- TODO: 下一階段填寫 users / email_verification_tokens 資料表欄位、約束、索引與 RLS Policy -->
+<!-- TODO: 下一階段填寫 users / email_verification_tokens 資料表欄位、約束、索引、RLS Policy 與 auth.users BEFORE UPDATE Trigger（封鎖 email / email_change 異動） -->
 
 - **資料表與約束**：`TBD`
-- **RLS Policy / RPC**：`TBD`
+- **RLS Policy / Trigger / RPC**：`TBD`
 
 ---
 
@@ -114,7 +115,7 @@
 
 ## 8. 單元測試規劃（Unit Test Plan）
 
-<!-- TODO: 下一階段補齊 tests/unit/account/*.spec.ts 測試案例（銜接 HW5 Part B） -->
+<!-- TODO: 下一階段補齊 tests/unit/account/*.spec.ts 與整合測試案例（含直呼 Supabase Auth PUT /auth/v1/user 修改 Email 被拒測試；銜接 HW5 Part B） -->
 
 | 測試編號 | 目標元件 | 測試情境 | 預期結果 |
 | :--- | :--- | :--- | :--- |

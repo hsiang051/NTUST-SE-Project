@@ -45,8 +45,8 @@
 | **`NFR-002`** | 訂單狀態僅能依已確認之 6 狀態流程轉移，管理員亦不可跳過流程 | `order`, `after-sales`, `admin` | 純函式 `OrderStateMachine` 驗證＋PostgreSQL RPC 檢查前置狀態；管理後台不提供任意改狀態端點 | 狀態機單元測試覆蓋所有合法與非法轉移 |
 | **`NFR-003` / `BR-002`** | 同一刊登並發下單僅允許一位成功，防止重複售出 | `order`, `listing` | PostgreSQL RPC Transaction 內對 `listings` 執行 `SELECT ... FOR UPDATE` 原子鎖定並檢核 `status = 'ACTIVE'` | 並發下單整合測試：僅 1 筆建單，其餘回傳失敗提示 |
 | **`NFR-004`** | 密碼須以 bcrypt（cost factor ≥ 10）雜湊保存 | `account`, `shared-infra` | 採用 Supabase Auth（GoTrue）預設 bcrypt cost = 10 | 檢驗 `auth.users` 雜湊前綴為 `$2a$10$` / `$2b$10$` 以上 |
-| **`FR-003`** | 未驗證帳號可登入與瀏覽，但不可建立刊登與下單；註冊後 Email 不可修改 | `account`, `listing`, `order`, `shared-infra` | 混合式驗證架構（`DD-04`）：GoTrue 允許登入 + 應用層 `is_email_verified` + `requireVerifiedUser` Guard；不提供修改 Email API | 權限守衛單元／整合測試 |
-| **`NFR-005`** | 管理後台嚴格實施 RBAC，一般買賣家無法存取後台；交易與刊登操作限本人 | `admin`, `account`, `shared-infra` | Nitro `requireAdmin` Guard + Ownership 檢查 + Supabase RLS 雙層防護 | 越權存取（403 Forbidden）測試 |
+| **`FR-003`** | 未驗證帳號可登入與瀏覽，但不可建立刊登與下單；註冊後 Email 不可修改 | `account`, `listing`, `order`, `shared-infra` | 混合式驗證架構（`DD-04`）：GoTrue 允許登入 + 應用層 `is_email_verified` + `requireVerifiedUser` Guard；不提供修改 Email API，並以 `auth.users` `BEFORE UPDATE` Trigger 封鎖直呼 `PUT /auth/v1/user`（附 Server-Only HttpOnly 備案） | 權限守衛測試＋直呼 Supabase Auth API 修改 Email 拒絕測試 |
+| **`NFR-005`** | 管理後台嚴格實施 RBAC，一般買賣家無法存取後台；交易與刊登操作限本人 | `admin`, `account`, `shared-infra` | 雙 Client 分層（`User Client` + RLS 保護一般讀取；`Service Role Client` 僅限經 `requireAdmin`/`requireAuth` 守衛與 `actorId` 檢核之受控寫入 RPC）＋表層 RLS 禁寫與 RPC `REVOKE EXECUTE` 封鎖前端繞過 | 越權存取（403）測試＋前端憑 JWT 直寫表與直呼 RPC 拒絕測試 |
 | **`NFR-006`** | 後台所有管理操作與查閱收件個資須留存稽核日誌，僅管理員可查且永久保留 | `admin`, `shared-infra` | 共用 `AuditLogService`；資料庫表僅允許 INSERT 與 ADMIN SELECT，禁止 UPDATE／DELETE | 操作後查詢 `audit_logs` 驗證欄位完整與不可竄改 |
 | **`NFR-007`** | 上傳圖片僅接受 JPEG／PNG／WebP、≤ 5 MB，且須可正常解讀為圖片 | `shared-infra`, `listing`, `after-sales` | 伺服器端檔案大小檢查 + `sharp` 實際解碼並比對真實格式後始得寫入 Storage | 偽造副檔名、損毀檔案與超額大小測試 |
 | **`NFR-009` / `BR-011`** | 收件資訊僅於待出貨／運送中／待確認收貨提供賣家，其餘狀態隱藏；管理員查閱須留紀錄 | `order`, `admin` | Server 端依「角色 × 訂單狀態」動態過濾回傳 DTO；管理員走專用稽核查閱端點 | 不同角色與各訂單狀態之 API 回應遮罩測試 |
