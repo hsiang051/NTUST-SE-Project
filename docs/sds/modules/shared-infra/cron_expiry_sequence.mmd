@@ -1,0 +1,29 @@
+sequenceDiagram
+    autonumber
+    actor User as 買家／賣家
+    participant API as Nitro API (Order / Dispute / Review)
+    participant Clock as DeadlineClock
+    participant Cron as Supabase pg_cron (每 30 秒)
+    participant PG as PostgreSQL (process_expired_orders RPC)
+
+    Note over User,Clock: 【路徑 A：API 層即時時間閘門（防範排程空窗期）】
+    User->>API: 請求出貨 / 取消 / 確認收貨 / 提出爭議 / 評價
+    API->>Clock: isBeforeDeadline(nowUtc, order.stageDeadline)
+    alt nowUtc >= stageDeadline（剛好滿期限或逾期）
+        Clock-->>API: false
+        API-->>User: 422 DEADLINE_EXPIRED（即時拒絕逾期操作）
+    else nowUtc < stageDeadline
+        Clock-->>API: true
+        API-->>User: 允許進入領域狀態機執行操作
+    end
+
+    Note over Cron,PG: 【路徑 B：pg_cron 每 30 秒原子結轉（確保到期後 60 秒內完成）】
+    Cron->>PG: SELECT public.process_expired_orders()
+    PG->>PG: BEGIN TRANSACTION
+    PG->>PG: 鎖定逾出貨期限之 PENDING_SHIPMENT 訂單 (ship_deadline <= NOW(), FOR UPDATE SKIP LOCKED)
+    PG->>PG: 批次更新 orders.status = CANCELLED，聯動 listings.status = INACTIVE (BR-003, BR-013)
+    PG->>PG: 讀取 system_settings.review_deadline_hours (BR-012)
+    PG->>PG: 鎖定逾確認期限且非 DISPUTED 之 PENDING_CONFIRMATION 訂單 (confirm_deadline <= NOW(), FOR UPDATE SKIP LOCKED)
+    PG->>PG: 批次更新 orders.status = COMPLETED、寫入 review_deadline，聯動 listings.status = SOLD (BR-005)
+    PG->>PG: COMMIT
+    PG-->>Cron: 回傳處理筆數摘要

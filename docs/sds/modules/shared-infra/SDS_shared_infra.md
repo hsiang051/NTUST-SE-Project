@@ -241,9 +241,125 @@ classDiagram
 
 ## 3. 核心流程與演算法（Workflows and Algorithms）
 
-<!-- TODO: Commit 2 補齊圖片驗證、pg_cron 排程、外部 ISBN 查詢與請求守衛流程及循序圖 -->
+### 3.1 圖片上傳與 `sharp` 實圖解碼驗證流程（`NFR-007`）
 
-`TBD`
+原始圖檔（Diagrams as Code）：[image_upload_sequence.mmd](./image_upload_sequence.mmd)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as 使用者瀏覽器 (Nuxt App)
+    participant API as Nitro API (/api/uploads/images)
+    participant Guard as ServerGuards
+    participant Svc as ImageUploadService
+    participant Val as SharpImageValidator (sharp)
+    participant Store as SupabaseStorageAdapter
+    participant Bucket as Supabase Storage
+
+    User->>API: POST multipart/form-data (file, purpose)
+    alt purpose == listing_photo
+        API->>Guard: requireVerifiedUser(event)
+    else purpose == dispute_evidence
+        API->>Guard: requireAuth(event)
+    end
+    Guard-->>API: AuthContext (或拋出 401 / 403)
+
+    API->>Svc: uploadImage(actorId, purpose, fileBuffer)
+    Svc->>Val: validateAndDecode(fileBuffer, declaredMime)
+
+    alt fileBuffer.byteLength == 0 或超過 5 MB
+        Val-->>API: 拋出 AppError (400 / 413 IMAGE_TOO_LARGE)
+        API-->>User: 回傳統一錯誤 JSON（含原因）
+    else 檔案大小合法
+        Val->>Val: sharp(buffer, failOn=error).metadata()
+        alt 真實格式不屬於 jpeg / png / webp
+            Val-->>API: 拋出 AppError (422 IMAGE_UNSUPPORTED_FORMAT)
+            API-->>User: 回傳統一錯誤 JSON（格式不符）
+        else 格式合法，執行完整像素解碼
+            Val->>Val: sharp(buffer, failOn=error).stats()
+            alt 影像截斷或損毀無法解碼
+                Val-->>API: 拋出 AppError (422 IMAGE_CORRUPTED)
+                API-->>User: 回傳統一錯誤 JSON（無法解讀為圖片）
+            else 解碼驗證通過
+                Val-->>Svc: ValidatedImage (format, mimeType, sizeBytes)
+                Svc->>Svc: 決定目標桶 (listing-photos / dispute-evidence) 與 UUID 路徑
+                Svc->>Store: uploadObject(bucket, path, buffer, mimeType)
+                Store->>Bucket: 透過 service_role 上傳物件
+                Bucket-->>Store: 上傳成功
+                Store-->>Svc: StorageUploadResult
+                Svc-->>API: UploadedImageDto
+                API-->>User: 201 Created (bucket, path, mimeType, sizeBytes, publicUrl)
+            end
+        end
+    end
+```
+
+#### 圖片驗證演算法步驟
+1. **解碼前大小閘門**：先檢查 `buffer.byteLength > 0` 且 `buffer.byteLength <= 5 * 1024 * 1024`（5 MB）；超限立即回 `413 IMAGE_TOO_LARGE`，避免惡意大檔造成記憶體耗盡（OOM）。
+2. **真實格式檢查**：以 `sharp(buffer, { failOn: 'error', limitInputPixels: 268_402_689 })` 讀取 `metadata()`；不信任瀏覽器提供的檔名或 `Content-Type`，嚴格檢查 `metadata.format` 是否屬於 `{'jpeg', 'png', 'webp'}`，否則回 `422 IMAGE_UNSUPPORTED_FORMAT`。
+3. **完整像素解碼檢核**：執行 `await sharp(buffer, { failOn: 'error' }).stats()` 強迫 libvips 實際解碼整張影像；凡截斷、毀損或內含異常區塊者，捕捉例外並回 `422 IMAGE_CORRUPTED`。
+4. **路徑正規化與分桶**：忽略原始檔名，由伺服器產生 `<purpose>/<actorId>/<crypto.randomUUID()>.<ext>` 路徑；`listing_photo` 寫入公開讀桶 `listing-photos`，`dispute_evidence` 寫入私有桶 `dispute-evidence`。
+
+---
+
+### 3.2 `pg_cron` 每 30 秒逾期結轉與 API 即時時間閘門（`BR-003`, `BR-005`, `BR-012`）
+
+原始圖檔（Diagrams as Code）：[cron_expiry_sequence.mmd](./cron_expiry_sequence.mmd)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as 買家／賣家
+    participant API as Nitro API (Order / Dispute / Review)
+    participant Clock as DeadlineClock
+    participant Cron as Supabase pg_cron (每 30 秒)
+    participant PG as PostgreSQL (process_expired_orders RPC)
+
+    Note over User,Clock: 【路徑 A：API 層即時時間閘門（防範排程空窗期）】
+    User->>API: 請求出貨 / 取消 / 確認收貨 / 提出爭議 / 評價
+    API->>Clock: isBeforeDeadline(nowUtc, order.stageDeadline)
+    alt nowUtc >= stageDeadline（剛好滿期限或逾期）
+        Clock-->>API: false
+        API-->>User: 422 DEADLINE_EXPIRED（即時拒絕逾期操作）
+    else nowUtc < stageDeadline
+        Clock-->>API: true
+        API-->>User: 允許進入領域狀態機執行操作
+    end
+
+    Note over Cron,PG: 【路徑 B：pg_cron 每 30 秒原子結轉（確保到期後 60 秒內完成）】
+    Cron->>PG: SELECT public.process_expired_orders()
+    PG->>PG: BEGIN TRANSACTION
+    PG->>PG: 鎖定逾出貨期限之 PENDING_SHIPMENT 訂單 (ship_deadline <= NOW(), FOR UPDATE SKIP LOCKED)
+    PG->>PG: 批次更新 orders.status = CANCELLED，聯動 listings.status = INACTIVE (BR-003, BR-013)
+    PG->>PG: 讀取 system_settings.review_deadline_hours (BR-012)
+    PG->>PG: 鎖定逾確認期限且非 DISPUTED 之 PENDING_CONFIRMATION 訂單 (confirm_deadline <= NOW(), FOR UPDATE SKIP LOCKED)
+    PG->>PG: 批次更新 orders.status = COMPLETED、寫入 review_deadline，聯動 listings.status = SOLD (BR-005)
+    PG->>PG: COMMIT
+    PG-->>Cron: 回傳處理筆數摘要
+```
+
+#### 時間邊界與並發安全原則
+- **嚴格半開區間**：`DeadlineClock.isBeforeDeadline(now, deadline)` 以 `now.getTime() < deadline.getTime()` 判定；凡 `now >= deadline`（剛好滿 72h／336h 或設定值）即時拒絕操作，與資料庫 `deadline <= NOW()` 條件精確互補，零重疊亦零漏洞。
+- **無鎖死批次更新**：`public.process_expired_orders()` 使用 `FOR UPDATE SKIP LOCKED`，避免與同時進行的買賣家 API 交易互相死鎖；即使單筆訂單正被鎖定，30 秒後的下一次排程亦能於 60 秒 SLA 內完成收斂。
+
+---
+
+### 3.3 外部 ISBN 書目查詢、正規化與降級演算法（`FR-006`）
+
+1. **輸入正規化**：移除連字號與空白（`isbn.replace(/[-\s]/g, '').toUpperCase()`），依 ISBN-10（含末碼 `X`）或 ISBN-13 校驗碼公式檢核；格式不合法直接拋出 `400 VALIDATION_ERROR`，不消耗外部 API 配額。
+2. **主供應商查詢（Google Books API）**：`GoogleBooksAdapter` 呼叫 `volumes?q=isbn:<normalized>`，設定 `timeout = 4000ms`；若成功取得 `volumeInfo` 且至少含書名，正規化欄位（`title`、`author`、`publisher` 各 trim 並截斷至 ≤ 200 字對齊 SRS 6.1）後回傳 `ExternalBookMetadata`（`source: 'GOOGLE_BOOKS'`）。
+3. **自動降級（Open Library API）**：若 Google Books 回傳空結果、HTTP 429／5xx 或逾時，`FallbackBookClient` 自動改呼叫 `OpenLibraryAdapter`（`timeout = 4000ms`），成功則回傳 `source: 'OPEN_LIBRARY'`。
+4. **查無資料處理**：若兩者皆查無資料或外部網路暫時異常，`lookupByIsbn()` 一律回傳 `null`（不回 500 阻斷上架），由 `listing` 模組回應前端顯示「查無資料，請手動填寫」。
+
+---
+
+### 3.4 Nitro 請求守衛管線與雙 Client 解析流程（`FR-003`, `NFR-004`, `NFR-005`）
+
+1. **`resolveAuthContext(event)`**：透過 `serverSupabaseUser(event)` 驗證請求 Cookie 內之 Supabase Auth JWT；若有效則以 `getUserClient(event)`（受 RLS 約束）讀取 `public.users` 之 `{ role, is_email_verified, is_active }` 組裝 `AuthContext` 並快取於 `event.context.auth`（單一請求內不重複查 DB）。
+2. **`requireAuth(event)`**：驗證 `AuthContext` 存在（否則拋 `401 UNAUTHORIZED`）且 `isActive === true`（若已被管理員停用則拋 `403 ACCOUNT_SUSPENDED`）。
+3. **`requireVerifiedUser(event)`**：先執行 `requireAuth(event)`，再檢核 `isEmailVerified === true`（否則拋 `403 EMAIL_NOT_VERIFIED`），強制套用於所有「建立刊登、上架、下單」與刊登圖片上傳端點（落實 `FR-003`）。
+4. **`requireAdmin(event)`**：先執行 `requireAuth(event)`，再檢核 `role === 'ADMIN'`（否則拋 `403 FORBIDDEN`），強制套用於所有 `/api/admin/*` 端點（落實 `NFR-005`）。
+5. **雙 Client 分流守則**：一般讀取經 `getUserClient(event)` 走 PostgreSQL RLS；特權寫入與原子 RPC 僅於通過上述對應守衛後呼叫 `getServiceRoleClient()` 並顯式傳入 `auth.userId` 作為 `actorId`。
 
 ---
 
