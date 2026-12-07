@@ -439,30 +439,271 @@ export interface UserProfileDto extends PublicUserProfileDto {
 
 ## 5. 安全與存取控制設計（Component & Interface Secure Design）
 
-<!-- TODO: Commit 3 補齊密碼雜湊、Token 安全、auth.users Trigger 防改 Email、欄位權限隔離與雙 Client 分流 -->
+### 5.1 密碼安全與雜湊合規（`NFR-004`）
+- 密碼驗證與儲存全權交由 Supabase Auth（GoTrue）以 `bcrypt`（預設 cost factor = 10）雜湊後保存於 `auth.users.encrypted_password`；應用層 `public` schema **絕不儲存**任何明文或自製雜湊密碼，伺服器 Log 與錯誤回應亦嚴禁印出密碼欄位。
+- 修改密碼（`PUT /api/auth/password`）與申請刪帳（`POST /api/auth/account/delete`）皆強制要求重驗 `currentPassword`，防止裝置暫離或 Session 遭竊時被靜默接管或刪帳。
 
-`TBD`
+### 5.2 Email 驗證 Token 安全設計（`FR-003`）
+- **不可預測性**：以 `crypto.randomBytes(32)` 產生 256-bit 隨機 Token。
+- **資料庫雜湊儲存**：`public.email_verification_tokens` 僅保存 `SHA-256(rawToken)`，避免唯讀資料庫外洩時直接暴露有效連結。
+- **單次消耗與時效限制**：24 小時效期，於 PostgreSQL 原子 RPC `consume_email_verification_token` 內一次性檢核並標記 `used_at = NOW()`，防止重放攻擊（Replay）與並發重複驗證。
+- **防郵件掃描器預載與濫寄**：驗證以 `POST /api/auth/verify-email` 執行；重寄驗證信強制 60 秒冷卻並立即作廢前次未用 Token。
+
+### 5.3 Email 註冊後不可修改雙層防繞過（`FR-004`, `Q-010`, PR #5 Review）
+1. **應用層封鎖**：Nitro 不提供任何修改 Email 的 API 端點；`UpdateProfileSchema` 以 `.strict()` 嚴格白名單僅允許 `nickname`。
+2. **資料庫層硬防護**：因 Supabase Auth（GoTrue）預設提供 `PUT /auth/v1/user` 更新 Email 端點且無內建關閉開關，本模組於 `auth.users` 建立 **`BEFORE UPDATE` Trigger**（見第 6.2 節），只要偵測 `OLD.email IS DISTINCT FROM NEW.email` 或 `NEW.email_change` 有異動／非空值即 `RAISE EXCEPTION` 中止交易（不影響註冊 `INSERT`、改密碼與刪帳 `DELETE`）。
+3. **實測驗證與降級備案**：實作階段須以整合測試實際使用有效使用者 JWT 繞過 Nitro 直接呼叫 `PUT /auth/v1/user` 確認回錯被拒；若託管 Supabase 平台未來限制 `auth` schema Trigger 權限，則啟用「純 Server-Only HttpOnly BFF Session（前端不持有 Supabase JWT）」備案。
+
+### 5.4 檔案欄位存取控制矩陣與雙 Client 分流（`FR-004`, `NFR-005`）
+
+| 呼叫者角色 | `nickname`、`averageRating` | `email`、`registeredAt`、`listingCount`、`isEmailVerified`、`role` | 使用之 Supabase Client |
+| :--- | :---: | :---: | :--- |
+| **訪客／其他會員** | 可見（經 `/api/users/:id/public`） | **不可見** | `User Client`（經公開 View / 受控欄位查詢） |
+| **會員本人** | 可見 | **可見**（經 `/api/auth/me`） | `User Client`（受 RLS `id = auth.uid()` 約束） |
+| **平台管理員** | 可見 | **可見**（經 `/api/admin/users/*`） | `User Client`（`is_admin()` RLS）或受控 `Service Role Client` |
+
+- **防帳號枚舉**：登入失敗一律回傳相同訊息「Email 或密碼不正確」（`401 UNAUTHORIZED`），不區分帳號不存在或密碼錯誤。
+- **雙 Client 分流**：一般查詢（`GET /api/auth/me`、公開檔案）使用 `serverSupabaseClient` 受 RLS 保護；註冊寫入、驗證 Token 核發／消耗、改暱稱、停用／恢復與刪帳 RPC 使用 `serverSupabaseServiceRole`，並於呼叫前強制通過 `ServerGuards`。
+
+### 5.5 非適用標準聲明
+- 醫療器材網路安全與風險法規（IEC 81001-5-1、ISO 14971）依課程 HW5 規範標註為 **`N/A`**。
 
 ---
 
 ## 6. 資料模型與持久化設計（Data Schema & Persistence）
 
-<!-- TODO: Commit 3 補齊 users / email_verification_tokens DDL、auth.users Trigger 與 2 支原子 RPC -->
+> **Migration 執行順序相依性說明**：
+> 1. `public.users` 與 `public.email_verification_tokens` 建表 Migration 須先於 `shared-infra` 之 `0002_audit_logs.sql`（因 `audit_logs.operator_id` 外鍵參照 `public.users(id)`）及各業務模組資料表執行。
+> 2. `public.delete_user_account_data()` RPC Migration 須於 `listing`（`public.listings`）、`order`（`public.orders`）與 `after-sales`（`public.disputes`）建表完成後執行。
 
-`TBD`
+### 6.1 核心資料表與 RLS（`supabase/migrations/0000_account_schema.sql`）
+
+```sql
+CREATE TABLE public.users (
+  id                uuid PRIMARY KEY, -- 對應 auth.users(id)，刻意不設 ON DELETE CASCADE 以保護歷史交易外鍵
+  email             text,             -- 刪帳去識別化時設為 NULL 清除個資並釋放唯一性
+  nickname          text NOT NULL CHECK (char_length(btrim(nickname)) BETWEEN 1 AND 50),
+  role              text NOT NULL DEFAULT 'MEMBER' CHECK (role IN ('MEMBER', 'ADMIN')),
+  is_email_verified boolean NOT NULL DEFAULT false,
+  average_rating    numeric(2, 1) CHECK (average_rating IS NULL OR (average_rating >= 1.0 AND average_rating <= 5.0)),
+  is_active         boolean NOT NULL DEFAULT true,
+  registered_at     timestamptz NOT NULL DEFAULT NOW(),
+  deleted_at        timestamptz,
+  updated_at        timestamptz NOT NULL DEFAULT NOW()
+);
+
+-- 不分大小寫之 Email 唯一索引（忽略已刪帳 email IS NULL 之列）
+CREATE UNIQUE INDEX uq_users_email_active
+  ON public.users (lower(email))
+  WHERE email IS NOT NULL;
+
+CREATE TABLE public.email_verification_tokens (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id     uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  token_hash  text NOT NULL UNIQUE, -- SHA-256 hex (64 chars)
+  expires_at  timestamptz NOT NULL,
+  used_at     timestamptz,
+  created_at  timestamptz NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_evt_user_created ON public.email_verification_tokens (user_id, created_at DESC);
+
+-- RLS：public.users 僅限本人或管理員透過 User Client 讀取完整列；禁止前端直寫
+ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "users_select_own_or_admin"
+  ON public.users
+  FOR SELECT
+  TO authenticated
+  USING (id = auth.uid() OR public.is_admin());
+
+-- 公開唯讀檢視（僅暴露 FR-004 允許公開之欄位，供 browse 與 /api/users/:id/public 查詢）
+CREATE VIEW public.public_user_profiles AS
+SELECT id, nickname, average_rating
+FROM public.users;
+
+GRANT SELECT ON public.public_user_profiles TO anon, authenticated;
+
+-- RLS：email_verification_tokens 完全禁止 anon / authenticated 直接存取（僅限 service_role）
+ALTER TABLE public.email_verification_tokens ENABLE ROW LEVEL SECURITY;
+```
+
+### 6.2 `auth.users` Email 不可修改 Trigger（`supabase/migrations/0004_immutable_auth_email.sql`）
+
+```sql
+CREATE OR REPLACE FUNCTION public.prevent_auth_user_email_update()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  IF (OLD.email IS DISTINCT FROM NEW.email AND OLD.email IS NOT NULL)
+     OR (NEW.email_change IS NOT NULL AND NEW.email_change <> '') THEN
+    RAISE EXCEPTION 'Email address cannot be modified after registration (Q-010)';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_auth_users_immutable_email ON auth.users;
+
+CREATE TRIGGER trg_auth_users_immutable_email
+  BEFORE UPDATE ON auth.users
+  FOR EACH ROW
+  EXECUTE FUNCTION public.prevent_auth_user_email_update();
+```
+
+### 6.3 原子 RPC 函式（`service_role` 專用，`REVOKE EXECUTE` 封鎖前端直呼）
+
+#### (1) 單次驗證 Token 原子消耗（`public.consume_email_verification_token`）
+
+```sql
+CREATE OR REPLACE FUNCTION public.consume_email_verification_token(p_token_hash text)
+RETURNS uuid
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_token_id uuid;
+  v_user_id  uuid;
+BEGIN
+  SELECT id, user_id
+    INTO v_token_id, v_user_id
+  FROM public.email_verification_tokens
+  WHERE token_hash = p_token_hash
+    AND used_at IS NULL
+    AND expires_at > NOW()
+  FOR UPDATE;
+
+  IF v_token_id IS NULL THEN
+    RAISE EXCEPTION 'INVALID_OR_EXPIRED_VERIFICATION_TOKEN';
+  END IF;
+
+  UPDATE public.email_verification_tokens
+  SET used_at = NOW()
+  WHERE id = v_token_id;
+
+  UPDATE public.users
+  SET is_email_verified = true,
+      updated_at = NOW()
+  WHERE id = v_user_id
+    AND deleted_at IS NULL;
+
+  RETURN v_user_id;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.consume_email_verification_token(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.consume_email_verification_token(text) TO service_role;
+```
+
+#### (2) 防競態刪帳與去識別化（`public.delete_user_account_data`）
+
+```sql
+CREATE OR REPLACE FUNCTION public.delete_user_account_data(p_user_id uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_has_unfinished_orders boolean;
+  v_has_pending_disputes  boolean;
+BEGIN
+  -- 1. 鎖定使用者列，避免同時重複刪帳
+  PERFORM 1
+  FROM public.users
+  WHERE id = p_user_id
+    AND deleted_at IS NULL
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'USER_NOT_FOUND';
+  END IF;
+
+  -- 2. 先鎖定並下架該賣家所有 ACTIVE 刊登，阻斷並發下單競態
+  UPDATE public.listings
+  SET status = 'INACTIVE',
+      updated_at = NOW()
+  WHERE seller_id = p_user_id
+    AND status = 'ACTIVE';
+
+  -- 3. 檢查是否存在未結束訂單或未結爭議（若有則 RAISE EXCEPTION，自動回滾步驟 2）
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.orders
+    WHERE (buyer_id = p_user_id OR seller_id = p_user_id)
+      AND status IN ('PENDING_SHIPMENT', 'SHIPPING', 'PENDING_CONFIRMATION', 'DISPUTED')
+  ) INTO v_has_unfinished_orders;
+
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.disputes d
+    JOIN public.orders o ON o.id = d.order_id
+    WHERE (o.buyer_id = p_user_id OR o.seller_id = p_user_id)
+      AND d.ruling = 'PENDING'
+  ) INTO v_has_pending_disputes;
+
+  IF v_has_unfinished_orders OR v_has_pending_disputes THEN
+    RAISE EXCEPTION 'ACCOUNT_HAS_ACTIVE_TRANSACTIONS';
+  END IF;
+
+  -- 4. 清除驗證 Token 並將個人檔案去識別化（保留歷史訂單、評價與稽核日誌外鍵）
+  DELETE FROM public.email_verification_tokens WHERE user_id = p_user_id;
+
+  UPDATE public.users
+  SET email = NULL,
+      nickname = '已刪除使用者',
+      is_active = false,
+      is_email_verified = false,
+      deleted_at = NOW(),
+      updated_at = NOW()
+  WHERE id = p_user_id;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.delete_user_account_data(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.delete_user_account_data(uuid) TO service_role;
+```
 
 ---
 
 ## 7. 需求追溯矩陣（Software Requirements Mapping）
 
-<!-- TODO: Commit 3 補齊完整追溯矩陣 -->
-
-`TBD`
+| 需求編號 | 負責元件／介面／SQL | 驗證方式與測試編號 |
+| :--- | :--- | :--- |
+| **`FR-001`** | `POST /api/auth/register`, `RegisterSchema`, `AccountPolicy`, `AccountService.register`, `uq_users_email_active` | `UT-ACC-01`～`UT-ACC-04` |
+| **`FR-002`** | `POST /api/auth/login`, `AccountService.login`, `SupabaseAuthAdminAdapter.signInWithPassword` | `UT-ACC-07`, `UT-ACC-08` |
+| **`FR-003`** | `POST /api/auth/verify-email`, `POST /api/auth/verification/resend`, `consume_email_verification_token` RPC, `EmailGateway` | `UT-ACC-05`, `UT-ACC-06`, `UT-ACC-08` |
+| **`FR-004`** | `GET /api/auth/me`, `GET /api/users/:id/public`, `PATCH /api/auth/profile`, `PUT /api/auth/password`, `trg_auth_users_immutable_email` | `UT-ACC-09`～`UT-ACC-11`＋直呼 `PUT /auth/v1/user` 整合測試 |
+| **`FR-024`** | `POST /api/auth/account/delete`, `AccountService.requestAccountDeletion`, `delete_user_account_data` RPC, `AuthAdminAdapter.deleteAuthUser` | `UT-ACC-12`～`UT-ACC-14` |
+| **`NFR-004`** | `SupabaseAuthAdminAdapter`（GoTrue bcrypt cost = 10） | `UT-ACC-02`, `UT-ACC-11`＋抽查 `auth.users.encrypted_password` |
+| **`NFR-005`** | `users_select_own_or_admin` RLS, `public_user_profiles` View, `AccountPolicy.toPublicProfileDto` | `UT-ACC-09`＋越權查詢他人檔案 RLS 測試 |
+| **`NFR-008`** | `RegisterSchema`, `public.users` 最小欄位集（不含身分證字號／生日）、刪帳清除 `email` | `UT-ACC-01`, `UT-ACC-14` |
 
 ---
 
 ## 8. 單元測試規劃（Unit Test Plan）
 
-<!-- TODO: Commit 3 補齊 UT-ACC-01 ~ UT-ACC-14 測試案例 -->
+所有測試置於 `tests/unit/account/`，透過 Vitest（`pnpm test`）搭配 Fake `AccountRepository`、`AuthAdminAdapter`、`EmailGateway` 與 `DeadlineClock` 執行（另附 1 項託管整合測試確認 Trigger 生效）：
 
-`TBD`
+| 測試編號 | 目標元件 | 測試情境 | 預期結果 |
+| :--- | :--- | :--- | :--- |
+| **`UT-ACC-01`** | `AccountPolicy` | `normalizeEmail("  User@Example.COM ")` 與 `validateNickname("  王小明  ")` | 正規化為 `"user@example.com"` 與 `"王小明"`；純空白暱稱拋出 `VALIDATION_ERROR` |
+| **`UT-ACC-02`** | `AccountPolicy` | `validatePasswordStrength` 測試 7 碼、純英文字母、純數字、8 碼含英數 | 前三者回傳 `false`，8 碼含英數回傳 `true` |
+| **`UT-ACC-03`** | `AccountService` | 註冊新帳號成功（含驗證 Email 重複回 409） | 建立 GoTrue 帳號、儲存 SHA-256 `tokenHash`、寄驗證信並回傳 `isEmailVerified: false`；重複 Email 拋出 `409 CONFLICT` |
+| **`UT-ACC-04`** | `AccountService` | 註冊時 GoTrue 成功但 `AccountRepository.createUserWithToken` 失敗 | 自動觸發補償呼叫 `authAdapter.deleteAuthUser(authUserId)` 並拋出 `500 INTERNAL_ERROR` |
+| **`UT-ACC-05`** | `AccountService` | 以有效 `rawToken` 呼叫 `verifyEmail`；以及以過期或已使用 Token 呼叫 | 有效 Token 轉 SHA-256 呼叫 RPC 成功；無效／過期／重複使用拋出 `409 CONFLICT` |
+| **`UT-ACC-06`** | `AccountService` | 未驗證使用者於 60 秒內重寄驗證信 vs 超過 60 秒後重寄 vs 已驗證帳號重寄 | 60 秒內與已驗證者拋出 `409 CONFLICT`；超過 60 秒作廢舊 Token 並寄新驗證信 |
+| **`UT-ACC-07`** | `AccountService` | 登入時密碼錯誤或帳號不存在 | 兩者皆統一拋出 `401 UNAUTHORIZED`（「Email 或密碼不正確」），不外洩帳號存在性 |
+| **`UT-ACC-08`** | `AccountService` | 未驗證帳號登入 vs 已停用帳號（`isActive: false`）登入 | 未驗證帳號登入成功（`200 OK`, `isEmailVerified: false`）；已停用帳號立即 `signOut` 並拋出 `403 ACCOUNT_SUSPENDED` |
+| **`UT-ACC-09`** | `AccountPolicy` | `toPublicProfileDto` 與 `toPrivateProfileDto` 欄位投影 | 公開 DTO 嚴格僅含 `{ id, nickname, averageRating }`，絕不含 `email`、`registeredAt` 或 `role` |
+| **`UT-ACC-10`** | `UpdateProfileSchema` | 呼叫 `PATCH /api/auth/profile` 夾帶 `email` 欄位 | `.strict()` 驗證失敗，直接回 `400 VALIDATION_ERROR` |
+| **`UT-ACC-11`** | `AccountService` | `changePassword` 傳入錯誤舊密碼 vs 正確舊密碼＋合法新密碼 | 錯誤舊密碼拋 `401 UNAUTHORIZED`；正確時呼叫 `authAdapter.updatePassword` |
+| **`UT-ACC-12`** | `AccountService` | `requestAccountDeletion` 傳入錯誤 `currentPassword` | 拋 `401 UNAUTHORIZED`，不進入刪帳 RPC |
+| **`UT-ACC-13`** | `AccountService` | 有未結束訂單或未結爭議時申請刪帳（RPC 拋 `ACCOUNT_HAS_ACTIVE_TRANSACTIONS`） | 拋 `409 CONFLICT`，不呼叫 `authAdapter.deleteAuthUser`，原刊登狀態不受影響 |
+| **`UT-ACC-14`** | `AccountService` | 無未結束訂單與爭議時申請刪帳成功 | 呼叫 `deleteAccountDataRpc` 去識別化（署名「已刪除使用者」）、呼叫 `deleteAuthUser` 刪除憑證並清除 Session |
+
+> **整合測試必驗項目（對應 PR #5 Review）**：於託管 Supabase 環境以有效使用者 JWT 繞過 Nitro 直接發送 `PUT https://<project>.supabase.co/auth/v1/user`（`{ "email": "new@example.com" }`），確認遭 `trg_auth_users_immutable_email` 拒絕且 `auth.users.email` 維持不變。
