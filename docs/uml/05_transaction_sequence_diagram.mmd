@@ -51,7 +51,7 @@ sequenceDiagram
             Sys-->>Seller: 爭議案件通知
             Seller->>Sys: 提交回應說明、照片與外部對話截圖 (BR-007)
             
-            Admin->>Sys: 後台審閱爭議詳情與雙方證據 (留存查閱紀錄 NFR-006)
+            Admin->>Sys: 後台審閱爭議詳情與本案證據 (FR-023)
             alt 裁決分支 1：買家有理
                 Admin->>Sys: 裁決「買家有理」 (BR-008)
                 Sys->>Sys: 訂單轉為「已取消」，刊登轉為「已下架 (維持不可售 BR-013)」

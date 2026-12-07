@@ -26,7 +26,7 @@ sequenceDiagram
             API-->>User: 500 INTERNAL_ERROR
         else 寫入 public.users (is_email_verified=false) 與 Token 成功
             Repo-->>Svc: UserRow
-            Svc->>Mail: sendVerificationEmail(email, nickname, verifyUrl)
+            Svc->>Mail: sendVerificationEmail({ toEmail, nickname, verificationUrl, expiresAtIso })
             Mail-->>Svc: 寄送完成（失敗僅記 Log，使用者可稍後重寄）
             Svc-->>API: UserProfileDto (isEmailVerified=false)
             API-->>User: 201 Created

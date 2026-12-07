@@ -21,7 +21,7 @@ sequenceDiagram
             Domain->>DB: 受限 RPC，傳入 actorId
             DB->>DB: 重驗角色、鎖定資料、驗證狀態
             DB->>DB: 異動並產生前後狀態
-            DB->>Audit: 交易內追加稽核
+            DB->>Audit: append_audit_log（同交易）
             alt 異動與稽核皆成功
                 Audit-->>DB: 已追加
                 DB-->>Domain: 提交

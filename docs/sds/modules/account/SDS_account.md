@@ -6,7 +6,7 @@
 | 文件版本 | `v1.0` |
 | 所屬模組 | 帳號與驗證模組（`account`） |
 | 制定日期 | 2026-12-07 |
-| 文件狀態 | **初版完成（待審查）** |
+| 文件狀態 | **Part A 已整合（待團隊 PR 審查）** |
 | 負責組員 | `Achang0611` |
 | 對應程式碼目錄 | `app/pages/auth/`, `app/pages/profile/`, `app/components/account/`, `server/api/auth/`, `server/api/users/`, `server/modules/account/`, `shared/schemas/account.schema.ts`, `tests/unit/account/` |
 | 同資料夾圖檔清單 | [account_class_diagram.mmd](./account_class_diagram.mmd)、[account_verification_sequence.mmd](./account_verification_sequence.mmd)、[account_deletion_sequence.mmd](./account_deletion_sequence.mmd) |
@@ -41,7 +41,8 @@
 - **本模組擁有之資料庫資產**：`public.users`、`public.email_verification_tokens`、`auth.users` `BEFORE UPDATE` Trigger（封鎖 Email 變更）、`public.consume_email_verification_token` RPC、`public.delete_user_account_data` RPC。
 - **跨模組介面**：
   - 依賴 `shared-infra`：`EmailGateway`（寄送驗證信）、`DeadlineClock`（24h Token 效期與 60s 重寄冷卻）、`SupabaseClientProvider`（雙 Client 分流）、`ServerGuards`、`AppError`。
-  - 對 `admin` 模組暴露公開方法：`AccountService.setUserActiveStatus(operatorId, targetUserId, isActive)`（供 `FR-020` 停用／恢復帳號使用，遵循 Law of Demeter）。
+  - 對 Admin 公開 `setUserActiveStatus(operatorId, targetUserId, isActive)`、`grantAdmin(actor, id)`、`listUsersForAdmin(actor, page)` 和 `getUserForAdmin(actor, id)`。回應型別沿用 [Admin §4.2、§4.4](../admin/SDS_admin.md)，交易見 §6.4。
+  - 刊登數透過 Listing 的 `countListingsBySeller(actor, sellerId)` 讀取。刪帳與停用透過本模組的原子 RPC 協調 Listing、Order 與 After-Sales 的資料表。
 
 ---
 
@@ -229,7 +230,7 @@ sequenceDiagram
             API-->>User: 500 INTERNAL_ERROR
         else 寫入 public.users (is_email_verified=false) 與 Token 成功
             Repo-->>Svc: UserRow
-            Svc->>Mail: sendVerificationEmail(email, nickname, verifyUrl)
+            Svc->>Mail: sendVerificationEmail({ toEmail, nickname, verificationUrl, expiresAtIso })
             Mail-->>Svc: 寄送完成（失敗僅記 Log，使用者可稍後重寄）
             Svc-->>API: UserProfileDto (isEmailVerified=false)
             API-->>User: 201 Created
@@ -319,19 +320,24 @@ sequenceDiagram
         else 符合刪帳條件（FR-024, Q-017）
             PG->>PG: 4. 刪除 email_verification_tokens
             PG->>PG: 5. 去識別化 public.users (email=NULL, nickname='已刪除使用者', is_active=false, deleted_at=NOW())
-            PG->>PG: COMMIT（既有訂單、評價與稽核日誌外鍵完整保留）
+            PG->>PG: COMMIT（既有刊登、訂單、爭議、評價與稽核關聯保留）
             PG-->>Svc: 資料庫去識別化完成
             Svc->>Auth: deleteAuthUser(actorId)（永久刪除 auth.users 登入憑證）
-            Svc->>Auth: signOut(event)（清除瀏覽器 Session Cookie）
-            Svc-->>API: deleted=true
-            API-->>User: 200 OK (帳號已刪除，既有評價顯示「已刪除使用者」)
+            alt Auth 憑證刪除成功
+                Svc->>Auth: signOut(event)（清除瀏覽器 Session Cookie）
+                Svc-->>API: deleted=true
+                API-->>User: 200 OK (帳號已刪除，既有評價顯示「已刪除使用者」)
+            else Auth 憑證刪除失敗
+                Svc-->>API: 500 INTERNAL_ERROR（維持停用，由受控維運重試）
+            end
         end
     end
 ```
 
 #### 防競態鎖定順序與外鍵完整性設計說明
-- **為何先下架 `ACTIVE` 刊登再檢查未結束訂單**：下單交易（`order` 模組）會對 `listings` 列加 `FOR UPDATE` 鎖；本 RPC 於同一交易內先鎖定並將該賣家所有 `ACTIVE` 刊登轉 `INACTIVE`，再檢查 `orders` 與 `disputes`。若並發下單搶先成立，步驟 3 立即偵測到新訂單並 `RAISE EXCEPTION`（連帶自動回滾步驟 2，不影響原本刊登）；若步驟 2 搶先完成，並發下單會看到 `INACTIVE` 而失敗，徹底消除刪帳當下被下單的競態漏洞。
-- **為何保留去識別化之 `public.users` 列而硬刪 `auth.users`**：`orders`、`reviews` 與 `audit_logs` 皆以外鍵參照 `public.users(id)`，且 SRS `FR-024` / `Q-017` 明訂「刪除登入憑證與個人檔案、不連帶刪除既有交易、既有評價改署名『已刪除使用者』」。硬刪 `auth.users` 徹底清除密碼與登入憑證，將 `public.users` 改寫為 `email = NULL`、`nickname = '已刪除使用者'`、`is_active = false`、`deleted_at = NOW()` 既清除個人檔案又維持 100% 外鍵完整性，且歷史評價查詢無須額外遷移即自動顯示「已刪除使用者」。
+- **交易順序**。刪帳鎖定 `public.users` 帳號列，再鎖定在售刊登並下架，然後檢核訂單與爭議。下單先依 UUID 順序鎖定買賣雙方帳號，再鎖定刊登。若下單先提交，刪帳會查到未結訂單並回滾。若刪帳先提交，下單會查到帳號不可用或刊登已下架。刪帳者作為買家或賣家均適用。
+- **歷史資料**。`auth.users` 的登入憑證在去識別化交易完成後刪除。`public.users` 保留主鍵、清除 `email`、將 `nickname` 改為「已刪除使用者」並標記停用、已刪除。刊登的 `seller_id` 和訂單、爭議、評價及稽核關聯均保留。歷史核對可關聯同一已刪除帳號，評價署名及後台賣家顯示採去識別化暱稱。
+- **跨服務失敗**。僅在 Auth 憑證刪除成功後回報刪帳成功。若 Auth 刪除失敗，應用層維持已停用的去識別化狀態並回 `500 INTERNAL_ERROR`，以 UUID 交由受控維運重試 Auth 刪除。此情境列入實作驗證。
 
 ---
 
@@ -474,7 +480,7 @@ export interface UserProfileDto extends PublicUserProfileDto {
 
 > **Migration 執行順序相依性說明**：
 > 1. `public.users` 與 `public.email_verification_tokens` 建表 Migration 須先於 `shared-infra` 之 `0002_audit_logs.sql`（因 `audit_logs.operator_id` 外鍵參照 `public.users(id)`）及各業務模組資料表執行。
-> 2. `public.delete_user_account_data()` RPC Migration 須於 `listing`（`public.listings`）、`order`（`public.orders`）與 `after-sales`（`public.disputes`）建表完成後執行。
+> 2. `public.users` 的本人／管理員 SELECT policy 於 `public.is_admin()` 建立後套用。刪帳及後台管理 RPC 置於 `0010_account_lifecycle.sql`，於 Listing、Order、After-Sales 建表及共用稽核入口就緒後執行。完整順序見 [架構 §4.6](../../architecture/04_module_organization.md#46-migration-相依順序)。
 
 ### 6.1 核心資料表與 RLS（`supabase/migrations/0000_account_schema.sql`）
 
@@ -511,17 +517,22 @@ CREATE INDEX idx_evt_user_created ON public.email_verification_tokens (user_id, 
 -- RLS：public.users 僅限本人或管理員透過 User Client 讀取完整列；禁止前端直寫
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 
+-- 此 policy 於 0001_baseline_security.sql 建立 public.is_admin() 後套用
+REVOKE ALL ON public.users, public.email_verification_tokens FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.users TO authenticated;
+
 CREATE POLICY "users_select_own_or_admin"
   ON public.users
   FOR SELECT
   TO authenticated
   USING (id = auth.uid() OR public.is_admin());
 
--- 公開唯讀檢視（僅暴露 FR-004 允許公開之欄位，供 browse 與 /api/users/:id/public 查詢）
+-- 公開唯讀檢視由受控 owner 提供 FR-004 的欄位，保留已刪帳顯示列
 CREATE VIEW public.public_user_profiles AS
 SELECT id, nickname, average_rating
 FROM public.users;
 
+REVOKE ALL ON public.public_user_profiles FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.public_user_profiles TO anon, authenticated;
 
 -- RLS：email_verification_tokens 完全禁止 anon / authenticated 直接存取（僅限 service_role）
@@ -569,10 +580,22 @@ DECLARE
   v_token_id uuid;
   v_user_id  uuid;
 BEGIN
-  SELECT id, user_id
-    INTO v_token_id, v_user_id
+  SELECT user_id INTO v_user_id
+  FROM public.email_verification_tokens
+  WHERE token_hash = p_token_hash;
+
+  -- 與刪帳共用帳號先於 Token 的鎖定順序
+  PERFORM 1 FROM public.users
+  WHERE id = v_user_id AND deleted_at IS NULL AND is_active
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'INVALID_OR_EXPIRED_VERIFICATION_TOKEN';
+  END IF;
+
+  SELECT id INTO v_token_id
   FROM public.email_verification_tokens
   WHERE token_hash = p_token_hash
+    AND user_id = v_user_id
     AND used_at IS NULL
     AND expires_at > NOW()
   FOR UPDATE;
@@ -623,7 +646,11 @@ BEGIN
     RAISE EXCEPTION 'USER_NOT_FOUND';
   END IF;
 
-  -- 2. 先鎖定並下架該賣家所有 ACTIVE 刊登，阻斷並發下單競態
+  -- 2. 依刊登 ID 固定順序鎖定並下架，保留 seller_id
+  PERFORM id FROM public.listings
+  WHERE seller_id = p_user_id AND status = 'ACTIVE'
+  ORDER BY id
+  FOR UPDATE;
   UPDATE public.listings
   SET status = 'INACTIVE',
       updated_at = NOW()
@@ -667,6 +694,16 @@ $$;
 REVOKE EXECUTE ON FUNCTION public.delete_user_account_data(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.delete_user_account_data(uuid) TO service_role;
 ```
+
+### 6.4 後台管理交易（`0010_account_lifecycle.sql`）
+
+| 公開 Service | 資料庫契約 |
+| :--- | :--- |
+| `listUsersForAdmin(actor, page)`、`getUserForAdmin(actor, id)` | 有效管理員經 User Client 與既有 RLS 取得 [Admin §4.2](../admin/SDS_admin.md#42-adminservice-公開方法與回應型別) 白名單欄位。歷史使用者的 `email` 為 `null`。 |
+| `setUserActiveStatus(operatorId, targetUserId, isActive): Promise<UserProfileDto>` | 呼叫 `set_user_active_status(uuid, uuid, boolean)`。授權、同值重送與是否可停用依 Admin §3.1。停用、在售下架及 `USER_SUSPEND` 同交易，恢復只更新活躍旗標並記 `USER_RESTORE`。 |
+| `grantAdmin(actor, id): Promise<void>` | 呼叫 `grant_user_admin(uuid, uuid)`。目標須為有效會員，已具有效管理員角色時同值回成功。首次指定同交易記 `USER_ADMIN_GRANT`。 |
+
+兩支管理寫入 RPC 依 [Admin §6.3](../admin/SDS_admin.md#63-跨模組寫入與稽核交易契約) 共用有效管理員集合交易鎖，依 UUID 排序鎖住操作者與目標，再依刊登 ID 鎖定待下架列。交易內透過 Shared Infra 的 `append_audit_log` 寫入，異常一併回滾。撤銷 `PUBLIC, anon, authenticated` 的執行權，僅授予 `service_role`。最後一位有效管理員的後台停用保護依 Admin §3.1，自助刪帳保護列入 Part B。
 
 ---
 

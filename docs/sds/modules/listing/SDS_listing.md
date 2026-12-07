@@ -163,7 +163,7 @@ classDiagram
 
 1. ISBN 輸入可含連字號與空白。去除分隔符並轉大寫，驗證 ISBN-10（含末碼 `X`）或 ISBN-13 的格式與校驗碼。有效 ISBN-10 轉為等價的 `978` ISBN-13 並重算校驗碼。ISBN-13 採 `978`／`979`，以 13 位字串保存。選填 ISBN 留空時存 `NULL`。
 2. 建立交易內，無 ISBN 時直接插入新 `Book`，即使書名、作者與版次相同也各自保留。有 ISBN 時以唯一索引與 `INSERT … ON CONFLICT … DO NOTHING` 仲裁同時建立，再於同交易以第二個查詢取回既有 `Book`（採 PostgreSQL `READ COMMITTED`，見第 6.3 節）。
-3. ISBN 相同且輸入未指定版次，或版次與既有書目相符時，沿用既有 `Book` 及其書目欄位。建立回應以實際關聯的書目為準。同 ISBN 明填不同版次（含既有版次空白）時回 `409 CONFLICT`，提示確認 ISBN 與版次。不同版次使用各自正確的 ISBN，或在確無 ISBN 時另建書目。共享書目避免由賣家刊登操作覆寫，書目衝突處理待第 9.2 節確認。
+3. 同一正規化 ISBN 的既有書目須先取得列鎖，再核對版次。輸入留空或與既有版次相符時沿用原書目。既有版次為 `NULL` 且本次有填時，只補上版次欄位，與新刊登一併提交。兩側都有值且不同時回 `409 CONFLICT`，提示「請確認 ISBN 與版次」。若確認既有資料填錯，由團隊核對實際 ISBN 和版次後更正共用書目。不同版次採各自正確的 ISBN，確無 ISBN 時另建書目。建立回應採實際關聯的書目。既有訂單保留成立時的快照。
 
 ### 3.3 建立刊登並上架（UC10，FR-005、FR-008、BR-001、NFR-007）
 
@@ -182,7 +182,8 @@ classDiagram
 | 買家下單成功 | `ACTIVE` → `LOCKED` | Order 原子建單並鎖定刊登（FR-012、BR-002） |
 | 訂單取消 | `LOCKED` → `INACTIVE` | 人工、逾期或裁決買家有理均保留舊訂單並維持不可售（BR-013） |
 | 訂單完成 | `LOCKED` → `SOLD` | Order 或裁決流程依架構原子更新 |
-| 管理員強制下架 | `ACTIVE` → `INACTIVE` | Admin 守衛及稽核，Listing 端契約見第 9.2 節（FR-021） |
+| 管理員強制下架 | `ACTIVE` → `INACTIVE` | Admin 守衛及稽核，Listing 端契約見 §6.3（FR-021） |
+| 帳號停用／刪帳 | `ACTIVE` → `INACTIVE` | Account 擁有交易，鎖定帳號與在售刊登後下架。停用同交易稽核。 |
 
 - `LOCKED` 與 `SOLD` 禁止賣家編輯、下架及重新上架。賣家端點僅支援表中列出的操作。編輯採欄位更新，有換照片時依 §3.3 呼叫 `verifyOwnedImages`；§4.3 定義照片替換條件。
 - 下架由 Listing 經 Repository 呼叫 `listing_delist`，將原刊登轉為 `INACTIVE`。此流程使用 `shared-infra` 提供的 Supabase Client；照片物件、照片明細與原有公開網址均保留。
@@ -293,8 +294,14 @@ interface ListingService {
   editListing(actor: ListingActor, listingId: string, input: EditListingInput): Promise<ListingDto>
   delistListing(actor: ListingActor, listingId: string): Promise<ListingDto>
   relistListing(actor: ListingActor, listingId: string, input: RelistListingInput): Promise<ListingDto>
+  countListingsBySeller(actor: AuthContext, sellerId: string): Promise<number>
+  listListingsForAdmin(actor: AuthContext, page: PageQuery): Promise<Page<AdminListingSummary>>
+  getListingForAdmin(actor: AuthContext, id: string): Promise<AdminListingDetail>
+  forceDelistForAdmin(actor: AuthContext, id: string): Promise<void>
 }
 ```
+
+`countListingsBySeller` 供 Account 查閱個人檔案，接受本人或有效管理員，以 User Client 計算該賣家全部刊登。
 
 `ListingDto` 含 `id`、`book`（`id` 及七項書目欄位）、`price`、`conditionDescription`、`status`、`photoDeclaration`、按位置排序的 `photos: { path, url }[]`、`createdAt`、`updatedAt`（ISO 8601）。賣家回填 `path` 以保留既有照片。`url` 由伺服器根據受信任的 Storage 路徑產生；寫入時可採用 `VerifiedImageRef.publicUrl`。`IsbnLookupDto` 為 `{ found: true, book: { title, author, publisher, coverUrl } }` 或 `{ found: false, message: "查無資料，請手動填寫" }`，其中 `publisher`、`coverUrl` 可為 `null`。
 
@@ -309,7 +316,7 @@ interface ListingService {
 | 403 | `FORBIDDEN` | 引用他人上傳的照片或跨用途引用。請使用本人上傳的刊登照片。 |
 | 404 | `NOT_FOUND` | 刊登不存在或非本人，統一顯示「找不到刊登」。 |
 | 409 | `INVALID_STATE_TRANSITION` | 操作不適用當前狀態（含並行狀態轉移）。刊登狀態已變更或無法執行此操作。 |
-| 409 | `CONFLICT` | ISBN 已對應其他版次或既有書目無可比對版次。請確認 ISBN 與版次。 |
+| 409 | `CONFLICT` | ISBN 已對應其他非空版次。請確認 ISBN 與版次。 |
 | 422 | `IMAGE_NOT_FOUND` | 照片路徑對應的物件不存在。請重新上傳該張實拍照片。 |
 | 413／422 | `IMAGE_TOO_LARGE`／`IMAGE_UNSUPPORTED_FORMAT`／`IMAGE_CORRUPTED` | 共用上傳端點回報超過 5 MB、實際格式不支援或解碼失敗。 |
 | 503 | `EXTERNAL_SERVICE_UNAVAILABLE` | 照片驗證所需的 Storage 暫時無法存取。請稍後重試。ISBN 查無資料或逾時降級見 §3.1。 |
@@ -366,7 +373,7 @@ interface ListingService {
 | 資料表 | 欄位、型別與約束 |
 | :--- | :--- |
 | `books` | `id uuid PK DEFAULT gen_random_uuid()`；`isbn text NULL`，有值時須為以 978 或 979 開頭的 13 位數字；`title text`、`author text`（修剪後 1～200 字）；`publisher text NULL`、`edition text NULL`（有值時修剪後 1～200 字）；`category book_category`；`cover_url text NULL`（有值為 HTTP(S) URL，由 Zod 驗證）。 |
-| `listings` | `id uuid PK DEFAULT gen_random_uuid()`；`book_id uuid`，FK 至 `books(id) ON DELETE RESTRICT`；`seller_id uuid NULL`，提案 FK 至 `public.users(id) ON DELETE SET NULL`，僅留給已刪帳歷史資料；`price integer CHECK (price BETWEEN 1 AND 100000)`；`condition_description text`（修剪後 1～2,000 字）；`photo_declaration boolean CHECK (photo_declaration)`；`status listing_status` 由 RPC 設定，`ACTIVE`／`LOCKED` 須有賣家；`created_at timestamptz DEFAULT now()`、`updated_at timestamptz DEFAULT now()`，寫入成功時更新後者。 |
+| `listings` | `id uuid PK DEFAULT gen_random_uuid()`；`book_id uuid`，FK 至 `books(id) ON DELETE RESTRICT`；`seller_id uuid NOT NULL`，FK 至 `public.users(id) ON DELETE RESTRICT`，刪帳後仍指向去識別化歷史列；`price integer CHECK (price BETWEEN 1 AND 100000)`；`condition_description text`（修剪後 1～2,000 字）；`photo_declaration boolean CHECK (photo_declaration)`；`status listing_status` 由 RPC 設定，`ACTIVE`／`LOCKED` 須有賣家；`created_at timestamptz DEFAULT now()`、`updated_at timestamptz DEFAULT now()`，寫入成功時更新後者。 |
 | `listing_photos` | `listing_id uuid`，FK 至 `listings(id) ON DELETE RESTRICT`；`position smallint CHECK (position BETWEEN 1 AND 5)`；`storage_path text`（共用服務產生的路徑，桶別固定為刊登照片）；複合 PK `(listing_id, position)`，同一刊登 `UNIQUE (listing_id, storage_path)`。 |
 
 必填文字在資料庫以 `CHECK (char_length(btrim(column)) BETWEEN 1 AND upper_bound)` 拒絕空白或超限值，RPC 僅寫入已依 §4.3 修剪的文字。刊登不存在庫存數量欄位。成立的刊登相片以寫入 RPC 在交易內維持 1～5 張與連續順序；編輯替換採同交易重建明細。照片與 DB 分開儲存，Listing 保留上傳物件供表單重試，下架與重上架均保留原訂單與評價。
@@ -389,7 +396,30 @@ interface ListingService {
 | `books` | `EXISTS (SELECT 1 FROM public.listings l WHERE l.book_id = books.id)`。子查詢受 `listings` RLS 篩選，需至少一筆可見的關聯刊登。 |
 | `listing_photos` | `EXISTS (SELECT 1 FROM public.listings l WHERE l.id = listing_photos.listing_id)`。照片明細比照刊登可見性。 |
 
-Admin 查看全量資料的授權與投影按 FR-021 由雙方確認（§9.2），不共用本人查詢擴權。表層 RLS 保護刊登與照片關聯，Storage 的存取則屬共用桶策略。
+另對 `authenticated` 提供以 `public.is_admin()` 為條件的 `listings` SELECT policy，允許有效管理員經 Listing 公開後台介面查閱全量；書目與照片依關聯列可見性。依 FR-021 由 `listListingsForAdmin`、`getListingForAdmin` 組成 [Admin §4.2](../admin/SDS_admin.md#42-adminservice-公開方法與回應型別) 的 DTO，去識別化賣家仍有 `sellerId`。
+
+Listing 提供下列公開唯讀投影給 Browse。以查詢者權限套用底層 RLS，另固定篩選 `ACTIVE`。下表所需欄位授予 `anon`／`authenticated` SELECT：`listings` 的 `id`、`book_id`、`seller_id`、`price`、`condition_description`、`status`，`listing_photos` 的 `listing_id`、`storage_path`、`position`，以及 Browse §6.1 的書目欄位。本人與後台投影的其餘刊登欄位授予 `authenticated` SELECT，列可見性仍依各自 policy。
+
+```sql
+CREATE VIEW public.browse_active_listings
+WITH (security_invoker = true) AS
+SELECT l.id AS listing_id,
+       l.book_id,
+       l.seller_id,
+       l.price,
+       l.condition_description,
+       ARRAY(
+         SELECT p.storage_path
+         FROM public.listing_photos AS p
+         WHERE p.listing_id = l.id
+         ORDER BY p.position
+       ) AS photo_paths
+FROM public.listings AS l
+WHERE l.status = 'ACTIVE';
+
+REVOKE ALL ON public.browse_active_listings FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.browse_active_listings TO anon, authenticated;
+```
 
 ### 6.3 核心寫入／特權 RPC
 
@@ -397,10 +427,11 @@ Admin 查看全量資料的授權與投影按 FR-021 由雙方確認（§9.2）�
 
 | RPC（`public`） | 交易內容 |
 | :--- | :--- |
-| `listing_create(p_actor_id uuid, p_input jsonb)` | 依 §3.2 解析書目。部分唯一索引的衝突目標用 `ON CONFLICT (isbn) WHERE isbn IS NOT NULL DO NOTHING`，有衝突時在下一個 SQL statement 取得已提交書目並核對版次。一併寫入刊登、聲明與照片。 |
+| `listing_create(p_actor_id uuid, p_input jsonb)` | 依 §3.2 解析書目。部分唯一索引的衝突目標用 `ON CONFLICT (isbn) WHERE isbn IS NOT NULL DO NOTHING`，有衝突時在下一個 SQL statement 鎖定已提交書目（`FOR UPDATE`）並依 §3.2 核對或補填版次。一併寫入刊登、聲明與照片。 |
 | `listing_edit(p_actor_id uuid, p_listing_id uuid, p_input jsonb)` | 只允許 `ACTIVE` 或 `INACTIVE`。以鎖內現況合併部分欄位；有新照片集合才換明細，並檢核最後一次寫入結果。 |
 | `listing_delist(p_actor_id uuid, p_listing_id uuid)` | 受限的狀態異動，只允許本人將 `ACTIVE` 轉成 `INACTIVE`，與交易使用相同刊登列鎖。 |
 | `listing_relist(p_actor_id uuid, p_listing_id uuid, p_input jsonb)` | 只允許 `INACTIVE`。驗證庫存確認、必填欄位、照片及實拍聲明後，在同一交易更新資料並改為 `ACTIVE`。 |
+| `listing_force_delist(p_actor_id uuid, p_listing_id uuid)` | 鎖定並重驗有效管理員，再鎖定該筆刊登。限定 `ACTIVE → INACTIVE`，以 `append_audit_log` 寫入 `LISTING_FORCE_DELIST`。查無刊登回 404，狀態不符回 409，稽核失敗整筆回滾。 |
 
 照片路徑格式、數量、唯一性與聲明由 RPC 再確認。物件存在性與上傳驗證由 Service 在進入 RPC 前向共用服務查驗。修改刊登與替換照片均透過這些寫入路徑，保留跨表一致性；跨模組訂單 RPC 僅依第 3.4 節協調刊登狀態轉移。
 權限按 SDS v0.1.1 設定。基準 migration 由團隊指定 RPC 建立角色並依架構套用 `ALTER DEFAULT PRIVILEGES … REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated`。Listing 各函式另明確撤權及授權。
@@ -410,11 +441,13 @@ REVOKE EXECUTE ON FUNCTION public.listing_create(uuid, jsonb) FROM PUBLIC, anon,
 REVOKE EXECUTE ON FUNCTION public.listing_edit(uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated;
 REVOKE EXECUTE ON FUNCTION public.listing_delist(uuid, uuid) FROM PUBLIC, anon, authenticated;
 REVOKE EXECUTE ON FUNCTION public.listing_relist(uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.listing_force_delist(uuid, uuid) FROM PUBLIC, anon, authenticated;
 
 GRANT EXECUTE ON FUNCTION public.listing_create(uuid, jsonb) TO service_role;
 GRANT EXECUTE ON FUNCTION public.listing_edit(uuid, uuid, jsonb) TO service_role;
 GRANT EXECUTE ON FUNCTION public.listing_delist(uuid, uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.listing_relist(uuid, uuid, jsonb) TO service_role;
+GRANT EXECUTE ON FUNCTION public.listing_force_delist(uuid, uuid) TO service_role;
 ```
 
 ## 7. 需求追溯矩陣（Software Requirements Mapping）
@@ -445,7 +478,7 @@ GRANT EXECUTE ON FUNCTION public.listing_relist(uuid, uuid, jsonb) TO service_ro
 | `UT-LST-07` | `listing.service.spec.ts` | 注入 Fake 圖片服務，查驗成功或回報路徑格式錯誤、他人或錯用途照片、物件不存在、Storage 暫不可用 | 成功時寫入已驗證的 `path`；分別回 `400 VALIDATION_ERROR`、`403 FORBIDDEN`、`422 IMAGE_NOT_FOUND`、`503 EXTERNAL_SERVICE_UNAVAILABLE` 並停止寫入 |
 | `UT-LST-08` | `listing.service.spec.ts` | 合法建立；編輯／下架時 RPC 回報刊登已被下單鎖定 | 建立發出一次原子寫入並回傳一筆 `ACTIVE`；前置狀態失效回 `409` |
 | `UT-LST-09` | `listing.service.spec.ts` | `INACTIVE` 缺少庫存確認、缺書況、照片失效、沿用仍有效照片 | 無法通過檢核時保留 `INACTIVE`；合法請求更新書況並在相同 ID 重新上架 |
-| `UT-LST-10` | `listing.service.spec.ts` | Fake Repository 回傳既有 ISBN 書目、回傳無 ISBN 新書目，或回報相同 ISBN 版次衝突 | 回應反映實際關聯的書目；衝突回 `409` |
+| `UT-LST-10` | `listing.service.spec.ts` | Fake Repository 回傳既有 ISBN 書目、回傳補填版次的書目、回傳無 ISBN 新書目，或回報相同 ISBN 的非空版次衝突 | 回應反映實際關聯的書目。只有原版次空白可補填，不同非空版次回 `409` |
 
 後續整合驗證涵蓋 `books_isbn_uq` 並行去重、無 ISBN 與不同版次各自建檔、照片明細寫入失敗時整筆交易回滾、匿名／他人／本人查詢的 RLS 可見範圍、`anon` 與 `authenticated` 皆無表寫入及寫入 RPC 執行權限，以及編輯或下架與下單競爭的快照一致性。跨模組另驗證人工取消、逾期取消與裁決買家有理的三條路徑及重新上架後的新下單。以上均為測試規劃。
 
@@ -456,19 +489,15 @@ GRANT EXECUTE ON FUNCTION public.listing_relist(uuid, uuid, jsonb) TO service_ro
 | 決策 | 理由 | 取捨 |
 | :--- | :--- | :--- |
 | 建立即上架；重新上架以單次動作重驗並更新 | 對齊 UML UC10／UC11 及 BR-013。直接用四種既有狀態表示實體書的可售與交易進度。 | 重新上架需再次提交完整刊登資料。 |
-| 以標準化 ISBN 唯一鍵共用書目，無 ISBN 各自建檔 | 同一本書不同寫法可共用書目，賣家維護自己的刊登。 | 同 ISBN 的有疑義版次需人工確認。重用時採用已存在的書目資料。 |
+| 以標準化 ISBN 唯一鍵共用書目，無 ISBN 各自建檔 | 同一本書不同寫法可共用書目，賣家維護自己的刊登。 | 同 ISBN 的原版次空白時可補填。有疑義的不同版次需人工確認。 |
 | 先走共用上傳，再於刊登送出與上架時查驗照片引用 | 沿用 NFR-007 與 DD-03 的解碼及 Storage 驗證管線，避免 Listing 直接處理第三方 SDK。 | 上傳成功而表單尚未送出的照片可能先留在 Storage，重試時可沿用。 |
 | 一般讀取用 User Client，核心寫入集中於受限 RPC | RLS 保護讀取，原子寫入支援刊登、書目及照片一致性，並以相同列鎖解決訂單競爭。 | 賣家寫入需在 API 與 SQL 分別核對帳號及狀態，實作時需做整合測試。 |
 
-### 9.2 團隊確認清單
+### 9.2 整合決議與實作驗證
 
-| 確認對象 | 事項 |
-| :--- | :--- |
-| Listing／需求負責人 | 確認 ISBN 正規化與同 ISBN／不同明填版次回 `409` 的做法，包含既有版次空白時如何補正、重用既有書目時如何呈現實際欄位。確認編輯只變更刊登資料，以及重上架時重新檢視後可提交相同書況文字。 |
-| [Shared Infra](../shared-infra/SDS_shared_infra.md) | 確認未附掛照片的保留方式。 |
-| [Account](../account/SDS_account.md) | 確認登入身分、`users` 欄位與 FK。刪除賣家個人檔案前，由帳號流程協調刊登退出可售狀態及防止同時下單，保留交易所引用的刊登與書目，再清空刊登的賣家關聯。確認實際交易邊界、鎖順序與刪帳後顯示。 |
-| [Browse](../browse/SDS_browse.md) | 確認公開唯讀投影或公開 Service 查詢介面、`ACTIVE` 篩選、書目與刊登照片串接及賣家公開欄位。查詢不得跨模組存取 Listing 內部 Repository；兩側對齊 RLS 可見性與投影欄位。 |
-| [Order](../order/SDS_order.md)／[After-Sales](../after-sales/SDS_after_sales.md) | 確認跨實體 RPC 的刊登列鎖、鎖順序與狀態／欄位契約。下單須凍結成交價、書況與書目七欄；三種取消均轉 `INACTIVE`。重新上架之後保留舊單且遵守 BR-002。 |
-| [Admin](../admin/SDS_admin.md) | 確認全量查閱的授權投影、強制下架的公開 Service 契約及稽核交易邊界。UML 把強制下架也建模為 `INACTIVE`；需確認該情境的賣家重上架規則。 |
+- ISBN 補填與衝突處理採 §3.2。實作驗證並發補填由書目列鎖序列化。不同的非空版次由團隊核對，確認舊資料填錯才更正。
+- 刪帳保留刊登、照片及 `seller_id`，歷史賣家顯示「已刪除使用者」。停用／刪帳與賣家寫入依帳號再刊登的鎖定順序協調。
+- Browse 使用 §6.2 的公開投影。管理員強制下架沿用 §6.3，後續重新上架沿用 §3.4 的檢核。
+- 未附掛的上傳照片先保留供表單重試。清理時機屬實作階段事項。
 
-Part A 的工具、原始提示詞、設計假設及驗證證據見 [Listing AI Usage Log](./listing_ai_usage_log.md)。
+Part A 的工具、原始提示詞及模組設計紀錄見 [Listing AI Usage Log](./listing_ai_usage_log.md)。

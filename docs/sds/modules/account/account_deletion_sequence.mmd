@@ -29,11 +29,15 @@ sequenceDiagram
         else 符合刪帳條件（FR-024, Q-017）
             PG->>PG: 4. 刪除 email_verification_tokens
             PG->>PG: 5. 去識別化 public.users (email=NULL, nickname='已刪除使用者', is_active=false, deleted_at=NOW())
-            PG->>PG: COMMIT（既有訂單、評價與稽核日誌外鍵完整保留）
+            PG->>PG: COMMIT（既有刊登、訂單、爭議、評價與稽核關聯保留）
             PG-->>Svc: 資料庫去識別化完成
             Svc->>Auth: deleteAuthUser(actorId)（永久刪除 auth.users 登入憑證）
-            Svc->>Auth: signOut(event)（清除瀏覽器 Session Cookie）
-            Svc-->>API: deleted=true
-            API-->>User: 200 OK (帳號已刪除，既有評價顯示「已刪除使用者」)
+            alt Auth 憑證刪除成功
+                Svc->>Auth: signOut(event)（清除瀏覽器 Session Cookie）
+                Svc-->>API: deleted=true
+                API-->>User: 200 OK (帳號已刪除，既有評價顯示「已刪除使用者」)
+            else Auth 憑證刪除失敗
+                Svc-->>API: 500 INTERNAL_ERROR（維持停用，由受控維運重試）
+            end
         end
     end

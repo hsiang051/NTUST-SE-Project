@@ -8,13 +8,13 @@ sequenceDiagram
 
     Note over User,Clock: 【路徑 A：API 層即時時間閘門（防範排程空窗期）】
     User->>API: 請求出貨 / 取消 / 確認收貨 / 提出爭議 / 評價
-    API->>Clock: isBeforeDeadline(nowUtc, order.stageDeadline)
-    alt nowUtc >= stageDeadline（剛好滿期限或逾期）
+    API->>Clock: 擷取 receivedAt 並比較 order.stageDeadline
+    alt receivedAt >= stageDeadline（剛好滿期限或逾期）
         Clock-->>API: false
         API-->>User: 422 DEADLINE_EXPIRED（即時拒絕逾期操作）
     else nowUtc < stageDeadline
         Clock-->>API: true
-        API-->>User: 允許進入領域狀態機執行操作
+        API-->>User: 以同一 receivedAt 委派 Service 並傳入 RPC
     end
 
     Note over Cron,PG: 【路徑 B：pg_cron 每 30 秒原子結轉（確保到期後 60 秒內完成）】

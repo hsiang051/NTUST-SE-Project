@@ -28,9 +28,9 @@ Browse 提供公開唯讀的書籍搜尋、分類與價格篩選，以及書目�
 
 | 主責 | Browse 使用的公開契約 |
 | :--- | :--- |
-| [Listing](../listing/SDS_listing.md)（[PR #16 草稿](https://github.com/hsiang051/NTUST-SE-Project/blob/c6229479c082402997f0ad639a3cee8abecab224/docs/sds/modules/listing/SDS_listing.md)） | 書目欄位、12 類別、`ACTIVE` 刊登與依序排列的實拍照片，以 §6 的唯讀投影提供。 |
+| [Listing](../listing/SDS_listing.md) | 書目欄位、12 類別、`ACTIVE` 刊登與依序排列的實拍照片，以 §6 的唯讀投影提供。 |
 | [Account](../account/SDS_account.md) | `public.public_user_profiles` 提供 `id`、`nickname`、`average_rating`。以 `id` 關聯賣家；Browse 回應的賣家欄位限暱稱與平均評價。 |
-| [Shared Infra](../shared-infra/SDS_shared_infra.md)（[PR #13 草稿](https://github.com/hsiang051/NTUST-SE-Project/blob/1137fc4ed3fcfdddc1a5a8b615d093a4fccea612/docs/sds/modules/shared-infra/SDS_shared_infra.md)） | `getUserClient(event)`、`toHttpError`、公開 `listing-photos` 儲存桶及前台響應式版型。 |
+| [Shared Infra](../shared-infra/SDS_shared_infra.md) | `getUserClient(event)`、`toHttpError`、公開 `listing-photos` 儲存桶及前台響應式版型。 |
 
 ## 2. 元件設計說明（Component Design Description）
 
@@ -298,7 +298,7 @@ interface BookDetailDto {
 | 狀態隔離 | Listing RLS 也允許賣家讀取自己的非在售刊登。Browse 的查詢一律經帶固定 `ACTIVE` 條件的 Listing 投影，以統一各角色的公開可見性。 |
 | 資料最小化 | SELECT 欄位與 DTO 採白名單。賣家子物件只回暱稱及平均評價。賣家 UUID 僅用於關聯，Email、註冊時間、角色、驗證狀態、帳號狀態和收件個資均排除於 Browse 查詢及回應。 |
 | 搜尋、畫面與錯誤 | 依 §3.1 驗證並跳脫 PostgREST 值；PostgREST 依固定運算子繫結 SQL 值。以 Vue 純文字插值呈現書目、暱稱及書況。封面僅顯示 Listing 驗證的 HTTP(S) URL，由瀏覽器讀取。錯誤回應省略 SQL、堆疊和憑證。 |
-| 照片公開性 | 照片網址限可信的 `listing-photos` 路徑，不接受請求指定 bucket 或物件路徑。依核准的 Shared Infra／Listing 草稿契約，公開 URL 可含作為路徑片段的賣家 UUID；下架後 Browse 停止回傳該刊登與照片網址，先前已取得的公開網址仍能讀取保留照片。 |
+| 照片公開性 | 照片網址限可信的 `listing-photos` 路徑，不接受請求指定 bucket 或物件路徑。依核准的 Shared Infra／Listing 契約，公開 URL 可含作為路徑片段的賣家 UUID；下架後 Browse 停止回傳該刊登與照片網址，先前已取得的公開網址仍能讀取保留照片。 |
 | 非適用規範 | IEC 81001-5-1、ISO 14971 的醫療器材資安與風險條款為 `N/A`。 |
 
 ## 6. 資料模型與持久化設計（Data Schema & Persistence）
@@ -308,31 +308,11 @@ interface BookDetailDto {
 | 來源及主責 | 使用欄位與約束 |
 | :--- | :--- |
 | `public.books`（Listing） | 核准讀取 `id uuid`、`title`、`author`、`category book_category` 與可空的 `isbn`、`publisher`、`edition`、`cover_url`。必填性、字數與 ISBN 唯一規則由 Listing 管理。 |
-| `public.browse_active_listings`（Listing，擬定名稱） | 以現有 `listings` 的 `id`、`book_id`、`seller_id`（在售時必填 UUID）、`price`、`condition_description` 及 `listing_photos` 的 `storage_path`、`position` 投影。只含 `ACTIVE`，每筆刊登一列，照片依 1～5 的順序組成陣列。 |
+| `public.browse_active_listings`（Listing） | 以現有 `listings` 的 `id`、`book_id`、`seller_id`（在售時必填 UUID）、`price`、`condition_description` 及 `listing_photos` 的 `storage_path`、`position` 投影。只含 `ACTIVE`，每筆刊登一列，照片依 1～5 的順序組成陣列。 |
 | `public.public_user_profiles`（Account） | `id uuid`、`nickname text NOT NULL`、可空的 `average_rating numeric(2,1)`。只經此公開檢視關聯，沿用 Account 的 SELECT 授權及公開欄位。 |
 
-下例定義 Listing 要提供的公開投影；實作時由表擁有者建立並驗證授權。照片路徑取自關聯明細，書目關聯保留原 `book_id` 欄位供 PostgREST 推導既有外鍵。
+Listing §6.2 定義投影、依序聚合照片與底層欄位授權。PostgREST 以投影保留的 `book_id` 推導關聯。於實作階段驗證關聯探索、匿名與各種 JWT 的可見性。
 
-```sql
-CREATE VIEW public.browse_active_listings
-WITH (security_invoker = true) AS
-SELECT l.id AS listing_id,
-       l.book_id,
-       l.seller_id,
-       l.price,
-       l.condition_description,
-       ARRAY(
-         SELECT p.storage_path
-         FROM public.listing_photos AS p
-         WHERE p.listing_id = l.id
-         ORDER BY p.position
-       ) AS photo_paths
-FROM public.listings AS l
-WHERE l.status = 'ACTIVE';
-
-REVOKE ALL ON public.browse_active_listings FROM PUBLIC, anon, authenticated;
-GRANT SELECT ON public.browse_active_listings TO anon, authenticated;
-```
 
 ### 6.2 RLS 與索引
 
@@ -379,11 +359,8 @@ GRANT SELECT ON public.browse_active_listings TO anon, authenticated;
 | INT-BRW-04 | 跨模組 | 停用賣家後重新搜尋與讀取詳情，該賣家原 `ACTIVE` 刊登已退出可見範圍；同書目其他賣家的 `ACTIVE` 刊登仍顯示。確認解除停用後由 Listing 的手動重新上架流程恢復。 |
 | UI-BRW-01 | 人工展示 | 於實際使用的手機與電腦操作搜尋、分類及單側／雙側價格篩選，檢查分頁、空結果、詳情、缺圖與無評價狀態，欄位、按鈕及內容無妨礙操作的錯位或遮擋。 |
 
-## 9. 設計決議與實作前確認
+## 9. 整合決議與實作驗證
 
-| 項目 | 決議及需團隊確認的細節 |
-| :--- | :--- |
-| Listing 公開唯讀投影 | 使用者核准以公開唯讀投影提供在售資料，沒有在售刊登時詳情回 `404`。請 Listing 確認 §6 投影的實際名稱、PostgREST 書目關聯、欄位授權及計畫索引。 |
-| Shared Infra 與 Listing 照片 | 使用者接受照片 URL 內含賣家 UUID 的路徑形式，以及下架後原公開 URL 仍能讀取。實作前覆核 PR #13 與 PR #16 最終合併版本的 bucket、URL 格式及錯誤封裝。 |
-| Account／Listing／Admin 停用 | 使用者決議停用帳號時一併下架其在售刊登。Browse 只查 `ACTIVE`；由停用流程將該賣家的 `ACTIVE` 轉為 `INACTIVE`，保留 `LOCKED`、`SOLD` 及既有交易。依現行 Listing 行為，解除停用後沿用手動重上架。請主責模組確認停用與下架的原子邊界、鎖順序、與下單或上架併發的處理，以及 Admin 的稽核責任。 |
-| Account／Listing 刪帳與公開檔案 | 已合併的 Account 刪帳規格先下架 `ACTIVE` 再去識別化帳號，保留 `public.users` 歷史列；Listing PR 的歷史 `seller_id` 清空契約仍待兩側收斂。Browse 依賴在售刊登總有可關聯的 Account 公開列，並沿用 Account 的 `average_rating` 型別。 |
+- Listing §6.2 擁有 `browse_active_listings`。Browse 透過 User Client 查詢，並以 `public_user_profiles` 關聯賣家。無在售刊登時詳情回 `404`。實作驗證 PostgREST 關聯推導、RLS 可見性及索引。
+- 停用與刪帳交易均使在售刊登退出公開投影。恢復帳號後可依原流程手動重新上架。刪帳保留刊登賣家關聯及去識別化帳號，歷史資料仍可核對。
+- 公開照片路徑可含賣家 UUID。下架後停止回傳該刊登，已取得的公開照片網址仍可使用。決議原文見 [Browse AI Usage Log](./browse_ai_usage_log.md)。

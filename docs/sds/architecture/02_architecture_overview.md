@@ -15,7 +15,7 @@
 | **Database（關聯式資料庫）** | Supabase Managed PostgreSQL 15+ | 保存核心實體、RLS 縱深防禦規則與跨表原子 RPC Transactions（`NFR-002`、`NFR-003`）。 |
 | **Authentication（身份認證）** | Supabase Auth（GoTrue） | 提供密碼 bcrypt（cost factor = 10）雜湊與 JWT Session（`NFR-004`）；搭配應用層驗證狀態實作 `FR-003`。 |
 | **Object Storage（圖片儲存）** | Supabase Storage | 儲存刊登實拍照片與爭議證據圖片，經伺服器端 `sharp` 實際解碼驗證後方可寫入（`NFR-007`）。 |
-| **Scheduler（排程引擎）** | Supabase PostgreSQL `pg_cron` 擴充 | 每 30 秒執行原子資料庫函式，確保到期訂單於 60 秒內完成自動取消或自動確認（`BR-003`、`BR-005`）。 |
+| **Scheduler（排程引擎）** | Supabase PostgreSQL `pg_cron` 擴充 | 每 30 秒執行原子資料庫函式，目標為到期後 60 秒內完成自動取消或自動確認（`BR-003`、`BR-005`）。 |
 | **時區與時間基準** | 資料庫一律儲存 UTC `timestamptz`；前端顯示與業務說明統一為 `Asia/Taipei` | 期限依經過小時計算（預設 72h / 72h / 336h），所有截止判定均以伺服器收到請求之當下時間為準（`BR-003`～`BR-005`、`BR-012`）。 |
 
 ---
@@ -77,7 +77,7 @@ flowchart TB
 | :--- | :--- | :---: | :--- |
 | **Browser Client**（`anon` / `authenticated` JWT） | 僅用於 `@nuxtjs/supabase` 維護登入 Session 狀態；**禁止**直接寫入業務資料表或呼叫寫入／特權 RPC | 是 | 全業務表啟用 RLS 且不授予任何寫入 Policy；敏感表與欄位（`audit_logs`、`email_verification_tokens`、買家收件個資）禁止前端直讀；寫入／特權 RPC 全面 `REVOKE EXECUTE` |
 | **Nitro `User Client`**（`serverSupabaseClient(event)`） | 一般公開與本人低風險讀取（`browse` 搜尋、本人檔案、本人刊登與訂單非敏感欄位） | **是** | 帶入當前使用者 JWT，使 PostgreSQL RLS 實質作為後端一般讀取的第二層防護（防止漏寫查詢條件時越權讀取） |
-| **Nitro `Service Role Client`**（`serverSupabaseServiceRole(event)`） | **僅限**跨實體原子寫入 RPC（下單鎖定、訂單狀態機轉移、爭議裁決）與系統特權作業（驗證 Token 管理、`audit_logs` 寫入、刪帳 `auth.admin.deleteUser`、後台管理操作） | **否（繞過 RLS）** | 強制於呼叫前通過 Nitro Guard（`requireAuth` / `requireVerifiedUser` / `requireAdmin`），並將已驗證之 `actorId` 傳入領域 Policy 與 RPC 內部執行擁有權及前置狀態檢核 |
+| **Nitro `Service Role Client`**（`serverSupabaseServiceRole(event)`） | **僅限**跨實體原子寫入 RPC（下單鎖定、訂單狀態機轉移、爭議裁決）與系統特權作業（驗證 Token 管理、稽核追加與經角色重驗的後台查詢、刪帳 `auth.admin.deleteUser`） | **否（繞過 RLS）** | 強制於呼叫前通過 Nitro Guard（`requireAuth` / `requireVerifiedUser` / `requireAdmin`），並將已驗證之 `actorId` 傳入領域 Policy 與 RPC 內部執行擁有權及前置狀態檢核 |
 
 **PostgreSQL 層防繞過強制原則**：
 1. **資料表層**：所有業務表一律 `ENABLE ROW LEVEL SECURITY`，對 `anon` / `authenticated` 不開任何 `INSERT / UPDATE / DELETE` Policy；高敏感資料表（`audit_logs`、`email_verification_tokens`）與買家收件個資禁止 `anon` / `authenticated` 直接 `SELECT`。
@@ -168,7 +168,7 @@ flowchart TB
 
 ### 7 大模組職責與文件索引
 
-| 模組 | 職責摘要 | 核心領域實體（對齊 UML v1.2） | 模組 SDS 模板 |
+| 模組 | 職責摘要 | 核心領域實體（對齊 UML v1.2） | 模組 SDS |
 | :--- | :--- | :--- | :--- |
 | **`account`** | 註冊、登入、註冊 Email 驗證、個人檔案維護（暱稱與密碼，Email 唯讀）、申請刪帳與既有評價去識別署名 | `User` | [SDS_account.md](../modules/account/SDS_account.md) |
 | **`listing`** | ISBN 外部書目查詢、手動建檔與 ISBN 去重、刊登 CRUD、1～5 張實拍聲明檢核、下架與取消後手動重新上架 | `Book`, `Listing` | [SDS_listing.md](../modules/listing/SDS_listing.md) |
@@ -188,7 +188,7 @@ flowchart TB
   1. 將刊登更新為 `LOCKED`；
   2. 讀取現行出貨期限設定計算 `ship_deadline`；
   3. 建立 `PENDING_SHIPMENT` 訂單，同時凍結成交價（`closing_price`，NT$1～100,000 整數）、**完整 7 項書目快照**（書名、作者、ISBN、出版社、版次、分類、封面 URL）與書況快照（`snapshot_condition`）。
-- 若並發競爭下單時刊登已非 `ACTIVE`，交易立即中止並回傳明確錯誤訊息：「此刊登已被下單，無法購買」，不產生任何重複訂單。
+- 若並發下單時刊登已轉 `LOCKED` 或 `SOLD`，交易立即中止並回傳明確錯誤訊息：「此刊登已被下單，無法購買」，不產生任何重複訂單。
 
 ### 2. 混合式帳號認證與未驗證權限隔離（`FR-001`～`FR-004`, `FR-024`, `NFR-004`）
 - Supabase Auth（GoTrue）預設以 bcrypt（cost factor = 10）雜湊儲存密碼並簽發 Session JWT，天然滿足 `NFR-004`。
@@ -198,8 +198,8 @@ flowchart TB
 
 ### 3. 雙重時間邊界與 60 秒內自動結轉（`FR-015`, `FR-016`, `FR-028`, `BR-003`～`BR-005`, `BR-012`）
 - **階段快照期限**：每當訂單進入待出貨、待確認收貨或訂單完成時，立即讀取當時有效的系統期限設定（預設 72h／72h／336h；管理員可調整為 1～720 整數小時）寫入該訂單之截止時間欄位；已開始計時之階段不受後續調整影響（`BR-012`）。
-- **第一重保障（API 即時時間閘門）**：所有受期限約束之操作（出貨、待出貨取消、確認收貨、提出爭議、提交評價）進入狀態轉移前，皆以伺服器時間嚴格檢核 `now < deadline`；凡 `now >= deadline` 立即拒絕，確保在自動排程尚未執行的空窗期內絕不接受逾期操作。
-- **第二重保障（`pg_cron` 週期結轉）**：Supabase `pg_cron` 每 30 秒執行一次原子 PostgreSQL Function，批次將逾出貨期限之 `PENDING_SHIPMENT` 訂單轉為 `CANCELLED`（刊登轉 `INACTIVE`）、將逾確認期限且未提爭議之 `PENDING_CONFIRMATION` 訂單轉為 `COMPLETED`（刊登轉 `SOLD` 並寫入 `review_deadline`），確保到期後 60 秒內完成狀態更新。
+- **第一重保障（API 即時時間閘門）**：所有受期限約束之操作（出貨、待出貨取消、確認收貨、提出爭議、提交評價）進入狀態轉移前，皆以伺服器接收請求時擷取的 `receivedAt` 嚴格檢核 `receivedAt < deadline`，並由 RPC 鎖列後用同一時間複驗。凡 `receivedAt >= deadline` 立即拒絕，確保在自動排程尚未執行時拒絕逾期操作。
+- **第二重保障（`pg_cron` 週期結轉）**：Supabase `pg_cron` 每 30 秒執行一次原子 PostgreSQL Function，批次將逾出貨期限之 `PENDING_SHIPMENT` 訂單轉為 `CANCELLED`（刊登轉 `INACTIVE`）、將逾確認期限且未提爭議之 `PENDING_CONFIRMATION` 訂單轉為 `COMPLETED`（刊登轉 `SOLD` 並寫入 `review_deadline`），以到期後 60 秒內完成狀態更新為實作驗證條件。
 
 ### 4. 收件個資動態遮罩與永久稽核日誌（`BR-011`, `NFR-005`, `NFR-006`, `NFR-008`, `NFR-009`）
 - 買家收件資訊（姓名、電話、地址／超商門市）僅由伺服器端依「呼叫者角色 × 訂單狀態」動態組裝輸出：
@@ -207,7 +207,7 @@ flowchart TB
   - **該筆訂單賣家**：僅在 `PENDING_SHIPMENT`、`SHIPPING`、`PENDING_CONFIRMATION` 三狀態下可見；進入 `DISPUTED`、`COMPLETED` 或 `CANCELLED` 後立即由 Server DTO 遮蔽隱藏（`BR-011`）。
   - **管理員**：僅於處理訂單或爭議時透過專用後台查閱端點存取，並**強制同步寫入 `audit_logs`**（`NFR-009`）。
   - **其他使用者**：一律不可存取。
-- 所有管理後台異動（停用／恢復帳號、強制下架、爭議裁決、交易期限調整）及上述收件個資查閱，均經由 `shared-infra` 之 `AuditLogService` 寫入僅允許 INSERT／SELECT（僅管理員可讀）、**永久保留**之 `audit_logs`（`NFR-006`）。
+- 後台異動由主責 RPC 呼叫 Shared Infra 的 `append_audit_log` 在同一交易寫入。顯式查閱收件個資由 Order 在回應前透過 `AuditLogService.record` 寫入。永久保存的 `audit_logs` 由有效管理員透過後台受限 RPC 查閱（`NFR-006`）。
 
 ### 5. 圖片上傳安全驗證管線（`FR-008`, `FR-017`, `FR-018`, `NFR-007`）
 - 所有刊登實拍照片（1～5 張，且賣家須勾選實拍聲明）與爭議證據圖片（照片與外部對話截圖）皆須經由 Nitro 上傳端點交由 `shared-infra` 之 `ImageUploadService` 處理：

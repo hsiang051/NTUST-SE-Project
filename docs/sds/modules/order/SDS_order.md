@@ -6,7 +6,7 @@
 | 文件版本 | `v1.0` |
 | 所屬模組 | 交易與物流履約模組（`order`） |
 | 制定日期 | 2026-12-07 |
-| 文件狀態 | **初版完成（待審查）** |
+| 文件狀態 | **Part A 已整合（待團隊 PR 審查）** |
 | 負責組員 | `nash-101010` |
 | 對應程式碼目錄 | `app/pages/orders/`, `app/components/order/`, `server/api/orders/`, `server/modules/order/`, `tests/unit/order/` |
 | 同資料夾圖檔清單 | [order_class_diagram.mmd](./order_class_diagram.mmd)、[order_checkout_sequence.mmd](./order_checkout_sequence.mmd)、[order_fulfillment_sequence.mmd](./order_fulfillment_sequence.mmd) |
@@ -49,7 +49,7 @@
 | **本模組（`order`）** | `public.orders`、`public.shipments`、下單與履約原子 RPC | 僅由 `OrderService`／`SupabaseOrderRepository` 管理寫入；外部模組不得直接修改 `orders` 或 `shipments` |
 | **`listing`** | 下單 RPC 內聯動 `listings.status`（`ACTIVE → LOCKED`、`LOCKED → SOLD / INACTIVE`） | `order` 不依賴 `ListingRepository`；取消轉 `INACTIVE` 後由 `listing` 模組提供賣家手動重上架（`FR-005`） |
 | **`after-sales`** | 公開 `OrderService.getOrderContextForAfterSales()` 與狀態機邊界 | `after-sales` 透過公開介面與專屬爭議／裁決 RPC 串接 `PENDING_CONFIRMATION → DISPUTED → CANCELLED / COMPLETED` |
-| **`admin`** | 公開 `OrderService.getOrderDetailForAdmin()` 查閱方法 | 僅供後台檢視訂單與強制留存稽核日誌（`RECIPIENT_PII_VIEW`），不提供任何跳過流程或改狀態方法（`FR-022`） |
+| **`admin`** | 公開 `OrderService.listOrdersForAdmin()` 與 `getOrderDetailForAdmin()` 查閱方法 | 僅供後台檢視訂單與強制留存稽核日誌（`RECIPIENT_PII_VIEW`），不提供任何跳過流程或改狀態方法（`FR-022`） |
 | **`account`** | 公開 `OrderService.hasOpenOrdersForUser()` | 供刪帳前置檢核（`FR-024`）判斷是否存在未結束訂單（`PENDING_SHIPMENT`、`SHIPPING`、`PENDING_CONFIRMATION`、`DISPUTED`） |
 | **`shared-infra`** | `ServerGuards`、`SupabaseClientProvider`、`DeadlineClock`、`AuditLogService`、`pg_cron` `process_expired_orders()` | 統一使用 `isBeforeDeadline`、`AppError` 與雙 Client 分流；`pg_cron` 每 30 秒原子結轉 `ship_deadline <= NOW()` 與 `confirm_deadline <= NOW()` |
 
@@ -209,10 +209,10 @@ classDiagram
         +createOrder(actor, input) OrderDetailDto
         +getOrderDetail(actor, event, orderId) OrderDetailDto
         +listMyOrders(actor, event, query) OrderSummaryDto[]
-        +markShipped(actor, orderId, input) OrderDetailDto
+        +markShipped(actor, orderId, input, receivedAt) OrderDetailDto
         +markPickedUp(actor, orderId) OrderDetailDto
-        +confirmReceipt(actor, orderId) OrderDetailDto
-        +cancelOrder(actor, orderId, input) OrderDetailDto
+        +confirmReceipt(actor, orderId, receivedAt) OrderDetailDto
+        +cancelOrder(actor, orderId, input, receivedAt) OrderDetailDto
         +getOrderDetailForAdmin(adminActor, orderId, includePii, note) AdminOrderDetailDto
         +getOrderContextForAfterSales(orderId) OrderAfterSalesContext
         +hasOpenOrdersForUser(userId) Boolean
@@ -226,7 +226,7 @@ classDiagram
 
     class DeadlineClock {
         <<interface>>
-        +nowUtc() Date
+        +receivedAt() Date
         +addHours(base, hours) Date
         +isBeforeDeadline(now, deadline) Boolean
         +formatTaipei(utcDate) String
@@ -297,7 +297,7 @@ sequenceDiagram
     Repo->>PG: RPC create_order_atomic(buyerB, listingId, deliveryPayload)
 
     PG->>PG: BEGIN TRANSACTION (Buyer A 先取得 listings 列鎖)
-    PG->>PG: SELECT * FROM public.listings WHERE id = p_listing_id FOR UPDATE
+    PG->>PG: 依 UUID 鎖住買賣雙方帳號，再鎖刊登並重驗
     PG->>PG: 檢核 seller_id != buyerA 與 status == 'ACTIVE'
     PG->>PG: 讀取 books 完整 7 項書目欄位＋成交價與書況說明
     PG->>PG: 讀取 system_settings.ship_deadline_hours (預設 72h, BR-012)
@@ -320,7 +320,7 @@ sequenceDiagram
 
 #### 下單原子鎖定與快照演算法步驟
 1. **邊界驗證與守衛（Nitro 層）**：`POST /api/orders` 先以 `CreateOrderSchema`（`.strict()`）驗證收件方式與對應必要欄位（拒絕額外個資欄位如身分證字號或生日），再執行 `requireVerifiedUser(event)` 確認買家已登入、`isActive === true` 且 `isEmailVerified === true`。
-2. **列鎖防競爭（PostgreSQL RPC 層）**：`OrderService.createOrder` 透過 `service_role` 呼叫 `public.create_order_atomic(...)`；交易內執行 `SELECT ... FROM public.listings WHERE id = p_listing_id FOR UPDATE` 對目標刊登取得排他列鎖（Row-level Exclusive Lock）。
+2. **列鎖防競爭（PostgreSQL RPC 層）**：`OrderService.createOrder` 透過 `service_role` 呼叫 `public.create_order_atomic(...)`；先讀取賣家 ID，依 UUID 順序鎖定買賣雙方帳號並重驗，再鎖定刊登重驗賣家與狀態。帳號鎖和 Account 的停用／刪帳交易共用。
 3. **前置條件核對**：
    - 若刊登不存在，回傳 `404 NOT_FOUND`。
    - 若 `listing.seller_id === p_buyer_id`，拋出 `403 FORBIDDEN`（不可購買自己的刊登）。
@@ -329,7 +329,7 @@ sequenceDiagram
    - 成交價：`closing_price`（取當下 `listings.price`，NT\$1～100,000 整數）
    - 書況快照：`snapshot_condition`（取當下 `listings.condition_description`）
    - **完整 7 項書目快照**：`snapshot_book_title`、`snapshot_book_author`、`snapshot_book_isbn`、`snapshot_book_publisher`、`snapshot_book_edition`、`snapshot_book_category`、`snapshot_book_cover_url`。
-5. **出貨期限快照（`BR-012`）**：讀取 `public.system_settings.ship_deadline_hours`（預設 `72`），計算 `ship_deadline = NOW() + make_interval(hours => v_ship_hours)`，寫入新訂單（`status = 'PENDING_SHIPMENT'`）並將 `listings.status` 更新為 `'LOCKED'`，一併提交。
+5. **出貨期限快照（`BR-012`）**：讀取 `public.system_settings.ship_deadline_hours`（預設 `72`），計算 `ship_deadline = stage_started_at + make_interval(hours => v_ship_hours)`，寫入新訂單（`status = 'PENDING_SHIPMENT'`）並將 `listings.status` 更新為 `'LOCKED'`，一併提交。
 
 ---
 
@@ -350,17 +350,17 @@ sequenceDiagram
 
     alt 分支 A：待出貨期間主動取消（FR-016, BR-013）
         Buyer->>API: POST /api/orders/:id/cancel (或賣家發起取消)
-        API->>Svc: cancelOrder(actor, orderId, input)
+        API->>Svc: cancelOrder(actor, orderId, input, receivedAt)
         Svc->>SM: assertTransition(PENDING_SHIPMENT, CANCEL_MANUAL)
-        Svc->>Clock: isBeforeDeadline(nowUtc, order.shipDeadline)
-        alt nowUtc >= shipDeadline（已滿出貨期限）
+        Svc->>Clock: isBeforeDeadline(receivedAt, order.shipDeadline)
+        alt receivedAt >= shipDeadline（已滿出貨期限）
             Clock-->>Svc: false
             Svc-->>API: AppError(422, 'DEADLINE_EXPIRED')
             API-->>Buyer: 422 逾出貨期限，拒絕操作
-        else nowUtc < shipDeadline
+        else receivedAt < shipDeadline
             Clock-->>Svc: true
-            Svc->>PG: RPC cancel_order_atomic(orderId, actorId, reason)
-            PG->>PG: FOR UPDATE 鎖定訂單與刊登，複驗 PENDING_SHIPMENT 與 NOW() < ship_deadline
+            Svc->>PG: RPC cancel_order_atomic(orderId, actorId, receivedAt, reason)
+            PG->>PG: FOR UPDATE 鎖定訂單與刊登，複驗 PENDING_SHIPMENT 與 p_received_at < ship_deadline
             PG->>PG: orders.status = 'CANCELLED', listings.status = 'INACTIVE' (不自動恢復可售)
             PG-->>Svc: OrderDetailDto (賣家側遮蔽買家收件個資 BR-011)
             Svc-->>API: OrderDetailDto
@@ -369,10 +369,10 @@ sequenceDiagram
 
     else 分支 B：正常履約出貨、取貨與確認收貨（FR-013 ~ FR-015）
         Seller->>API: POST /api/orders/:id/ship (shippingMethod 1~50字, trackingNumber 1~100英數連字號)
-        API->>Svc: markShipped(sellerActor, orderId, input)
+        API->>Svc: markShipped(sellerActor, orderId, input, receivedAt)
         Svc->>SM: assertTransition(PENDING_SHIPMENT, SHIP)
-        Svc->>Clock: isBeforeDeadline(nowUtc, order.shipDeadline) -> true
-        Svc->>PG: RPC ship_order_atomic(orderId, sellerId, method, tracking)
+        Svc->>Clock: isBeforeDeadline(receivedAt, order.shipDeadline) -> true
+        Svc->>PG: RPC ship_order_atomic(orderId, sellerId, method, tracking, receivedAt)
         PG->>PG: INSERT shipments (status='SHIPPED', shipped_at=NOW()) & orders.status='SHIPPING'
         PG-->>API: 200 OK (訂單轉運送中)
 
@@ -381,44 +381,47 @@ sequenceDiagram
         Svc->>SM: assertTransition(SHIPPING, PICKUP)
         Svc->>PG: RPC mark_order_picked_up_atomic(orderId, buyerId)
         PG->>PG: 讀取現行 system_settings.confirm_deadline_hours (BR-012)
-        PG->>PG: UPDATE shipments (status='DELIVERED', picked_up_at=NOW())
+        PG->>PG: UPDATE shipments (status='DELIVERED', picked_up_at=stage_started_at)
         PG->>PG: UPDATE orders (status='PENDING_CONFIRMATION', 寫入 confirm_deadline)
         PG-->>API: 200 OK (待確認收貨，啟動確認計時)
 
         Buyer->>API: POST /api/orders/:id/confirm (確認期限內點選確認收貨 FR-015)
-        API->>Svc: confirmReceipt(buyerActor, orderId)
+        API->>Svc: confirmReceipt(buyerActor, orderId, receivedAt)
         Svc->>SM: assertTransition(PENDING_CONFIRMATION, CONFIRM_RECEIPT)
-        Svc->>Clock: isBeforeDeadline(nowUtc, order.confirmDeadline) -> true
-        Svc->>PG: RPC confirm_order_receipt_atomic(orderId, buyerId)
+        Svc->>Clock: isBeforeDeadline(receivedAt, order.confirmDeadline) -> true
+        Svc->>PG: RPC confirm_order_receipt_atomic(orderId, buyerId, receivedAt)
         PG->>PG: 讀取現行 system_settings.review_deadline_hours (BR-012)
         PG->>PG: orders.status='COMPLETED', listings.status='SOLD', 寫入 review_deadline
         PG-->>Svc: OrderDetailDto (賣家側立即遮蔽買家收件個資 BR-011)
         Svc-->>API: 200 OK (訂單完成，開啟評價期限)
 
     else 分支 C：逾期操作閘門與 pg_cron 自動結轉（BR-003, BR-005）
-        Note over Clock,PG: 滿期限 (nowUtc >= deadline) API 立即回 422 DEADLINE_EXPIRED
+        Note over Clock,PG: 滿期限 (receivedAt >= deadline) API 立即回 422 DEADLINE_EXPIRED
         Note over Clock,PG: shared-infra pg_cron 每 30 秒執行 process_expired_orders()，於 60 秒內自動取消或自動完成
     end
 ```
 
 #### 各階段流程與雙重時間閘門規則
+
+API 入口擷取一次伺服器接收時間 `receivedAt`，用同一時點比較已保存截止，並經 Service 傳給 RPC 的 `p_received_at`。此值由伺服器提供。RPC 鎖列後再驗證狀態與截止，若排程或其他合法轉移已先提交，依目前狀態回 `409 INVALID_STATE_TRANSITION`。開始新階段時另於交易內讀取設定並記錄階段開始時間。
+
 1. **賣家標記出貨（`FR-013`, `BR-003`）**：
    - 僅該筆訂單賣家可呼叫 `POST /api/orders/:id/ship`。
-   - 檢核 `OrderStateMachine.assertTransition(status, 'SHIP')`（僅 `PENDING_SHIPMENT` 合法）與 `DeadlineClock.isBeforeDeadline(nowUtc, order.shipDeadline)`（`nowUtc < shipDeadline`）。
+   - 檢核 `OrderStateMachine.assertTransition(status, 'SHIP')`（僅 `PENDING_SHIPMENT` 合法）與 `DeadlineClock.isBeforeDeadline(receivedAt, order.shipDeadline)`（`receivedAt < shipDeadline`）。
    - `shippingMethod` 去除前後空白後須為 1～50 字；`trackingNumber` 去除前後空白後須為 1～100 字元且僅接受 `[A-Za-z0-9-]`。
-   - 原子 RPC 內再次以 `FOR UPDATE` 鎖定訂單並檢查 `NOW() < ship_deadline`（防 TOCTOU 競態），建立 `public.shipments`（`status = 'SHIPPED'`, `shipped_at = NOW()`）並更新 `orders.status = 'SHIPPING'`。
+   - 原子 RPC 內再次以 `FOR UPDATE` 鎖定訂單並檢查 `p_received_at < ship_deadline`（防 TOCTOU 競態），建立 `public.shipments`（`status = 'SHIPPED'`, `shipped_at = NOW()`）並更新 `orders.status = 'SHIPPING'`。
 2. **買家手動點選「已取貨」（`FR-014`, `BR-004`, `BR-012`）**：
    - 僅該筆訂單買家可呼叫 `POST /api/orders/:id/pickup`。
    - 檢核 `OrderStateMachine.assertTransition(status, 'PICKUP')`（僅 `SHIPPING` 合法）。
-   - 原子 RPC 讀取當下 `system_settings.confirm_deadline_hours`（預設 `72`），更新 `shipments.status = 'DELIVERED'`、`shipments.picked_up_at = NOW()`，並將訂單轉為 `'PENDING_CONFIRMATION'` 且寫入 `confirm_deadline = NOW() + make_interval(hours => v_confirm_hours)`。
+   - 原子 RPC 讀取當下 `system_settings.confirm_deadline_hours`（預設 `72`），更新 `shipments.status = 'DELIVERED'`、`shipments.picked_up_at = stage_started_at`，並將訂單轉為 `'PENDING_CONFIRMATION'` 且寫入 `confirm_deadline = picked_up_at + make_interval(hours => v_confirm_hours)`。
 3. **買家確認收貨與逾期自動完成（`FR-015`, `BR-004`, `BR-005`, `BR-012`）**：
    - 僅買家可呼叫 `POST /api/orders/:id/confirm`。
-   - 檢核 `PENDING_CONFIRMATION` 且 `nowUtc < confirmDeadline`（滿期限即拒回 `422 DEADLINE_EXPIRED`）。
+   - 檢核 `PENDING_CONFIRMATION` 且 `receivedAt < confirmDeadline`（滿期限即拒回 `422 DEADLINE_EXPIRED`）。
    - 原子 RPC 讀取當下 `system_settings.review_deadline_hours`（預設 `336`），將 `orders.status = 'COMPLETED'`、`listings.status = 'SOLD'`、寫入 `review_deadline` 並立即於賣家側遮罩收件個資。
    - 若買家於 `confirm_deadline` 屆滿前未確認亦未提爭議，由 `shared-infra` `pg_cron` 每 30 秒呼叫 `public.process_expired_orders()`，於到期後 60 秒內完成上述同等轉移。
 4. **待出貨主動／逾期取消與刊登聯動（`FR-016`, `BR-003`, `BR-013`）**：
    - 僅該筆訂單買家或賣家可呼叫 `POST /api/orders/:id/cancel`（無須對方同意）。
-   - 嚴格限制僅 `PENDING_SHIPMENT` 且 `nowUtc < shipDeadline` 可主動取消；`SHIPPING` 或 `PENDING_CONFIRMATION` 不可直接取消（須走確認收貨或爭議流程）。
+   - 嚴格限制僅 `PENDING_SHIPMENT` 且 `receivedAt < shipDeadline` 可主動取消；`SHIPPING` 或 `PENDING_CONFIRMATION` 不可直接取消（須走確認收貨或爭議流程）。
    - 原子 RPC 將 `orders.status = 'CANCELLED'`（記錄 `cancelled_by` 與選填 `cancel_reason`），同時將 `listings.status = 'INACTIVE'`（**不自動恢復 `ACTIVE`**）；原訂單與快照完整保留。逾出貨期限未出貨者，由 `pg_cron` 於 60 秒內自動執行相同取消與刊登下架轉移。
 
 ---
@@ -472,7 +475,7 @@ sequenceDiagram
    ```
 2. **讀取分流執行流程**：
    - 列表查詢（`GET /api/orders`）與買賣家單筆詳情（`GET /api/orders/:id`）先以 `User Client`（受 RLS 約束）讀取訂單基本欄位、書目／書況快照與物流紀錄；因資料庫對 `authenticated` 角色已執行欄層 `REVOKE SELECT` 封鎖收件欄位，一般查詢絕不會意外帶出收件個資。
-   - 僅當 `OrderPolicy.canViewRecipientPii(...) === true`（例如買家本人，或該筆賣家且狀態在 `PENDING_SHIPMENT` / `SHIPPING` / `PENDING_CONFIRMATION`）時，始由 `OrderRepository.findRecipientPiiByOrderId(orderId)` 透過 `Service Role Client` 補充載入收件欄位並組裝 `recipientPii`；其餘情況一律回傳 `recipientPii: null` 與 `isRecipientPiiMasked: true`。
+   - 僅當 `OrderPolicy.canViewRecipientPii(...) === true`（例如買家本人，或該筆賣家且狀態在 `PENDING_SHIPMENT` / `SHIPPING` / `PENDING_CONFIRMATION`）時，始由 `OrderRepository.findRecipientPiiByOrderId(orderId)` 透過 `Service Role Client` 在同一查詢中再套用買／賣家 ID 與賣家可見狀態的條件，補充載入收件欄位並組裝 `recipientPii`；其餘情況一律回傳 `recipientPii: null` 與 `isRecipientPiiMasked: true`。
    - 管理員透過 `admin` 模組顯式查閱收件個資時，必須呼叫 `OrderService.getOrderDetailForAdmin(adminActor, orderId, true, note)`，系統先寫入 `AuditLogService.record({ actionType: 'RECIPIENT_PII_VIEW', targetEntity: 'ORDER', targetId: orderId, ... })` 後始得回傳完整個資（`NFR-006`, `NFR-009`）。
 
 ---
@@ -660,15 +663,18 @@ export interface IOrderService {
     actor: AuthContext,
     orderId: string,
     input: z.infer<typeof ShipOrderSchema>,
+    receivedAt: Date,
   ): Promise<OrderDetailDto>
   markPickedUp(actor: AuthContext, orderId: string): Promise<OrderDetailDto>
-  confirmReceipt(actor: AuthContext, orderId: string): Promise<OrderDetailDto>
+  confirmReceipt(actor: AuthContext, orderId: string, receivedAt: Date): Promise<OrderDetailDto>
   cancelOrder(
     actor: AuthContext,
     orderId: string,
     input: z.infer<typeof CancelOrderSchema>,
+    receivedAt: Date,
   ): Promise<OrderDetailDto>
   // 跨模組公開方法
+  listOrdersForAdmin(actor: AuthContext, page: PageQuery): Promise<Page<AdminOrderSummary>>
   getOrderDetailForAdmin(
     adminActor: AuthContext,
     orderId: string,
@@ -679,6 +685,8 @@ export interface IOrderService {
   hasOpenOrdersForUser(userId: string): Promise<boolean>
 }
 ```
+
+管理員列表由 User Client 及既有 ADMIN RLS 讀取，沿用 [Admin §4.2](../admin/SDS_admin.md#42-adminservice-公開方法與回應型別) 的 `AdminOrderSummary`。普通詳情沿用安全欄位投影，顯式查閱依 §3.4。用於判斷交易身分的查詢上下文限伺服器使用。
 
 ### 4.4 錯誤碼與訊息清單（對齊 `SDS_shared_infra.md` 註冊表）
 
@@ -692,7 +700,7 @@ export interface IOrderService {
 | `NOT_FOUND` | `404` | 指定之刊登 ID 或訂單 ID 不存在 | `找不到指定的刊登或訂單` |
 | `LISTING_ALREADY_ORDERED` | `409` | 並發下單競爭失敗或刊登處於 `LOCKED`／`SOLD`（`FR-012`, `BR-002`, `NFR-003`） | **`此刊登已被下單，無法購買`** |
 | `INVALID_STATE_TRANSITION` | `409` | 違反 `OrderStateMachine` 6 狀態轉移表（`NFR-002`）或下單對象刊登為 `INACTIVE` | `目前訂單或刊登狀態不允許執行此操作` |
-| `DEADLINE_EXPIRED` | `422` | `nowUtc >= deadline`（滿出貨／確認期限拒絕操作，`BR-003`, `BR-004`, `BR-012`） | `已超過操作期限，無法執行此操作` |
+| `DEADLINE_EXPIRED` | `422` | `receivedAt >= deadline`（滿出貨／確認期限拒絕操作，`BR-003`, `BR-004`, `BR-012`） | `已超過操作期限，無法執行此操作` |
 
 ---
 
@@ -703,7 +711,7 @@ export interface IOrderService {
 | 存取情境 | 使用 Client | 受 RLS 約束 | 安全設計與防繞過保護 |
 | :--- | :--- | :---: | :--- |
 | **買賣雙方查詢訂單列表與非個資基本欄位** | `User Client`（`getUserClient(event)`） | **是** | 帶入使用者 JWT，由 `orders_participant_select` RLS 確保僅能讀取 `buyer_id = auth.uid()` 或 `seller_id = auth.uid()`；同時透過欄層 `REVOKE SELECT` 使 `User Client` 無法直接讀出收件個資欄位 |
-| **寫入型原子交易 RPC**（下單、出貨、取貨、確認、取消） | `Service Role Client`（`getServiceRoleClient()`） | 否（繞過 RLS） | 呼叫前強制通過 Nitro `ServerGuards`；顯式傳入已驗證之 `actorId` 至 RPC 內部複驗買／賣家身分、前置狀態與 `NOW() < deadline`；且所有 RPC 對 `PUBLIC, anon, authenticated` 撤銷執行權 |
+| **寫入型原子交易 RPC**（下單、出貨、取貨、確認、取消） | `Service Role Client`（`getServiceRoleClient()`） | 否（繞過 RLS） | 呼叫前強制通過 Nitro `ServerGuards`；顯式傳入已驗證之 `actorId` 至 RPC 內部複驗買／賣家身分、前置狀態與 `p_received_at < deadline`；且所有 RPC 對 `PUBLIC, anon, authenticated` 撤銷執行權 |
 | **受 Policy 核准之收件個資讀取／管理員查閱／跨模組唯讀** | `Service Role Client`（`getServiceRoleClient()`） | 否（繞過 RLS） | 嚴格受限於：(1) `OrderPolicy.canViewRecipientPii` 回傳 `true`；(2) 管理員通過 `requireAdmin` 且同步呼叫 `AuditLogService.record('RECIPIENT_PII_VIEW')`；(3) `after-sales`／`account` 僅取得最小上下文欄位（不含個資） |
 
 ### 5.2 角色權限隔離與操作守衛矩陣
@@ -734,7 +742,7 @@ export interface IOrderService {
 ### 5.4 並發鎖定與 TOCTOU 防護
 
 - **列鎖定互斥（`NFR-003`）**：下單 RPC 對 `public.listings` 取得 `FOR UPDATE` 列鎖，並配合 `public.orders` 的部分唯一索引 `uq_orders_active_listing` 形成資料庫雙重防重複下單保險。
-- **交易內複驗期限與狀態（防 TOCTOU）**：縱使 `OrderService` 已於 Nitro 層先透過 `OrderStateMachine` 與 `DeadlineClock.isBeforeDeadline()` 快速拒絕無效或逾期請求，所有狀態轉移 RPC 內部仍再次以 `FOR UPDATE` 鎖定 `orders` 列並以資料庫時間 `NOW() < ship_deadline`／`NOW() < confirm_deadline` 複驗，徹底防範排程（`pg_cron`）或高併發請求在同一毫秒交錯寫入造成狀態錯亂。
+- **交易內複驗期限與狀態**。履約 RPC 先鎖定並重驗當前帳號，再鎖定訂單及核對參與關係、合法狀態。適用期限的操作使用伺服器傳入的 `p_received_at` 複驗。取消與完成再鎖刊登，限定由 `LOCKED` 轉移。
 
 ### 5.5 非適用標準聲明
 
@@ -925,11 +933,23 @@ SET search_path = ''
 AS $$
 DECLARE
   v_buyer record;
+  v_seller_id uuid;
   v_listing record;
   v_book record;
   v_ship_hours integer;
+  v_stage_started_at timestamptz;
   v_order public.orders;
 BEGIN
+  SELECT seller_id INTO v_seller_id FROM public.listings WHERE id = p_listing_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'NOT_FOUND:LISTING_NOT_FOUND';
+  END IF;
+
+  PERFORM id FROM public.users
+   WHERE id IN (p_buyer_id, v_seller_id)
+   ORDER BY id
+   FOR SHARE;
+
   -- 交易內再次確認買家狀態（防同時停用或未驗證）
   SELECT id, is_active, is_email_verified
     INTO v_buyer
@@ -962,7 +982,9 @@ BEGIN
   IF v_listing.status IN ('LOCKED', 'SOLD') THEN
     RAISE EXCEPTION 'LISTING_ALREADY_ORDERED:此刊登已被下單，無法購買';
   END IF;
-  IF v_listing.status <> 'ACTIVE' THEN
+  IF v_listing.status <> 'ACTIVE' OR v_listing.seller_id <> v_seller_id OR NOT EXISTS (
+    SELECT 1 FROM public.users WHERE id = v_seller_id AND is_active AND deleted_at IS NULL
+  ) THEN
     RAISE EXCEPTION 'INVALID_STATE_TRANSITION:LISTING_NOT_ACTIVE';
   END IF;
 
@@ -975,7 +997,10 @@ BEGIN
     INTO v_ship_hours
     FROM public.system_settings
    LIMIT 1;
-  v_ship_hours := COALESCE(v_ship_hours, 72);
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'INTERNAL_ERROR:DEADLINE_SETTINGS_MISSING';
+  END IF;
+  v_stage_started_at := clock_timestamp();
 
   UPDATE public.listings
      SET status = 'LOCKED',
@@ -989,7 +1014,7 @@ BEGIN
     snapshot_book_cover_url, snapshot_condition, status,
     delivery_type, recipient_name, recipient_phone,
     recipient_address, store_chain, store_name,
-    ship_deadline
+    created_at, updated_at, ship_deadline
   )
   VALUES (
     v_listing.id, p_buyer_id, v_listing.seller_id, v_listing.price,
@@ -1000,7 +1025,7 @@ BEGIN
     NULLIF(btrim(p_recipient_address), ''),
     NULLIF(btrim(p_store_chain), ''),
     NULLIF(btrim(p_store_name), ''),
-    NOW() + make_interval(hours => v_ship_hours)
+    v_stage_started_at, v_stage_started_at, v_stage_started_at + make_interval(hours => v_ship_hours)
   )
   RETURNING * INTO v_order;
 
@@ -1013,7 +1038,8 @@ CREATE OR REPLACE FUNCTION public.ship_order_atomic(
   p_order_id uuid,
   p_seller_id uuid,
   p_shipping_method text,
-  p_tracking_number text
+  p_tracking_number text,
+  p_received_at timestamptz
 )
 RETURNS public.orders
 LANGUAGE plpgsql
@@ -1023,6 +1049,11 @@ AS $$
 DECLARE
   v_order public.orders;
 BEGIN
+  PERFORM 1 FROM public.users WHERE id = p_seller_id AND is_active AND deleted_at IS NULL FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'ACCOUNT_SUSPENDED';
+  END IF;
+
   SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'NOT_FOUND:ORDER_NOT_FOUND';
@@ -1033,7 +1064,7 @@ BEGIN
   IF v_order.status <> 'PENDING_SHIPMENT' THEN
     RAISE EXCEPTION 'INVALID_STATE_TRANSITION:EXPECTED_PENDING_SHIPMENT';
   END IF;
-  IF NOW() >= v_order.ship_deadline THEN
+  IF p_received_at IS NULL OR p_received_at >= v_order.ship_deadline THEN
     RAISE EXCEPTION 'DEADLINE_EXPIRED:SHIP_DEADLINE_PASSED';
   END IF;
 
@@ -1063,7 +1094,13 @@ AS $$
 DECLARE
   v_order public.orders;
   v_confirm_hours integer;
+  v_stage_started_at timestamptz;
 BEGIN
+  PERFORM 1 FROM public.users WHERE id = p_buyer_id AND is_active AND deleted_at IS NULL FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'ACCOUNT_SUSPENDED';
+  END IF;
+
   SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'NOT_FOUND:ORDER_NOT_FOUND';
@@ -1076,17 +1113,20 @@ BEGIN
   END IF;
 
   SELECT confirm_deadline_hours INTO v_confirm_hours FROM public.system_settings LIMIT 1;
-  v_confirm_hours := COALESCE(v_confirm_hours, 72);
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'INTERNAL_ERROR:DEADLINE_SETTINGS_MISSING';
+  END IF;
+  v_stage_started_at := clock_timestamp();
 
   UPDATE public.shipments
      SET status = 'DELIVERED',
-         picked_up_at = NOW()
+         picked_up_at = v_stage_started_at
    WHERE order_id = v_order.id;
 
   UPDATE public.orders
      SET status = 'PENDING_CONFIRMATION',
-         confirm_deadline = NOW() + make_interval(hours => v_confirm_hours),
-         updated_at = NOW()
+         confirm_deadline = v_stage_started_at + make_interval(hours => v_confirm_hours),
+         updated_at = v_stage_started_at
    WHERE id = v_order.id
   RETURNING * INTO v_order;
 
@@ -1097,7 +1137,8 @@ $$;
 -- 4. 買家確認收貨並開啟評價期限（FR-015, BR-004, BR-012）
 CREATE OR REPLACE FUNCTION public.confirm_order_receipt_atomic(
   p_order_id uuid,
-  p_buyer_id uuid
+  p_buyer_id uuid,
+  p_received_at timestamptz
 )
 RETURNS public.orders
 LANGUAGE plpgsql
@@ -1107,7 +1148,13 @@ AS $$
 DECLARE
   v_order public.orders;
   v_review_hours integer;
+  v_stage_started_at timestamptz;
 BEGIN
+  PERFORM 1 FROM public.users WHERE id = p_buyer_id AND is_active AND deleted_at IS NULL FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'ACCOUNT_SUSPENDED';
+  END IF;
+
   SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'NOT_FOUND:ORDER_NOT_FOUND';
@@ -1118,22 +1165,28 @@ BEGIN
   IF v_order.status <> 'PENDING_CONFIRMATION' THEN
     RAISE EXCEPTION 'INVALID_STATE_TRANSITION:EXPECTED_PENDING_CONFIRMATION';
   END IF;
-  IF NOW() >= v_order.confirm_deadline THEN
+  IF p_received_at IS NULL OR v_order.confirm_deadline IS NULL OR p_received_at >= v_order.confirm_deadline THEN
     RAISE EXCEPTION 'DEADLINE_EXPIRED:CONFIRM_DEADLINE_PASSED';
   END IF;
 
   SELECT review_deadline_hours INTO v_review_hours FROM public.system_settings LIMIT 1;
-  v_review_hours := COALESCE(v_review_hours, 336);
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'INTERNAL_ERROR:DEADLINE_SETTINGS_MISSING';
+  END IF;
+  v_stage_started_at := clock_timestamp();
 
   UPDATE public.listings
      SET status = 'SOLD',
-         updated_at = NOW()
-   WHERE id = v_order.listing_id;
+         updated_at = v_stage_started_at
+   WHERE id = v_order.listing_id AND status = 'LOCKED';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'INTERNAL_ERROR:LISTING_NOT_LOCKED';
+  END IF;
 
   UPDATE public.orders
      SET status = 'COMPLETED',
-         review_deadline = NOW() + make_interval(hours => v_review_hours),
-         updated_at = NOW()
+         review_deadline = v_stage_started_at + make_interval(hours => v_review_hours),
+         updated_at = v_stage_started_at
    WHERE id = v_order.id
   RETURNING * INTO v_order;
 
@@ -1145,6 +1198,7 @@ $$;
 CREATE OR REPLACE FUNCTION public.cancel_order_atomic(
   p_order_id uuid,
   p_actor_id uuid,
+  p_received_at timestamptz,
   p_reason text DEFAULT NULL
 )
 RETURNS public.orders
@@ -1155,6 +1209,11 @@ AS $$
 DECLARE
   v_order public.orders;
 BEGIN
+  PERFORM 1 FROM public.users WHERE id = p_actor_id AND is_active AND deleted_at IS NULL FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'ACCOUNT_SUSPENDED';
+  END IF;
+
   SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'NOT_FOUND:ORDER_NOT_FOUND';
@@ -1165,14 +1224,17 @@ BEGIN
   IF v_order.status <> 'PENDING_SHIPMENT' THEN
     RAISE EXCEPTION 'INVALID_STATE_TRANSITION:EXPECTED_PENDING_SHIPMENT';
   END IF;
-  IF NOW() >= v_order.ship_deadline THEN
+  IF p_received_at IS NULL OR p_received_at >= v_order.ship_deadline THEN
     RAISE EXCEPTION 'DEADLINE_EXPIRED:SHIP_DEADLINE_PASSED';
   END IF;
 
   UPDATE public.listings
      SET status = 'INACTIVE',
          updated_at = NOW()
-   WHERE id = v_order.listing_id;
+   WHERE id = v_order.listing_id AND status = 'LOCKED';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'INTERNAL_ERROR:LISTING_NOT_LOCKED';
+  END IF;
 
   UPDATE public.orders
      SET status = 'CANCELLED',
@@ -1190,17 +1252,17 @@ $$;
 REVOKE EXECUTE ON FUNCTION public.create_order_atomic(uuid, uuid, text, text, text, text, text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.create_order_atomic(uuid, uuid, text, text, text, text, text, text) TO service_role;
 
-REVOKE EXECUTE ON FUNCTION public.ship_order_atomic(uuid, uuid, text, text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.ship_order_atomic(uuid, uuid, text, text) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.ship_order_atomic(uuid, uuid, text, text, timestamptz) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ship_order_atomic(uuid, uuid, text, text, timestamptz) TO service_role;
 
 REVOKE EXECUTE ON FUNCTION public.mark_order_picked_up_atomic(uuid, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.mark_order_picked_up_atomic(uuid, uuid) TO service_role;
 
-REVOKE EXECUTE ON FUNCTION public.confirm_order_receipt_atomic(uuid, uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.confirm_order_receipt_atomic(uuid, uuid) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.confirm_order_receipt_atomic(uuid, uuid, timestamptz) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.confirm_order_receipt_atomic(uuid, uuid, timestamptz) TO service_role;
 
-REVOKE EXECUTE ON FUNCTION public.cancel_order_atomic(uuid, uuid, text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.cancel_order_atomic(uuid, uuid, text) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.cancel_order_atomic(uuid, uuid, timestamptz, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.cancel_order_atomic(uuid, uuid, timestamptz, text) TO service_role;
 ```
 
 ---
@@ -1215,7 +1277,7 @@ GRANT EXECUTE ON FUNCTION public.cancel_order_atomic(uuid, uuid, text) TO servic
 | **`FR-015`** | `POST /api/orders/:id/confirm`, `OrderService.confirmReceipt`, `public.confirm_order_receipt_atomic`, `shared-infra` `process_expired_orders()` | 驗證買家手動確認與逾期自動完成皆轉 `COMPLETED`、刊登轉 `SOLD` 並開啟 `review_deadline`（`UT-ORD-12`） |
 | **`FR-016`** | `POST /api/orders/:id/cancel`, `CancelOrderSchema`, `OrderService.cancelOrder`, `public.cancel_order_atomic` | 驗證待出貨期內買／賣家主動取消與非 `PENDING_SHIPMENT` 拒取消（`UT-ORD-13`, `UT-ORD-14`） |
 | **`BR-002`** | `public.create_order_atomic`（`FOR UPDATE`）, `uq_orders_active_listing` 部分唯一索引 | 並發搶購整合測試驗證僅 1 筆成功且刊登轉 `LOCKED`（`UT-ORD-08` + 並發測試） |
-| **`BR-003`** | `OrderPolicy.assertWithinDeadline`, `DeadlineClock.isBeforeDeadline`, `public.ship_order_atomic` 內 `NOW() < ship_deadline`, `pg_cron` 排程 | 邊界時間測試 `now === ship_deadline` 拒出貨與 60 秒內自動取消（`UT-ORD-03`, `UT-ORD-10`） |
+| **`BR-003`** | `OrderPolicy.assertWithinDeadline`, `DeadlineClock.isBeforeDeadline`, `public.ship_order_atomic` 內 `p_received_at < ship_deadline`, `pg_cron` 排程 | 邊界時間測試 `now === ship_deadline` 拒出貨與 60 秒內自動取消（`UT-ORD-03`, `UT-ORD-10`） |
 | **`BR-004`** | `OrderPolicy.assertWithinDeadline`, `public.mark_order_picked_up_atomic`, `public.confirm_order_receipt_atomic` | 驗證取貨啟動確認計時、邊界時間 `now === confirm_deadline` 拒確認收貨（`UT-ORD-03`, `UT-ORD-12`） |
 | **`BR-005`** | `idx_orders_pending_confirm_deadline`, `shared-infra` `process_expired_orders()` | 與 `shared-infra` 排程整合測試驗證逾確認期限且非 `DISPUTED` 訂單於 60 秒內自動完成 |
 | **`BR-011`** | `OrderPolicy.canViewRecipientPii`, `OrderPolicy.maskRecipientPii`, `public.orders` 欄層 `REVOKE SELECT` | 驗證賣家於 `PENDING_SHIPMENT / SHIPPING / PENDING_CONFIRMATION` 可見、其餘 3 狀態回 `null`（`UT-ORD-04`, `UT-ORD-05`） |
