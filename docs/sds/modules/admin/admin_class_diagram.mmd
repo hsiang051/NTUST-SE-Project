@@ -1,0 +1,56 @@
+classDiagram
+    direction LR
+
+    class AdminRoutes {
+        +handleAdminRequest()
+    }
+    class ServerGuards {
+        +requireAdmin(event) AuthContext
+    }
+    class AdminService {
+        +listUsers(actor, page) Page
+        +getUser(actor, userId) AdminUserDetail
+        +setUserActiveStatus(actor, userId, isActive)
+        +grantAdmin(actor, userId)
+        +listListings(actor, page) Page
+        +getListing(actor, listingId) AdminListingDetail
+        +forceDelistListing(actor, listingId)
+        +listOrders(actor, page) Page
+        +getOrder(actor, orderId) OrderDetailDto
+        +viewRecipientPii(actor, orderId, context) RecipientPiiDto
+        +listDisputes(actor, page) Page
+        +getDispute(actor, disputeId) AdminDisputeDetail
+        +adjudicateDispute(actor, disputeId, ruling)
+        +getDeadlineSettings(actor) DeadlineSettings
+        +setDeadlineHours(actor, kind, hours) DeadlineSettings
+        +listAuditLogs(actor, page) Page
+    }
+    class AdminPolicy {
+        +assertActiveAdmin(actor)
+        +assertDisputeOrder(disputeOrderId, orderId)
+    }
+    class AdminRepository {
+        <<interface>>
+        +readDeadlineSettings() DeadlineSettings
+        +updateDeadlineHours(actorId, kind, hours) DeadlineSettings
+        +listAuditLogs(page) Page
+    }
+    class AccountService
+    class ListingService
+    class OrderService {
+        +getOrderDetailForAdmin(actor, id, includeRecipientPii, auditNote) OrderDetailDto
+    }
+    class DisputeService
+    class AuditLogService {
+        +record(entry)
+    }
+
+    AdminRoutes --> ServerGuards
+    AdminRoutes --> AdminService
+    AdminService --> AdminPolicy
+    AdminService --> AdminRepository
+    AdminService --> AccountService
+    AdminService --> ListingService
+    AdminService --> OrderService
+    AdminService --> DisputeService
+    OrderService --> AuditLogService : 顯式收件資料查閱

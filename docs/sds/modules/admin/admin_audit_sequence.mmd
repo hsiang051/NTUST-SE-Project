@@ -1,0 +1,56 @@
+sequenceDiagram
+    actor Admin as 管理員
+    participant API as Admin API
+    participant Guard as ServerGuards
+    participant Svc as AdminService
+    participant Domain as 主責 Service／Repository
+    participant DB as PostgreSQL 原子 RPC
+    participant Order as OrderService
+    participant Audit as Shared Infra 稽核
+
+    Admin->>API: 請求後台異動或查閱收件資訊
+    API->>Guard: requireAdmin(event)
+    alt 權限不符
+        Guard-->>API: 401／403
+        API-->>Admin: 拒絕
+    else 有效管理員
+        Guard-->>API: AuthContext
+        API->>Svc: 已驗證 actor 與 DTO
+        alt 後台異動
+            Svc->>Domain: 委派業務操作
+            Domain->>DB: 受限 RPC，傳入 actorId
+            DB->>DB: 重驗角色、鎖定資料、驗證狀態
+            DB->>DB: 異動並產生前後狀態
+            DB->>Audit: 交易內追加稽核
+            alt 異動與稽核皆成功
+                Audit-->>DB: 已追加
+                DB-->>Domain: 提交
+                Domain-->>Svc: 成功
+                Svc-->>API: 異動結果
+                API-->>Admin: 200／204
+            else 驗證或寫入失敗
+                DB-->>Domain: 回滾
+                Domain-->>Svc: AppError
+                Svc-->>API: AppError
+                API-->>Admin: 共用錯誤格式
+            end
+        else 顯式查閱收件資訊
+            opt 從爭議案件開啟
+                Svc->>Domain: 核對案件與訂單關聯
+                Domain-->>Svc: 訂單 ID
+            end
+            Svc->>Order: getOrderDetailForAdmin(actor, orderId, true, note)
+            Order->>Audit: record(RECIPIENT_PII_VIEW)
+            alt 稽核成功
+                Audit-->>Order: 已提交
+                Order-->>Svc: 訂單詳情與收件資訊
+                Svc-->>API: RecipientPiiDto
+                API-->>Admin: 200，private／no-store
+            else 稽核失敗
+                Audit-->>Order: 寫入失敗
+                Order-->>Svc: AppError
+                Svc-->>API: AppError
+                API-->>Admin: 500，無收件資訊
+            end
+        end
+    end
