@@ -1,0 +1,101 @@
+classDiagram
+    direction TB
+
+    class ListingService {
+        +lookupBookByIsbn(actor, isbn) IsbnLookupDto
+        +listMyListings(actor) ListingDtoArray
+        +getMyListing(actor, listingId) ListingDto
+        +createListing(actor, input) ListingDto
+        +editListing(actor, listingId, input) ListingDto
+        +delistListing(actor, listingId) ListingDto
+        +relistListing(actor, listingId, input) ListingDto
+    }
+
+    class ListingPolicy {
+        +assertOwner(actorId, sellerId)
+        +assertAllowedAction(action, status)
+        +assertPublishRequirements(conditionDescription, price, photoPaths, photoDeclaration)
+    }
+
+    class ListingRepository {
+        <<interface>>
+        +findOwnedListings(actorId) ListingArray
+        +findOwnedListing(actorId, listingId) Listing
+        +createListing(actorId, input) Listing
+        +editListing(actorId, listingId, input) Listing
+        +delistListing(actorId, listingId) Listing
+        +relistListing(actorId, listingId, input) Listing
+    }
+
+    class ExternalBookClient {
+        <<interface>>
+        +lookupByIsbn(isbn) ExternalBookMetadata
+    }
+
+    class ImageUploadService {
+        <<shared-infra>>
+        +verifyListingPhotos(actorId, photoPaths)
+    }
+
+    class Book {
+        +UUID id
+        +String isbn
+        +String title
+        +String author
+        +String publisher
+        +String edition
+        +BookCategory category
+        +String coverUrl
+    }
+
+    class Listing {
+        +UUID id
+        +UUID bookId
+        +UUID sellerId
+        +Integer price
+        +String conditionDescription
+        +Boolean photoDeclaration
+        +ListingStatus status
+        +DateTime createdAt
+        +DateTime updatedAt
+    }
+
+    class ListingPhoto {
+        +UUID listingId
+        +Integer position
+        +String storagePath
+    }
+
+    class ListingStatus {
+        <<enumeration>>
+        ACTIVE
+        LOCKED
+        SOLD
+        INACTIVE
+    }
+
+    class BookCategory {
+        <<enumeration>>
+        LITERATURE
+        BUSINESS
+        SCIENCE
+        HUMANITIES
+        ART_DESIGN
+        COMPUTER_IT
+        LANGUAGE
+        EXAM
+        COMIC_LIGHT_NOVEL
+        LIFESTYLE
+        CHILDREN
+        OTHER
+    }
+
+    ListingService --> ListingPolicy
+    ListingService --> ListingRepository
+    ListingService --> ExternalBookClient : shared-infra
+    ListingService --> ImageUploadService
+    ListingRepository ..> Listing
+    Book "1" -- "0..*" Listing
+    Listing "1" *-- "1..5" ListingPhoto
+    Listing --> ListingStatus
+    Book --> BookCategory

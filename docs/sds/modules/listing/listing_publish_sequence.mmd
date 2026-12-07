@@ -1,0 +1,61 @@
+sequenceDiagram
+    autonumber
+    actor Seller as 賣家
+    participant API as Nitro Listing API
+    participant Shared as shared-infra
+    participant Service as ListingService
+    participant Policy as ListingPolicy
+    participant Repo as ListingRepository
+    participant DB as PostgreSQL RPC
+
+    opt 建立時以 ISBN 帶入書目
+        Seller->>API: GET /api/books/isbn?isbn=...
+        API->>API: requireVerifiedUser 與 IsbnLookupSchema
+        API->>Service: lookupBookByIsbn(actor, isbn)
+        Service->>Shared: ExternalBookClient.lookupByIsbn(isbn)
+        Shared-->>Service: 書目候選或 null
+        Service-->>API: IsbnLookupDto
+        API-->>Seller: 帶入欄位或提示「查無資料，請手動填寫」
+    end
+
+    opt 上傳新實拍照片
+        Seller->>Shared: POST /api/uploads/images（listing_photo）
+        Shared->>Shared: 驗證帳號、大小、真實格式與完整解碼
+        alt 驗證通過
+            Shared-->>Seller: 201，上傳後的 Storage path
+        else 驗證失敗
+            Shared-->>Seller: 4xx，說明拒絕原因
+        end
+    end
+
+    Seller->>API: POST /api/listings 或 POST /api/listings/{id}/relist
+    API->>API: requireVerifiedUser 與 Zod 檢核
+    alt 守衛或欄位檢核失敗
+        API-->>Seller: 4xx，無刊登異動
+    else 通過
+        API->>Service: createListing 或 relistListing
+        opt 手動重新上架
+            Service->>Repo: findOwnedListing(actorId, listingId)（User Client）
+            Repo-->>Service: 本人刊登或查無
+        end
+        Service->>Policy: 檢核擁有權、狀態與上架條件
+        Service->>Shared: verifyListingPhotos(actorId, photoPaths)
+        alt Policy 或照片驗證失敗
+            Service-->>API: 4xx 或驗證服務失敗，無刊登異動
+            API-->>Seller: 統一錯誤回應
+        else 檢核通過
+            Service->>Repo: createListing 或 relistListing
+            Repo->>DB: listing_create 或 listing_relist（Service Role Client、actorId）
+            alt 建立
+                DB->>DB: 重驗帳號，按 ISBN 規則建立或重用書目
+                DB->>DB: 同交易寫入 ACTIVE 刊登與實拍照片
+            else 重新上架
+                DB->>DB: 重驗帳號並鎖定刊登列，重驗本人與 INACTIVE
+                DB->>DB: 同交易更新書況、價格及照片，轉 ACTIVE
+            end
+            DB-->>Repo: 已提交的刊登或回滾錯誤
+            Repo-->>Service: 刊登資料或錯誤
+            Service-->>API: ListingDto 或錯誤
+            API-->>Seller: 建立 201、重新上架 200 或統一錯誤回應
+        end
+    end
