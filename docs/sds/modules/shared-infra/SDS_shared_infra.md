@@ -43,7 +43,7 @@
 | **`listing`** | `public.books`、`public.listings`、`public.listing_photos` | `browse` 透過 `User Client` 與 Listing 的 `browse_active_listings` 投影唯讀查詢；`order` 經原子 RPC 更新刊登狀態 |
 | **`browse`** | （無獨立寫入表，可對 `books`/`listings` 提出檢索索引需求） | 純唯讀模組 |
 | **`order`** | `public.orders`、`public.shipments` | `pg_cron` 與 `after-sales` 透過受控原子 RPC 更新狀態 |
-| **`after-sales`** | `public.disputes`、`public.reviews` | 圖片證據上傳委派 `shared-infra` 之 `ImageUploadService` |
+| **`after-sales`** | `public.disputes`、`public.reviews` | 證據上傳使用 `ImageUploadService`，After-Sales 授權後呼叫 `StorageGateway.createSignedUrl` |
 | **`admin`** | `public.system_settings`（出貨／確認／評價三種期限設定） | `order`、`after-sales` 與 `pg_cron` 讀取同一筆有效設定，僅 `admin` 可調整 |
 
 ---
@@ -58,7 +58,7 @@
 | **`ServerGuards`** | `server/utils/guards.ts` | 提供 `resolveAuthContext`、`requireAuth`（含停用帳號檢查）、`requireVerifiedUser` 與 `requireAdmin`，統一回傳強型別 `AuthContext` 或拋出標準 `AppError` | `SupabaseClientProvider`, `AppError` |
 | **`AppError` / `toHttpError`** | `shared/constants/error-codes.ts`, `server/utils/http-error.ts` | 定義跨模組領域錯誤類別與統一 HTTP 錯誤轉換器（屏蔽資料庫堆疊與內部例外，附加 `requestId`） | Nitro `createError`, Zod |
 | **`ImageValidator` / `SharpImageValidator`** | `server/modules/shared-infra/image-validator.adapter.ts` | 先驗證檔案位元組 `≤ 5 MB`，再透過 `sharp` 實際解碼影像並比對真實格式白名單（`jpeg`/`png`/`webp`），阻擋偽造副檔名或損毀檔 | `sharp` |
-| **`StorageGateway` / `SupabaseStorageAdapter`** | `server/modules/shared-infra/storage.adapter.ts` | 封裝 Supabase Storage 上傳、物件存在性查驗（`exists()`）、刪除與私有桶短效簽章 URL（300 秒）簽發 | `SupabaseClientProvider` |
+| **`StorageGateway` / `SupabaseStorageAdapter`** | `server/modules/shared-infra/storage.adapter.ts` | 封裝 Supabase Storage 上傳、物件存在性查驗（`exists()`）、刪除與依傳入桶名、物件路徑及秒數執行 Storage 簽章 | `SupabaseClientProvider` |
 | **`ImageUploadService`** | `server/modules/shared-infra/image-upload.service.ts` | 組合 `ImageValidator` 與 `StorageGateway`，依用途（`listing_photo` / `dispute_evidence`）分流至公開或私有 Bucket、生成 UUID 路徑，並提供兩階段上傳之路徑擁有權與存在性查驗（`verifyOwnedImages()`） | `ImageValidator`, `StorageGateway`, `AppError` |
 | **`EmailGateway` / `ResendEmailAdapter` / `NodemailerEmailAdapter`** | `server/modules/shared-infra/email.gateway.ts` | 封裝註冊 Email 驗證信寄送（`FR-003`），預設走 Resend，支援透過環境變數無痛切換至 Nodemailer SMTP | `resend`, `nodemailer` |
 | **`ExternalBookClient` / `GoogleBooksAdapter` / `OpenLibraryAdapter` / `FallbackBookClient`** | `server/modules/shared-infra/external-book.client.ts` | 封裝 ISBN 外部書目查詢（`FR-006`），以組合器實現 Google Books 優先、逾時或查無自動降級 Open Library，兩者皆無時回傳 `null` | Nitro `$fetch` |
@@ -146,7 +146,6 @@ classDiagram
         -StorageGateway storage
         +uploadImage(actorId, purpose, file) UploadedImageDto
         +verifyOwnedImages(actorId, purpose, paths) VerifiedImageRef[]
-        +getEvidenceSignedUrl(actor, path, disputeId) SignedUrlResult
     }
 
     class EmailGateway {
@@ -391,7 +390,7 @@ sequenceDiagram
 | Method | Path | 權限守衛 | Input | Output / 狀態碼 | 對應需求 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`POST`** | `/api/uploads/images` | `listing_photo`：`requireVerifiedUser`<br>`dispute_evidence`：`requireAuth` | `multipart/form-data`：<br>- `file`: 單一圖片檔（≤ 5 MB，JPEG/PNG/WebP）<br>- `purpose`: `'listing_photo' \| 'dispute_evidence'` | **`201 Created`**：`UploadedImageDto`<br>**錯誤**：`400`, `401`, `403`, `413`, `422`, `500`, `503` | `NFR-007`, `FR-008`, `FR-017`, `FR-018` |
-| **`GET`** | `/api/uploads/signed-url` | `requireAuth`（並檢核為關聯訂單之買家／賣家或 `ADMIN`） | Query Params：<br>- `path`: Storage 物件路徑<br>- `disputeId`: 關聯爭議 UUID | **`200 OK`**：`{ signedUrl: string, expiresAt: string }`<br>**錯誤**：`400`, `401`, `403`, `404`, `503` | `FR-018`, `NFR-005` |
+| **`GET`** | `/api/uploads/signed-url` | `requireAuth`（後續授權由 After-Sales 處理） | Query Params：<br>- `path`: Storage 物件路徑<br>- `disputeId`: 關聯爭議 UUID | **`200 OK`**：`{ signedUrl: string, expiresAt: string }`<br>**錯誤**：`400`, `401`, `403`, `404`, `503` | `FR-018`, `NFR-005` |
 
 #### `POST /api/uploads/images` 回應 DTO 範例（`201 Created`）
 
@@ -405,7 +404,7 @@ sequenceDiagram
 }
 ```
 
-> 若 `purpose === 'dispute_evidence'`，圖片存於私有桶 `dispute-evidence`，回應中 `publicUrl` 為 `null`，前端開啟證據時透過 `GET /api/uploads/signed-url` 取得 300 秒效期簽章網址。路由呼叫 After-Sales 的 `authorizeEvidenceAccess(actor, disputeId, path)`，核對已驗證的角色、訂單參與者及本案證據路徑後簽發。Storage 服務暫不可用時回 `503 EXTERNAL_SERVICE_UNAVAILABLE`。
+> 若 `purpose === 'dispute_evidence'`，圖片存於私有桶 `dispute-evidence`，回應中 `publicUrl` 為 `null`，前端開啟證據時透過 `GET /api/uploads/signed-url` 取得 300 秒效期簽章網址。路由驗證 Session 與查詢參數後委派 After-Sales 的 `getEvidenceSignedUrl(actor, disputeId, path)`。After-Sales 完成有效身分、案件關聯與路徑白名單查驗後，呼叫注入的 `StorageGateway`。Shared Infra 只執行 Storage 操作，無 After-Sales 執行期依賴。Storage 服務暫不可用時回 `503 EXTERNAL_SERVICE_UNAVAILABLE`。
 
 ### 4.2 跨模組 TypeScript Port 介面（供其餘 6 模組依賴注入）
 
@@ -451,6 +450,11 @@ export interface ImageValidator {
 // server/modules/shared-infra/storage.adapter.ts
 export type StorageBucket = 'listing-photos' | 'dispute-evidence'
 
+export interface SignedUrlResult {
+  signedUrl: string
+  expiresAt: string // UTC ISO-8601
+}
+
 export interface StorageGateway {
   uploadObject(params: {
     bucket: StorageBucket
@@ -460,10 +464,7 @@ export interface StorageGateway {
   }): Promise<{ path: string; publicUrl: string | null }>
   /** 以 metadata 檢查物件是否仍存在於指定 Bucket（不下載檔案本體） */
   exists(bucket: StorageBucket, path: string): Promise<boolean>
-  createSignedUrl(bucket: StorageBucket, path: string, expiresInSec: number): Promise<{
-    signedUrl: string
-    expiresAt: string
-  }>
+  createSignedUrl(bucket: StorageBucket, path: string, expiresInSec: number): Promise<SignedUrlResult>
   deleteObject(bucket: StorageBucket, path: string): Promise<void>
 }
 
@@ -496,11 +497,6 @@ export interface ImageUploadService {
     purpose: UploadPurpose
     paths: string[]
   }): Promise<VerifiedImageRef[]>
-  getEvidenceSignedUrl(
-    actor: AuthContext,
-    path: string,
-    disputeId: string,
-  ): Promise<{ signedUrl: string; expiresAt: string }>
 }
 
 // server/modules/shared-infra/email.gateway.ts
@@ -623,7 +619,7 @@ export interface DeadlineClock {
 | Bucket 名稱 | 適用用途 | 讀取權限 | 寫入／刪除權限 | 安全設計 |
 | :--- | :--- | :--- | :--- | :--- |
 | **`listing-photos`** | `listing_photo`（刊登實拍照片） | 公開唯讀（Public Read） | **僅限 `service_role`**（禁止瀏覽器直傳） | 強制經過 `POST /api/uploads/images` 與 `sharp` 實圖解碼驗證後才寫入 |
-| **`dispute-evidence`** | `dispute_evidence`（爭議照片與外部對話截圖） | **私有（Private）**，僅透過 `GET /api/uploads/signed-url` 取得 300 秒簽章 URL | **僅限 `service_role`**（禁止瀏覽器直傳） | 簽發簽章 URL 前強制檢核呼叫者為該爭議關聯訂單之買家、賣家或 `ADMIN`（`FR-018`） |
+| **`dispute-evidence`** | `dispute_evidence`（爭議照片與外部對話截圖） | **私有（Private）**，僅透過 `GET /api/uploads/signed-url` 取得 300 秒簽章 URL | **僅限 `service_role`**（禁止瀏覽器直傳） | After-Sales 驗證目前身分、案件關聯與該案路徑後，委派固定桶名與 300 秒效期（`FR-018`） |
 
 ### 5.4 圖片防偽與記憶體 DoS 防護
 

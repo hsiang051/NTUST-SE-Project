@@ -140,7 +140,7 @@ Account／Listing 的交易順序與有效管理員檢核見 §6.3。上述異�
 
 ### 3.4 爭議審閱與裁決
 
-1. Admin 透過 After-Sales 公開介面取得案件與雙方證據引用。開啟附件時沿用 Shared Infra `GET /api/uploads/signed-url` 取得 300 秒簽章網址。簽發前須驗證路徑屬於該爭議的證據；案件與證據的對應由 After-Sales 提供。
+1. Admin 透過 After-Sales 公開介面取得案件與雙方證據引用。開啟附件沿用 `GET /api/uploads/signed-url`，該路由委派 After-Sales 的 `getEvidenceSignedUrl` 完成案件與路徑授權，並取得 300 秒簽章網址。
 2. 管理員僅送出 `BUYER_FAVORED` 或 `SELLER_FAVORED`，裁決提交後回 204。After-Sales 的原子 RPC 重驗管理員與訂單 `DISPUTED` 狀態，並確認案件尚待裁決。在同一交易執行合法狀態轉移：
    - `BUYER_FAVORED` 使訂單轉 `CANCELLED`、刊登轉 `INACTIVE`。
    - `SELLER_FAVORED` 使訂單轉 `COMPLETED`、刊登轉 `SOLD`，並快照當時的評價期限。
@@ -344,7 +344,7 @@ Admin 使用下列公開介面。列表與詳情由資料主責模組提供 §4.
 | User Client | `serverSupabaseClient(event)` 搭配 RLS 讀取期限設定及主責模組允許的普通投影。由資料擁有模組提供跨模組查詢。 |
 | Service Role Client | 僅於有效管理員守衛通過後使用 `serverSupabaseServiceRole(event)`，供受控管理作業、交易 RPC 與 Order 顯式查閱。RPC 重驗 session 衍生的 `actorId` 目前仍為有效管理員，再依目標與狀態執行。 |
 | 收件資訊 | Order 保有欄層 SELECT 撤銷與角色限制。列表、一般詳情及爭議投影一律遮罩或排除該欄位，專用 POST 驗證訂單或爭議情境，稽核成功後才交付 DTO。前端於關閉或離開詳情時清除顯示資料；資訊不寫入瀏覽器持久儲存、稽核、伺服器 Log 或錯誤回應。 |
-| 爭議證據 | 私有桶與短效簽章由 Shared Infra 提供，沿用關聯買家、賣家或有效管理員的授權規則。Admin 只使用主責模組回傳的證據引用。簽章網址只用於當次呈現。 |
+| 爭議證據 | After-Sales 統一驗證身分、案件關聯及路徑白名單後，委派 Shared Infra 簽發私有桶的短效網址。Admin 只使用主責模組回傳的證據引用。簽章網址只用於當次呈現。 |
 | 永久稽核 | Shared Infra 管理 `audit_logs`、後台受限讀取 RPC 與不可變 Trigger。管理端只提供查詢。快照使用必要狀態欄位白名單，排除帳號秘密、收件欄位、證據內容與網址。備註由系統依操作形成。 |
 
 IEC 62304、IEC 81001-5-1 與 ISO 14971 之醫療軟體條款為 `N/A`。
@@ -467,7 +467,7 @@ Shared Infra §6.2 擁有 `audit_logs`、受限查詢與 `append_audit_log(uuid,
 | `FR-020` | §3.1、`/users`、Account 讀取及 `setUserActiveStatus` | UT-ADM-02、UT-ADM-03、UT-ADM-04、INT-ADM-02、INT-ADM-03 |
 | `FR-021` | §3.2、`/listings`、Listing 後台讀取及強制下架 | UT-ADM-02、05；INT-ADM-03 |
 | `FR-022` | §3.3、`/orders` 與 Order 唯讀方法 | UT-ADM-02、06；INT-ADM-04 |
-| `FR-023`、`FR-018` | §3.4、`/disputes`、After-Sales 公開介面與 Shared Infra 簽章 | UT-ADM-02、08；INT-ADM-05 |
+| `FR-023`、`FR-018` | §3.4、`/disputes`、After-Sales 公開介面與證據簽章用例 | UT-ADM-02、08；INT-ADM-05 |
 | `FR-028` | §3.5、`/settings/deadlines`、`update_deadline_hours` | UT-ADM-09、10；INT-ADM-06 |
 | `BR-012` | §3.5 與 §6.1；Order、排程、After-Sales 讀取階段設定 | UT-ADM-10；INT-ADM-06 |
 | `NFR-002` | §3.3、§3.4；Order 唯讀，裁決經核准的兩條狀態轉移 | UT-ADM-06、08；INT-ADM-04、05 |

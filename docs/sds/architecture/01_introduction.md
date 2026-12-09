@@ -12,7 +12,7 @@
 1. **系統架構層文件（`docs/sds/architecture/`）**：描述全系統共通之簡介、邏輯與部署架構、設計決策與理由（Design Decisions and Rationale）、Nuxt 4 + Supabase 程式模組組織規範，以及 SOUP 與關鍵需求總表。
 2. **模組細部設計文件（`docs/sds/modules/<module>/`）**：依 [SRS.md](../../SRS.md)（v1.0）之 6 大必做業務模組（`account`、`listing`、`browse`、`order`、`after-sales`、`admin`）外加 1 個跨模組共用基礎設施（`shared-infra`）獨立拆分，便於 6～7 人開發團隊平行撰寫規格、進行程式碼實作與單元測試。
 
-Part A v1.0 包含架構、七份模組規格、Mermaid 原始檔與測試規劃。整合決議與文件驗證見 [Part A 整合紀錄](../appendix/part_a_integration_log.md)。HW5 Part B 的正式設計審查與測試執行證據見[附錄模板](../appendix/ai_design_review_log.md)。
+Part A v1.0 包含架構、七份模組規格、Mermaid 原始檔與測試規劃。整合決議與文件驗證見 [Part A 整合紀錄](../appendix/part_a_integration_log.md)。AI 設計審查原始紀錄、人工決策與修訂驗證見 [AI Design Review Log](../appendix/ai_design_review_log.md)。
 
 ---
 

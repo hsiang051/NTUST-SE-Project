@@ -151,7 +151,7 @@ flowchart LR
 | 內部檔案角色 | 職責 | 允許依賴 | 禁止依賴 |
 | :--- | :--- | :--- | :--- |
 | **`*.service.ts`** | 應用流程編排、權限上下文驗證與交易呼叫；**對外唯一公開入口** | 同模組 `policy` / `repository` 介面、他模組公開 `Service`、`shared-infra` 介面、`shared/` | 他模組 `repository` 或 `policy`。使用 `H3Event` 的既有讀取簽章僅將它傳遞給 User Client 或請求範圍的 Adapter |
-| **`*.policy.ts` / `*.state-machine.ts`** | 純函式業務規則（如狀態轉移矩陣、期限邊界 `now < deadline`、收件個資可見性判定、刪帳條件、平均星等計算） | 僅 `shared/types`、`shared/constants` | Supabase SDK、Nuxt/Nitro Runtime、檔案系統、網路請求 |
+| **`*.policy.ts` / `*.state-machine.ts`** | 純函式業務規則（如狀態轉移矩陣、期限邊界 `now < deadline`、收件個資可見性判定、刪帳條件） | 僅 `shared/types`、`shared/constants` | Supabase SDK、Nuxt/Nitro Runtime、檔案系統、網路請求 |
 | **`*.repository.ts`** | 定義 `*Repository` 介面與對應之 Supabase PostgreSQL / RPC 實作 | `shared-infra` DB Client、`shared/types` | 商業規則判斷、其他模組 Service |
 | **`*.adapter.ts`** | （按需）封裝外部第三方服務（Google Books / Open Library、Resend / Nodemailer、`sharp`） | 對應外部 SDK、`shared/types` | 業務模組 Service |
 

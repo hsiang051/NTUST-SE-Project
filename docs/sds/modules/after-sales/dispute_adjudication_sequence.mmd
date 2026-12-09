@@ -6,9 +6,11 @@ sequenceDiagram
     participant API as Nitro API (/api/disputes & /api/admin/disputes)
     participant ImgSvc as ImageUploadService (shared-infra)
     participant Svc as DisputeService
+    participant Repo as AfterSalesRepository
     participant OrderSvc as OrderService
     participant Clock as DeadlineClock
     participant PG as PostgreSQL (Dispute RPCs)
+    participant Storage as StorageGateway (shared-infra)
 
     Note over Buyer,PG: 【階段一：買家於待確認收貨期間提出書況不符爭議（FR-017, BR-006, NFR-007）】
     Buyer->>ImgSvc: POST /api/uploads/images (purpose='dispute_evidence', sharp 解碼存私有桶)
@@ -34,7 +36,28 @@ sequenceDiagram
     API->>Svc: submitSellerResponse(sellerActor, disputeId, input)
     Svc->>ImgSvc: verifyOwnedImages({actorId, purpose, paths})（有附件時）
     Svc->>PG: RPC respond_dispute_atomic(sellerId, disputeId, response, paths) (service_role)
-    PG-->>API: 200 OK (買賣雙方與管理員可透過 /api/uploads/signed-url 取得 300 秒簽章 URL 檢視)
+    PG-->>Svc: DisputeDetailDto（證據路徑）
+    Svc-->>API: DisputeDetailDto
+    API-->>Seller: 200 OK
+
+    Note over Buyer,Storage: 開啟證據附件（代表情境，買賣雙方與管理員共用）
+    Admin->>API: GET /api/uploads/signed-url (disputeId, path) [requireAuth]
+    API->>Svc: getEvidenceSignedUrl(actor, disputeId, path)
+    Svc->>Repo: findDisputeForAuthCheck(actor.userId, disputeId)
+    Repo-->>Svc: 目前帳號有效性、角色與案件證據路徑
+    opt 有效帳號且案件存在
+        Svc->>OrderSvc: getOrderContextForAfterSales(orderId)
+        OrderSvc-->>Svc: 買賣雙方 ID
+    end
+    alt 帳號、案件關聯或證據路徑白名單檢核失敗
+        Svc-->>API: AppError（未呼叫 Storage）
+        API-->>Admin: 403 或 404
+    else 通過全部檢核
+        Svc->>Storage: createSignedUrl(dispute-evidence, path, 300)
+        Storage-->>Svc: SignedUrlResult 或 Storage 錯誤
+        Svc-->>API: SignedUrlResult 或 AppError
+        API-->>Admin: 200 或共用錯誤
+    end
 
     Note over Admin,PG: 【階段三：管理員二元裁決原子更新與稽核紀錄（FR-018, FR-023, BR-008, NFR-006）】
     Admin->>API: POST /api/admin/disputes/:id/adjudicate (ruling) [requireAdmin]

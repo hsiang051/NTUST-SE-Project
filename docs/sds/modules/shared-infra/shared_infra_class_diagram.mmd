@@ -73,7 +73,6 @@ classDiagram
         -StorageGateway storage
         +uploadImage(actorId, purpose, file) UploadedImageDto
         +verifyOwnedImages(actorId, purpose, paths) VerifiedImageRef[]
-        +getEvidenceSignedUrl(actor, path, disputeId) SignedUrlResult
     }
 
     class EmailGateway {
