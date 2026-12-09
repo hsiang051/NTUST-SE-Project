@@ -6,7 +6,7 @@
 | 文件版本 | `v1.0`（HW5 Part A Baseline） |
 | 制定日期 | 2026-12-07 |
 | 專案方法 | Waterfall + AI |
-| 依據文件 | [SRS.md](../../SRS.md)（v1.0 需求基線定稿）、[UML_DIAGRAMS.md](../uml/UML_DIAGRAMS.md)（v1.2 系統分析模型） |
+| 依據文件 | [SRS.md](../SRS.md)（v1.0 需求基線定稿）、[UML_DIAGRAMS.md](../uml/UML_DIAGRAMS.md)（v1.2 系統分析模型） |
 | 技術選型 | TypeScript + Nuxt 4 + `@nuxt/ui` v4 + Pinia + Zod + Vitest + Supabase（PostgreSQL / Auth / Storage / `pg_cron`） |
 | 團隊 Git Repository | https://github.com/hsiang051/NTUST-SE-Project |
 | 文件狀態 | **Part A 整合完成，待團隊 PR 審查與合併後確認基線提交** |
@@ -52,7 +52,7 @@
 
 ## 2. SRS → SDS 模組需求分配總表
 
-下表確保 [SRS.md](../../SRS.md)（v1.0）中的所有功能需求（FR）、業務規則（BR）與非功能需求（NFR）皆有明確主責與協作模組，附錄記錄靜態需求追溯結果。
+下表確保 [SRS.md](../SRS.md)（v1.0）中的所有功能需求（FR）、業務規則（BR）與非功能需求（NFR）皆有明確主責與協作模組，附錄記錄靜態需求追溯結果。
 
 ### 2.1 本次 MVP 納入範圍（7 大模組分配）
 

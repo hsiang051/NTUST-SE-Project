@@ -10,7 +10,7 @@
 | 負責組員 | `nash-101010` |
 | 對應程式碼目錄 | `app/pages/orders/`, `app/components/order/`, `server/api/orders/`, `server/modules/order/`, `tests/unit/order/` |
 | 同資料夾圖檔清單 | [order_class_diagram.mmd](./order_class_diagram.mmd)、[order_checkout_sequence.mmd](./order_checkout_sequence.mmd)、[order_fulfillment_sequence.mmd](./order_fulfillment_sequence.mmd) |
-| 參考文件 | [SDS 總覽](../../README.md) ｜ [系統架構總覽](../../architecture/02_architecture_overview.md)（v0.1.1） ｜ [設計決策](../../architecture/03_design_decisions.md) ｜ [程式模組組織](../../architecture/04_module_organization.md) ｜ [共用基礎設施 SDS](../shared-infra/SDS_shared_infra.md) ｜ [SRS.md](../../../../SRS.md)（v1.0） ｜ [UML_DIAGRAMS.md](../../../uml/UML_DIAGRAMS.md)（v1.2） |
+| 參考文件 | [SDS 總覽](../../README.md) ｜ [系統架構總覽](../../architecture/02_architecture_overview.md)（v0.1.1） ｜ [設計決策](../../architecture/03_design_decisions.md) ｜ [程式模組組織](../../architecture/04_module_organization.md) ｜ [共用基礎設施 SDS](../shared-infra/SDS_shared_infra.md) ｜ [SRS.md](../../../SRS.md)（v1.0） ｜ [UML_DIAGRAMS.md](../../../uml/UML_DIAGRAMS.md)（v1.2） |
 
 ---
 
@@ -746,13 +746,13 @@ export interface IOrderService {
 
 ### 5.5 非適用標準聲明
 
-- 醫療器材軟體安全與風險管理條款（IEC 62304 醫療相關安全分類、IEC 81001-5-1、ISO 14971）依課程 HW5 規範標註為 **`N/A`**；本模組安全設計完全對齊 [SRS.md](../../../../SRS.md) 之 `NFR-002`、`NFR-003`、`NFR-008`、`NFR-009`。
+- 醫療器材軟體安全與風險管理條款（IEC 62304 醫療相關安全分類、IEC 81001-5-1、ISO 14971）依課程 HW5 規範標註為 **`N/A`**；本模組安全設計完全對齊 [SRS.md](../../../SRS.md) 之 `NFR-002`、`NFR-003`、`NFR-008`、`NFR-009`。
 
 ---
 
 ## 6. 資料模型與持久化設計（Data Schema & Persistence）
 
-> **欄位對應註記**：`docs/uml/02_class_diagram.mmd` 中 `Order` 實體以 `storeName` 簡稱超商資訊；為完整落實 [SRS.md](../../../../SRS.md) `NFR-008`（「超商取貨另必填**超商名稱**與**門市名稱**」），本表拆分為 `store_chain`（超商名稱）與 `store_name`（門市名稱）兩欄位。`orders` 核心欄位名稱亦與 [SDS_shared_infra.md](../shared-infra/SDS_shared_infra.md) 中 `process_expired_orders()` 排程完全對齊。
+> **欄位對應註記**：`docs/uml/02_class_diagram.mmd` 中 `Order` 實體以 `storeName` 簡稱超商資訊；為完整落實 [SRS.md](../../../SRS.md) `NFR-008`（「超商取貨另必填**超商名稱**與**門市名稱**」），本表拆分為 `store_chain`（超商名稱）與 `store_name`（門市名稱）兩欄位。`orders` 核心欄位名稱亦與 [SDS_shared_infra.md](../shared-infra/SDS_shared_infra.md) 中 `process_expired_orders()` 排程完全對齊。
 
 ### 6.1 資料表、約束、索引與 RLS 定義（`supabase/migrations/0006_orders_and_shipments.sql`）
 

@@ -10,7 +10,7 @@
 
 依據 IEC 62304 SDS 範本所允許之多檔組織模式，本 SDS 拆分為兩層：
 1. **系統架構層文件（`docs/sds/architecture/`）**：描述全系統共通之簡介、邏輯與部署架構、設計決策與理由（Design Decisions and Rationale）、Nuxt 4 + Supabase 程式模組組織規範，以及 SOUP 與關鍵需求總表。
-2. **模組細部設計文件（`docs/sds/modules/<module>/`）**：依 [SRS.md](../../../SRS.md)（v1.0）之 6 大必做業務模組（`account`、`listing`、`browse`、`order`、`after-sales`、`admin`）外加 1 個跨模組共用基礎設施（`shared-infra`）獨立拆分，便於 6～7 人開發團隊平行撰寫規格、進行程式碼實作與單元測試。
+2. **模組細部設計文件（`docs/sds/modules/<module>/`）**：依 [SRS.md](../../SRS.md)（v1.0）之 6 大必做業務模組（`account`、`listing`、`browse`、`order`、`after-sales`、`admin`）外加 1 個跨模組共用基礎設施（`shared-infra`）獨立拆分，便於 6～7 人開發團隊平行撰寫規格、進行程式碼實作與單元測試。
 
 Part A v1.0 包含架構、七份模組規格、Mermaid 原始檔與測試規劃。整合決議與文件驗證見 [Part A 整合紀錄](../appendix/part_a_integration_log.md)。HW5 Part B 的正式設計審查與測試執行證據見[附錄模板](../appendix/ai_design_review_log.md)。
 
@@ -22,14 +22,14 @@ Part A v1.0 包含架構、七份模組規格、Mermaid 原始檔與測試規劃
 
 | 編號 | 文件識別碼 | 文件標題與說明 | 路徑／來源 |
 | :--- | :--- | :--- | :--- |
-| `[R1]` | `DOC-BASE-2026` | 二手書交易平台基礎規格書（原始構想，Nov 1, 2026 @GaoJie0648） | [document.md](../../../document.md) |
-| `[R2]` | `SRS-v1.0` | 二手書交易平台軟體需求規格書（SRS v1.0 需求基線定稿版本） | [SRS.md](../../../SRS.md) |
+| `[R1]` | `DOC-BASE-2026` | 二手書交易平台基礎規格書（原始構想，Nov 1, 2026 @GaoJie0648） | [document.md](../../archive/document.md) |
+| `[R2]` | `SRS-v1.0` | 二手書交易平台軟體需求規格書（SRS v1.0 需求基線定稿版本） | [SRS.md](../../SRS.md) |
 | `[R3]` | `UML-v1.2` | 二手書交易平台系統分析與設計規格書（UML 模型 v1.2 及 5 份 `.mmd` 原始檔） | [UML_DIAGRAMS.md](../../uml/UML_DIAGRAMS.md) |
 | `[R4]` | `HW5-SDS-2026` | 臺科大軟體工程課程 HW5 作業規範（`HW5_SDS_2026_v3.pdf`）與 IEC 62304 SDS 範本 | 課程公告與 Moodle |
 
 ### 1.2.2 Standard and Regulatory References（標準與法規參考）
 
-依據課程 `HW5_SDS_2026_v3.pdf` 說明，本 SDS 所參考之原始範本係為醫療器材軟體（IEC 62304）所撰寫，**本專案為非醫療用途之教學專題 C2C 網站，故醫療法規、醫療安全分級與醫療風險管理相關標準均標記為 `N/A`**；惟網路應用層之資訊安全與個人資料保護要求仍嚴格依 [SRS.md](../../../SRS.md) 之 `NFR-004`～`NFR-009` 設計與落實。
+依據課程 `HW5_SDS_2026_v3.pdf` 說明，本 SDS 所參考之原始範本係為醫療器材軟體（IEC 62304）所撰寫，**本專案為非醫療用途之教學專題 C2C 網站，故醫療法規、醫療安全分級與醫療風險管理相關標準均標記為 `N/A`**；惟網路應用層之資訊安全與個人資料保護要求仍嚴格依 [SRS.md](../../SRS.md) 之 `NFR-004`～`NFR-009` 設計與落實。
 
 | 編號 | 標準／法規 | 適用狀態 | 說明 |
 | :--- | :--- | :---: | :--- |
@@ -45,7 +45,7 @@ Part A v1.0 包含架構、七份模組規格、Mermaid 原始檔與測試規劃
 
 | 縮寫／術語 | 全稱／中文 | 定義 |
 | :--- | :--- | :--- |
-| **SRS** | Software Requirements Specification | 軟體需求規格書，本專案需求基線為 [SRS.md](../../../SRS.md) v1.0。 |
+| **SRS** | Software Requirements Specification | 軟體需求規格書，本專案需求基線為 [SRS.md](../../SRS.md) v1.0。 |
 | **SDS** | Software Design Specification | 軟體設計規格書，將 SRS 需求轉化為系統架構與可實作之模組設計。 |
 | **SOUP** | Software of Unknown Provenance | 第三方函式庫、框架或外部開源軟體元件（例如 Nuxt 4、Supabase SDK、Zod、`sharp` 等）。 |
 | **BFF** | Backend for Frontend | 由 Nuxt 4 Nitro `server/api/` 承擔之後端代理與應用層，負責權限檢核、驗證、業務流程編排與敏感資料遮罩。 |
