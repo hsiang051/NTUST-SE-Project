@@ -1,6 +1,6 @@
 # DR-10 共用 ISBN 正規化設計驗證
 
-本目錄是獨立的 TypeScript 與 Vitest 設計驗證。正式產品的目錄與依賴以 SDS 為準。驗證依據為 FR-006、FR-007、FR-009、BR-010 與 SRS §6.1。[SRS](../../SRS.md) · [Issue #31 人工決議](https://github.com/hsiang051/NTUST-SE-Project/issues/31#issuecomment-7490362351)
+本目錄是獨立的 TypeScript 與 Vitest 設計驗證。正式產品的目錄與依賴以 SDS 為準。驗證依據為 FR-006、FR-007、FR-009、BR-010 與 SRS §6.1。[SRS](../../docs/SRS.md) · [Issue #31 人工決議](https://github.com/hsiang051/NTUST-SE-Project/issues/31#issuecomment-7490362351)
 
 ## 執行方式
 
