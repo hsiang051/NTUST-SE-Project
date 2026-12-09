@@ -6,6 +6,7 @@ sequenceDiagram
     participant Svc as OrderService
     participant SM as OrderStateMachine
     participant Clock as DeadlineClock
+    participant Repo as SupabaseOrderRepository
     participant PG as PostgreSQL (Order Atomic RPCs)
 
     alt 分支 A：待出貨期間主動取消（FR-016, BR-013）
@@ -32,18 +33,35 @@ sequenceDiagram
         API->>Svc: markShipped(sellerActor, orderId, input, receivedAt)
         Svc->>SM: assertTransition(PENDING_SHIPMENT, SHIP)
         Svc->>Clock: isBeforeDeadline(receivedAt, order.shipDeadline) -> true
-        Svc->>PG: RPC ship_order_atomic(orderId, sellerId, method, tracking, receivedAt)
-        PG->>PG: INSERT shipments (status='SHIPPED', shipped_at=NOW()) & orders.status='SHIPPING'
-        PG-->>API: 200 OK (訂單轉運送中)
+        Svc->>Repo: shipOrderAtomic(actor, params)
+        Repo->>PG: ship_order_atomic(orderId, sellerId, method, tracking, receivedAt)
+        PG->>PG: 寫入 SHIPPED 物流及 SHIPPING 訂單，RETURNING 取得異動列
+        PG-->>Repo: order_fulfillment_result（同交易訂單與物流欄位）
+        Repo->>Repo: 映射 shipment，依賣家及新狀態套用個資投影
+        Repo-->>Svc: FulfilledOrderDetail
+        Svc-->>API: OrderDetailDto
+        API-->>Seller: 200 OK（含物流明細）
 
         Buyer->>API: POST /api/orders/:id/pickup (手動點選已取貨 FR-014)
         API->>Svc: markPickedUp(buyerActor, orderId)
         Svc->>SM: assertTransition(SHIPPING, PICKUP)
-        Svc->>PG: RPC mark_order_picked_up_atomic(orderId, buyerId)
+        Svc->>Repo: markPickedUpAtomic(actor, orderId)
+        Repo->>PG: mark_order_picked_up_atomic(orderId, buyerId)
         PG->>PG: 讀取現行 system_settings.confirm_deadline_hours (BR-012)
-        PG->>PG: UPDATE shipments (status='DELIVERED', picked_up_at=stage_started_at)
-        PG->>PG: UPDATE orders (status='PENDING_CONFIRMATION', 寫入 confirm_deadline)
-        PG-->>API: 200 OK (待確認收貨，啟動確認計時)
+        PG->>PG: UPDATE shipments 為 DELIVERED 並 RETURNING 物流列
+        alt 無 SHIPPED 物流列可更新
+            PG-->>Repo: INTERNAL_ERROR，整筆回滾
+            Repo-->>Svc: AppError
+            Svc-->>API: 500 INTERNAL_ERROR
+            API-->>Buyer: 500
+        else 取得本次更新的物流列
+            PG->>PG: UPDATE orders 為 PENDING_CONFIRMATION 並 RETURNING 訂單列
+            PG-->>Repo: order_fulfillment_result（含本次 picked_up_at）
+            Repo->>Repo: 映射 shipment，依買家及新狀態套用個資投影
+            Repo-->>Svc: FulfilledOrderDetail
+            Svc-->>API: OrderDetailDto
+            API-->>Buyer: 200 OK（含物流明細）
+        end
 
         Buyer->>API: POST /api/orders/:id/confirm (確認期限內點選確認收貨 FR-015)
         API->>Svc: confirmReceipt(buyerActor, orderId, receivedAt)

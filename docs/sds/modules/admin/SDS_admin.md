@@ -35,7 +35,7 @@ Admin 提供管理員專用的帳號、刊登、訂單和爭議後台，以及�
 | Admin | 擁有 `public.system_settings`。維護後台端點、查閱個資的業務情境及跨模組流程。 |
 | [Account](../account/SDS_account.md) | 擁有 `users` 與帳號生命週期。沿用 `setUserActiveStatus(operatorId, targetUserId, isActive)`；後台查詢、角色指定及交易內稽核的介面見 §4.4、§6.3。 |
 | [Listing](../listing/SDS_listing.md) | 擁有書目、刊登、照片與刊登狀態規則。後台全量查閱及強制下架所需公開介面見 §4.4。 |
-| [Order](../order/SDS_order.md) | 擁有訂單、物流與收件資訊。沿用 `getOrderDetailForAdmin`；全量列表的唯讀介面見 §4.4。 |
+| [Order](../order/SDS_order.md) | 擁有訂單、物流與收件資訊。以 `getOrderDetailForAdmin` 提供遮罩詳情，以 `getRecipientPiiForAdmin` 提供顯式查閱；全量列表的唯讀介面見 §4.4。 |
 | [After-Sales](../after-sales/SDS_after_sales.md) | 擁有爭議、證據關聯及裁決。§4.4 定義案件列表、詳情與裁決的公開契約。 |
 | [Shared Infra](../shared-infra/SDS_shared_infra.md) | 擁有守衛、資料庫 Client、證據簽章、共用錯誤格式、`audit_logs` 及到期排程。交易內稽核入口、稽核查詢與角色指定事件見 §6.3。 |
 | [Browse](../browse/SDS_browse.md) | 公開搜尋與詳情沿用 Listing 的 `ACTIVE` 投影。停用與強制下架的結果透過刊登狀態反映。 |
@@ -73,7 +73,7 @@ classDiagram
         +getListing(actor, listingId) AdminListingDetail
         +forceDelistListing(actor, listingId)
         +listOrders(actor, page) Page
-        +getOrder(actor, orderId) OrderDetailDto
+        +getOrder(actor, orderId) MaskedOrderDetail
         +viewRecipientPii(actor, orderId, context) RecipientPiiDto
         +listDisputes(actor, page) Page
         +getDispute(actor, disputeId) AdminDisputeDetail
@@ -95,7 +95,8 @@ classDiagram
     class AccountService
     class ListingService
     class OrderService {
-        +getOrderDetailForAdmin(actor, id, includeRecipientPii, auditNote) OrderDetailDto
+        +getOrderDetailForAdmin(actor, orderId) MaskedOrderDetail
+        +getRecipientPiiForAdmin(actor, orderId, verifiedContext) RecipientPiiDto
     }
     class DisputeService
     class AuditLogService {
@@ -133,9 +134,9 @@ Account／Listing 的交易順序與有效管理員檢核見 §6.3。上述異�
 
 ### 3.3 訂單詳情與顯式查閱收件資訊
 
-1. 管理員可分頁查看所有訂單。普通詳情呼叫 `OrderService.getOrderDetailForAdmin(actor, orderId, false)`，沿用 `recipientPii: null` 與 `isRecipientPiiMasked: true`。列表與爭議投影僅取各自需要的欄位。
+1. 管理員可分頁查看所有訂單。普通詳情呼叫 `OrderService.getOrderDetailForAdmin(actor, orderId)`，只讀取安全欄位並固定回傳 `recipientPii: null` 與 `isRecipientPiiMasked: true`。列表與爭議投影僅取各自需要的欄位。
 2. 管理員在訂單或爭議詳情點選「查閱收件資訊」，才發出專用 POST。若從爭議頁進入，Admin 由 After-Sales 取得該爭議的 `orderId` 並和路由 ID 比對。查無案件或連到其他訂單時回 `404`，流程止於關聯驗證。
-3. Admin 以已驗證的路由情境組成 `auditNote`，內容為訂單操作代碼，或爭議操作代碼與該案 UUID。之後呼叫 `getOrderDetailForAdmin(actor, orderId, true, auditNote)`。Order 透過既有 `AuditLogService.record` 寫入一筆 `RECIPIENT_PII_VIEW`（對象 `ORDER`、該筆訂單 ID，前後狀態可為 `null`）。
+3. 訂單情境使用驗證過的路由訂單 ID，由 Order 在受限查詢中核對訂單存在。爭議情境使用伺服器查到並核對過的訂單 ID 及爭議 ID。Admin 組成必填的 `VerifiedRecipientPiiContext` 後呼叫 `getRecipientPiiForAdmin(actor, orderId, verifiedContext)`。Order 重驗有效管理員與目標，由情境產生稽核備註，透過 `AuditLogService.record` 寫入一筆 `RECIPIENT_PII_VIEW`（對象 `ORDER`、該筆訂單 ID，前後狀態為 `null`）。
 4. Order 確認稽核寫入成功後，Admin 只回傳 `RecipientPiiDto`。稽核或讀取失敗回共用錯誤。宅配只帶姓名、電話、地址；超商取貨只帶姓名、電話、超商與門市名稱，未適用欄位依 Order DTO 為 `null`。個資回應採 `Cache-Control: private, no-store`。
 
 ### 3.4 爭議審閱與裁決
@@ -192,23 +193,34 @@ sequenceDiagram
                 Svc-->>API: AppError
                 API-->>Admin: 共用錯誤格式
             end
+        else 一般訂單詳情
+            Svc->>Order: getOrderDetailForAdmin(actor, orderId)
+            Order-->>Svc: MaskedOrderDetail（安全欄位投影）
+            Svc-->>API: MaskedOrderDetail
+            API-->>Admin: 200，收件欄位遮罩
         else 顯式查閱收件資訊
             opt 從爭議案件開啟
-                Svc->>Domain: 核對案件與訂單關聯
-                Domain-->>Svc: 訂單 ID
+                Svc->>Domain: 查詢爭議所屬訂單
+                Domain-->>Svc: 訂單 ID 或找不到案件
             end
-            Svc->>Order: getOrderDetailForAdmin(actor, orderId, true, note)
-            Order->>Audit: record(RECIPIENT_PII_VIEW)
-            alt 稽核成功
-                Audit-->>Order: 已提交
-                Order-->>Svc: 訂單詳情與收件資訊
-                Svc-->>API: RecipientPiiDto
-                API-->>Admin: 200，private／no-store
-            else 稽核失敗
-                Audit-->>Order: 寫入失敗
-                Order-->>Svc: AppError
-                Svc-->>API: AppError
-                API-->>Admin: 500，無收件資訊
+            alt 爭議不存在或與目標訂單不相符
+                Svc-->>API: NOT_FOUND
+                API-->>Admin: 404
+            else Admin 已核對情境及目標訂單
+                Svc->>Order: getRecipientPiiForAdmin(actor, orderId, verifiedContext)
+                Order->>Order: 重驗有效管理員及情境，讀取收件欄位
+                Order->>Audit: record(RECIPIENT_PII_VIEW，Order 產生備註)
+                alt 稽核成功
+                    Audit-->>Order: 已提交
+                    Order-->>Svc: RecipientPiiDto
+                    Svc-->>API: RecipientPiiDto
+                    API-->>Admin: 200，private／no-store
+                else 稽核失敗
+                    Audit-->>Order: 寫入失敗
+                    Order-->>Svc: AppError
+                    Svc-->>API: AppError
+                    API-->>Admin: 500，無收件資訊
+                end
             end
         end
     end
@@ -257,10 +269,6 @@ type RecipientPiiContext =
   | { context: 'ORDER' }
   | { context: 'DISPUTE'; disputeId: string }
 type Ruling = Exclude<DisputeRuling, 'PENDING'>
-type MaskedOrderDetail = Omit<OrderDetailDto, 'recipientPii' | 'isRecipientPiiMasked'> & {
-  recipientPii: null
-  isRecipientPiiMasked: true
-}
 
 interface AdminService {
   listUsers(actor: AuthContext, page: PageQuery): Promise<Page<AdminUserSummary>>
@@ -328,7 +336,8 @@ Admin 使用下列公開介面。列表與詳情由資料主責模組提供 §4.
 | 主責 | 契約 |
 | :--- | :--- |
 | Account（既有） | `setUserActiveStatus(operatorId: string, targetUserId: string, isActive: boolean): Promise<UserProfileDto>`。Admin 異動端點回 204。交易要件見 §6.3。 |
-| Order（既有） | `getOrderDetailForAdmin(adminActor: AuthContext, orderId: string, includeRecipientPii: boolean, auditNote?: string \| null): Promise<OrderDetailDto>`。顯式查閱的稽核由 Order 寫入。 |
+| Order | `getOrderDetailForAdmin(actor: AuthContext, orderId: string): Promise<MaskedOrderDetail>`。 |
+| Order | `getRecipientPiiForAdmin(actor: AuthContext, orderId: string, context: VerifiedRecipientPiiContext): Promise<RecipientPiiDto>`。使用 [Order §4.3](../order/SDS_order.md) 的伺服器情境型別；Order 負責稽核。 |
 | Account | `listUsersForAdmin(actor, page): Promise<Page<AdminUserSummary>>`、`getUserForAdmin(actor, id): Promise<AdminUserDetail>`、`grantAdmin(actor, id): Promise<void>`。 |
 | Listing | `listListingsForAdmin(actor, page): Promise<Page<AdminListingSummary>>`、`getListingForAdmin(actor, id): Promise<AdminListingDetail>`、`forceDelistForAdmin(actor, id): Promise<void>`。 |
 | Order | `listOrdersForAdmin(actor, page): Promise<Page<AdminOrderSummary>>`。列表投影不讀取收件欄位。 |
@@ -488,8 +497,8 @@ Vitest 規劃置於 `tests/unit/admin/`，使用 Fake 公開介面與 Repository
 | UT-ADM-03 | 帳號操作 | 停用及恢復確實使用驗證所得的操作者 UUID 和正確旗標，成功可回 204，主責 RPC 錯誤則保留共用錯誤碼。 |
 | UT-ADM-04 | 指定與停用保護 | 帳號停用／已刪除、嘗試自行停用及最後一位管理員的錯誤依 §3.1 映射。使用者無法送入任意角色或操作者 ID。 |
 | UT-ADM-05 | 強制下架 | 委派 Listing 一次；查無目標回 404，非在售或並發狀態變更回 409。 |
-| UT-ADM-06 | 訂單查閱 | 普通詳情以 `false` 呼叫 Order，回應固定遮罩；列表無收件欄位，後台路由沒有任意變更訂單狀態的操作。 |
-| UT-ADM-07 | 顯式收件資訊查閱 | 訂單與正確爭議情境才以 `true` 呼叫既有 Order 介面；錯誤關聯回 404 且無 PII 呼叫。成功只回收件 DTO 並設定快取標頭，Order 的稽核錯誤由 Admin 回 500 且無個資。 |
+| UT-ADM-06 | 訂單查閱 | 普通詳情只委派 Order 的遮罩方法，回應固定遮罩；列表無收件欄位，後台路由沒有任意變更訂單狀態的操作。 |
+| UT-ADM-07 | 顯式收件資訊查閱 | 由訂單路由或核對正確的爭議關聯構成伺服器情境，才委派顯式查閱介面；錯誤關聯回 404 且無 PII 呼叫。成功只回收件 DTO 並設定快取標頭，Order 的稽核錯誤由 Admin 回 500 且無個資。 |
 | UT-ADM-08 | 爭議裁決 | 僅兩個合法值可委派。重複裁決或非法狀態映射 409，中途稽核失敗回 500。 |
 | UT-ADM-09 | 期限 Schema | `1`、`720` 通過；`0`、`721`、小數、字串、布林、空值、遺漏及未知欄位均拒絕，非法請求不呼叫更新。 |
 | UT-ADM-10 | 期限 Service | 傳入正確操作者、單一種類及小時值，回傳設定 DTO。稽核寫入失敗回 500，無額外獨立寫入。 |

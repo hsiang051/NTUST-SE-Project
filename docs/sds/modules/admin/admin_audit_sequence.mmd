@@ -34,23 +34,34 @@ sequenceDiagram
                 Svc-->>API: AppError
                 API-->>Admin: 共用錯誤格式
             end
+        else 一般訂單詳情
+            Svc->>Order: getOrderDetailForAdmin(actor, orderId)
+            Order-->>Svc: MaskedOrderDetail（安全欄位投影）
+            Svc-->>API: MaskedOrderDetail
+            API-->>Admin: 200，收件欄位遮罩
         else 顯式查閱收件資訊
             opt 從爭議案件開啟
-                Svc->>Domain: 核對案件與訂單關聯
-                Domain-->>Svc: 訂單 ID
+                Svc->>Domain: 查詢爭議所屬訂單
+                Domain-->>Svc: 訂單 ID 或找不到案件
             end
-            Svc->>Order: getOrderDetailForAdmin(actor, orderId, true, note)
-            Order->>Audit: record(RECIPIENT_PII_VIEW)
-            alt 稽核成功
-                Audit-->>Order: 已提交
-                Order-->>Svc: 訂單詳情與收件資訊
-                Svc-->>API: RecipientPiiDto
-                API-->>Admin: 200，private／no-store
-            else 稽核失敗
-                Audit-->>Order: 寫入失敗
-                Order-->>Svc: AppError
-                Svc-->>API: AppError
-                API-->>Admin: 500，無收件資訊
+            alt 爭議不存在或與目標訂單不相符
+                Svc-->>API: NOT_FOUND
+                API-->>Admin: 404
+            else Admin 已核對情境及目標訂單
+                Svc->>Order: getRecipientPiiForAdmin(actor, orderId, verifiedContext)
+                Order->>Order: 重驗有效管理員及情境，讀取收件欄位
+                Order->>Audit: record(RECIPIENT_PII_VIEW，Order 產生備註)
+                alt 稽核成功
+                    Audit-->>Order: 已提交
+                    Order-->>Svc: RecipientPiiDto
+                    Svc-->>API: RecipientPiiDto
+                    API-->>Admin: 200，private／no-store
+                else 稽核失敗
+                    Audit-->>Order: 寫入失敗
+                    Order-->>Svc: AppError
+                    Svc-->>API: AppError
+                    API-->>Admin: 500，無收件資訊
+                end
             end
         end
     end
