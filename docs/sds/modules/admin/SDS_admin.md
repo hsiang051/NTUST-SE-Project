@@ -452,11 +452,13 @@ Shared Infra §6.2 擁有 `audit_logs`、受限查詢與 `append_audit_log(uuid,
 | 操作 | RPC 主責與交易要件 | 稽核 |
 | :--- | :--- | :--- |
 | 停用／恢復 | Account 提供受限 RPC，依下列管理員人數保護規則序列化。使用者列先於刊登列鎖定；停用與 Listing 建立／重上架共用帳號列互斥，再按固定順序鎖及重驗適用的 `ACTIVE` 刊登。與 Order 下單共享帳號與刊登列鎖，競爭時保留先成立的合法狀態。 | `USER_SUSPEND`／`USER_RESTORE`，`USER`，前後活躍狀態及適用的下架數量。 |
-| 管理員指定 | Account 對指定、停用及恢復共用一把資料庫交易級鎖，以序列化有效管理員集合的變更。在取得使用者列鎖前先取得該鎖，再重驗操作者、目標及有效管理員數。 | `USER_ADMIN_GRANT`，`USER`，前後角色。 |
+| 管理員指定 | Account 的 `grant_user_admin`、`set_user_active_status` 與 `delete_user_account_data` 共用一把資料庫交易級鎖，以序列化有效管理員集合的變更。在取得使用者列鎖前先取得該鎖，再重驗操作者、目標及有效管理員數。 | `USER_ADMIN_GRANT`，`USER`，前後角色。 |
 | 強制下架 | Listing 的專用 RPC 鎖定該筆刊登並重驗 `ACTIVE`。 | `LISTING_FORCE_DELIST`，`LISTING`，前後狀態。 |
 | 裁決 | After-Sales 專用 RPC 先鎖有效管理員，再鎖訂單、爭議、刊登，按合法狀態與快照契約更新。 | `DISPUTE_ADJUDICATE`，`DISPUTE`，前後裁決、訂單及刊登狀態。 |
 | 期限調整 | Admin 的 `update_deadline_hours`。 | `DEADLINE_SETTING_UPDATE`，`SYSTEM_SETTING`，種類與前後小時值。 |
 | 收件資訊查閱 | Order 以既有 `AuditLogService.record` 寫入成功後才回傳資訊。 | `RECIPIENT_PII_VIEW`，`ORDER`，備註只含處理情境與適用的爭議 ID。 |
+
+有效管理員的資料庫判定為 `role = 'ADMIN' AND is_active AND deleted_at IS NULL`。Account 以 `pg_catalog.pg_advisory_xact_lock(2026, 1)` 定址這把集合鎖，採 PostgreSQL `READ COMMITTED`，在取得集合鎖及所需使用者列鎖後以新查詢重驗目前狀態。自助刪帳同樣先取集合鎖，再鎖本人帳號列。最後一位有效管理員的刪帳拒絕點及併發驗證見 [Account §6.3、§8](../account/SDS_account.md)。
 
 業務主責模組的寫入 RPC 適用架構 §2.2 權限規則，對各函式簽章撤銷 `PUBLIC, anon, authenticated` 的執行權，再授權 `service_role`。各主責模組依 §4.4 對外提供既有投影或操作。
 
@@ -506,4 +508,4 @@ Vitest 規劃置於 `tests/unit/admin/`，使用 Fake 公開介面與 Repository
 
 四項前序人工決議及理由見 [Admin AI Usage Log](./admin_ai_usage_log.md)。各主責介面依 §4.4，交易內稽核依 §6.3。裁決採二元結果及系統備註，普通證據審閱的 UML 已對齊既有稽核範圍。
 
-最後一位有效管理員經 Account 自助刪帳時的保護，依使用者決議留待 Part B。Part A 的有效管理員人數檢核適用於 §3.1 的後台停用流程。
+自助刪帳與後台停用共用 §6.3 的有效管理員保護，對應 [DR-01 人工決策](https://github.com/hsiang051/NTUST-SE-Project/issues/22#issuecomment-7490316035)。

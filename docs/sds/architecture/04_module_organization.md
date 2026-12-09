@@ -215,7 +215,7 @@ flowchart LR
 | `0005_listing.sql` | Listing 建立書目、刊登、照片、公開投影及寫入 RPC。 |
 | `0006_orders_and_shipments.sql` → `0007_order_rpcs.sql` | Order 建表後部署履約 RPC，讀取既有 Listing 和期限設定。 |
 | `0008_disputes_and_reviews.sql` → `0009_after_sales_rpcs.sql` | After-Sales 建表及公開評價投影，之後部署依賴 Order、Listing、Account、設定及稽核的 RPC。 |
-| `0010_account_lifecycle.sql` | Account 部署使用者生命週期 RPC，包括驗證 Token 消耗、刪帳及後台帳號管理。 |
+| `0010_account_lifecycle.sql` | Account 部署使用者生命週期 RPC，包括驗證 Token 消耗與重寄換發、刪帳及後台帳號管理。自助刪帳、停用／恢復與指定管理員沿用 Admin §6.3 的同一集合鎖。 |
 | `0011_cron_expiry.sql` | Shared Infra 在刊登、訂單與期限設定就緒後部署並啟用排程。 |
 
 全系統寫入 RPC 對每個實際簽章明確撤銷瀏覽器角色權限。共用期限列缺失視為初始化失敗。
