@@ -1,3 +1,5 @@
+> 不適用的欄位請填寫 `N/A` 並簡述原因；Review Checklist 僅需確認適用項目。
+
 ## 變更內容
 
 - Related Issue:
@@ -12,14 +14,6 @@
 - 測試確認者：
 - RED / GREEN 結果：
 - 其他驗證結果：
-
-## AI 使用紀錄
-
-- 工具／模型：
-- AI 負責內容：
-- 接受／拒絕內容及理由：
-- 花費時間／估計節省或增加時間：
-- Prompt / Transcript 紀錄：
 
 ## Review Checklist
 
