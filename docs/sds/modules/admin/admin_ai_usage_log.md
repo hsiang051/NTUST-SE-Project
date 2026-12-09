@@ -5,7 +5,7 @@
 | 日期 | 2026-12-07（Asia/Taipei） |
 | 工具 | OpenAI Codex（GPT-6 系列） |
 | 任務與基線 | [Issue #12](https://github.com/hsiang051/NTUST-SE-Project/issues/12)。由最新遠端 `main` 的 `a37c3d24bf1f5958b505e9da105f59df1d1c567c` 建立 `docs/sds-admin`。 |
-| 設計來源 | [SRS v1.0](../../../../SRS.md)、[UML v1.2](../../../uml/UML_DIAGRAMS.md)、[SDS v0.1.1](../../README.md)、遠端 main 上已合併的各模組 SDS，以及 [Browse 人工決議](../browse/browse_ai_usage_log.md)。 |
+| 設計來源 | [SRS v1.0](../../../SRS.md)、[UML v1.2](../../../uml/UML_DIAGRAMS.md)、[SDS v0.1.1](../../README.md)、遠端 main 上已合併的各模組 SDS，以及 [Browse 人工決議](../browse/browse_ai_usage_log.md)。 |
 | AI 參與 | 核對需求與各模組契約、提出四項需人工決策的事項、依答覆撰寫文件、Mermaid 和測試規劃，並執行文件驗證。 |
 | 交付 | [Admin SDS](./SDS_admin.md) ｜ [類別圖](./admin_class_diagram.mmd) ｜ [稽核循序圖](./admin_audit_sequence.mmd) |
 | 階段 | HW5 Part A。正式設計品質審查、Accept／Reject 記錄及測試執行證據屬後續 Part B。 |

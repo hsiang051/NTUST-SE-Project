@@ -5,7 +5,7 @@
 | 日期 | 2026-12-07（Asia/Taipei） |
 | 任務 | [Issue #20](https://github.com/hsiang051/NTUST-SE-Project/issues/20) |
 | 整合起點 | 遠端 `main` 的 `fe154c4b8a96a1ae552906f686a44ff1bdb20200`，分支 `docs/sds-part-a-baseline` |
-| 依據 | [SRS v1.0](../../../SRS.md)、[UML 模型](../../uml/UML_DIAGRAMS.md)、[SDS v1.0](../README.md) 及下列原始協作紀錄 |
+| 依據 | [SRS v1.0](../../SRS.md)、[UML 模型](../../uml/UML_DIAGRAMS.md)、[SDS v1.0](../README.md) 及下列原始協作紀錄 |
 | AI 工具與用途 | OpenAI Codex。讀取 Issue、需求、架構與七份模組規格，比對跨模組契約，提出選項，依人工答覆整合文件與 Mermaid，執行文件驗證。 |
 
 ## 人工決議

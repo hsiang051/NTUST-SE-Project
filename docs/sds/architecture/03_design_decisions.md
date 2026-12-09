@@ -20,7 +20,7 @@
 
 ## DD-01：採用 Nuxt 4（TypeScript）+ Supabase 全端與 BaaS 技術棧
 
-- **背景與問題**：本專案為 6～7 人課程專題團隊於有限學期內交付完整 C2C 二手書交易閉環（`SRS.md` v1.0），且 [NFR-010](../../../SRS.md#L152) 明訂採用 TypeScript、Nuxt.js 與 Supabase。團隊須於設計階段敲定版本與周邊 Library 組合（`@nuxt/ui` v4、Tailwind CSS、Zod、Pinia、Vitest、`@nuxtjs/supabase`、`sharp`）。
+- **背景與問題**：本專案為 6～7 人課程專題團隊於有限學期內交付完整 C2C 二手書交易閉環（`SRS.md` v1.0），且 [NFR-010](../../SRS.md#L152) 明訂採用 TypeScript、Nuxt.js 與 Supabase。團隊須於設計階段敲定版本與周邊 Library 組合（`@nuxt/ui` v4、Tailwind CSS、Zod、Pinia、Vitest、`@nuxtjs/supabase`、`sharp`）。
 - **決策內容**：
   1. 採用 **Nuxt 4（TypeScript）** 作為單一全端框架，搭配官方開源 `@nuxt/ui` v4（RWD 元件）、Pinia（狀態管理）、Zod（前後端共用驗證）與 Vitest（單元測試）。
   2. 採用 **Supabase** 作為後端服務平台，統一提供 PostgreSQL 15+、Supabase Auth（GoTrue）、Supabase Storage 與 `pg_cron`，透過 `@nuxtjs/supabase` v2 整合。
@@ -84,7 +84,7 @@
 ## DD-05：依 SRS 業務領域採垂直切片（Modular Monolith）並限制跨模組存取
 
 - **背景與問題**：團隊共有 6～7 名成員須平行撰寫各模組細部 SDS、實作功能與撰寫單元測試。若僅按技術層級把所有 Service、Repository 與元件混放於單一大資料夾，容易造成模組邊界模糊、上帝類別（God Class）與頻繁的 Git 合併衝突。
-- **決策內容**：將系統依 [SRS.md](../../../SRS.md) 6 大必做業務領域外加 1 個共用基礎設施，垂直切分為 7 個高內聚模組（`account`、`listing`、`browse`、`order`、`after-sales`、`admin`、`shared-infra`），每個模組對外提供公開 `Service` 或具欄位白名單的唯讀投影，**嚴格禁止跨模組直接存取對方 Repository、內部 Policy 或直接修改他模組資料表欄位**。
+- **決策內容**：將系統依 [SRS.md](../../SRS.md) 6 大必做業務領域外加 1 個共用基礎設施，垂直切分為 7 個高內聚模組（`account`、`listing`、`browse`、`order`、`after-sales`、`admin`、`shared-infra`），每個模組對外提供公開 `Service` 或具欄位白名單的唯讀投影，**嚴格禁止跨模組直接存取對方 Repository、內部 Policy 或直接修改他模組資料表欄位**。
 - **Ch.5 原則**：
   - **High Cohesion, Low Coupling（高內聚、低耦合）**：與同一業務領域相關的 Service、Policy、Repository、測試與 SDS 文件高度集中於單一目錄。
   - **Law of Demeter（最少知識原則）**：模組僅與直接相鄰的公開 `Service` 或 `shared-infra` 對話（例如 `after-sales` 提出爭議時透過 `OrderService` 驗證並切換訂單狀態，而不直接操作 `orders` 資料表內部細節）。

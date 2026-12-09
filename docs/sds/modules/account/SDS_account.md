@@ -10,7 +10,7 @@
 | 負責組員 | `Achang0611` |
 | 對應程式碼目錄 | `app/pages/auth/`, `app/pages/profile/`, `app/components/account/`, `server/api/auth/`, `server/api/users/`, `server/modules/account/`, `shared/schemas/account.schema.ts`, `tests/unit/account/` |
 | 同資料夾圖檔清單 | [account_class_diagram.mmd](./account_class_diagram.mmd)、[account_verification_sequence.mmd](./account_verification_sequence.mmd)、[account_deletion_sequence.mmd](./account_deletion_sequence.mmd) |
-| 參考文件 | [SDS 總覽](../../README.md) ｜ [系統架構總覽](../../architecture/02_architecture_overview.md)（v0.1.1） ｜ [設計決策](../../architecture/03_design_decisions.md)（`DD-04`） ｜ [程式模組組織](../../architecture/04_module_organization.md) ｜ [Shared Infra SDS](../shared-infra/SDS_shared_infra.md) ｜ [SRS.md](../../../../SRS.md)（v1.0） ｜ [UML_DIAGRAMS.md](../../../uml/UML_DIAGRAMS.md)（v1.2） |
+| 參考文件 | [SDS 總覽](../../README.md) ｜ [系統架構總覽](../../architecture/02_architecture_overview.md)（v0.1.1） ｜ [設計決策](../../architecture/03_design_decisions.md)（`DD-04`） ｜ [程式模組組織](../../architecture/04_module_organization.md) ｜ [Shared Infra SDS](../shared-infra/SDS_shared_infra.md) ｜ [SRS.md](../../../SRS.md)（v1.0） ｜ [UML_DIAGRAMS.md](../../../uml/UML_DIAGRAMS.md)（v1.2） |
 
 ---
 

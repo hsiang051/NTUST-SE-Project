@@ -10,7 +10,7 @@
 | 負責組員 | `nash-101010` |
 | 對應程式碼目錄 | `app/pages/orders/`, `app/components/after-sales/`, `server/api/disputes/`, `server/api/reviews/`, `server/modules/after-sales/`, `tests/unit/after-sales/` |
 | 同資料夾圖檔清單 | [after_sales_class_diagram.mmd](./after_sales_class_diagram.mmd)、[dispute_adjudication_sequence.mmd](./dispute_adjudication_sequence.mmd)、[review_submission_sequence.mmd](./review_submission_sequence.mmd) |
-| 參考文件 | [SDS 總覽](../../README.md) ｜ [系統架構總覽](../../architecture/02_architecture_overview.md)（v0.1.1） ｜ [設計決策](../../architecture/03_design_decisions.md) ｜ [程式模組組織](../../architecture/04_module_organization.md) ｜ [共用基礎設施 SDS](../shared-infra/SDS_shared_infra.md) ｜ [訂單模組 SDS](../order/SDS_order.md) ｜ [帳號模組 SDS](../account/SDS_account.md) ｜ [SRS.md](../../../../SRS.md)（v1.0） ｜ [UML_DIAGRAMS.md](../../../uml/UML_DIAGRAMS.md)（v1.2） |
+| 參考文件 | [SDS 總覽](../../README.md) ｜ [系統架構總覽](../../architecture/02_architecture_overview.md)（v0.1.1） ｜ [設計決策](../../architecture/03_design_decisions.md) ｜ [程式模組組織](../../architecture/04_module_organization.md) ｜ [共用基礎設施 SDS](../shared-infra/SDS_shared_infra.md) ｜ [訂單模組 SDS](../order/SDS_order.md) ｜ [帳號模組 SDS](../account/SDS_account.md) ｜ [SRS.md](../../../SRS.md)（v1.0） ｜ [UML_DIAGRAMS.md](../../../uml/UML_DIAGRAMS.md)（v1.2） |
 
 ---
 
@@ -612,7 +612,7 @@ export interface IReviewService {
 
 ### 5.4 非適用標準聲明
 
-- 醫療器材軟體安全與風險管理標準（IEC 81001-5-1、ISO 14971）依課程 HW5 規範標註為 **`N/A`**；本模組安全設計完全對齊 [SRS.md](../../../../SRS.md) 之 `NFR-002`、`NFR-005`、`NFR-006`、`NFR-007`。
+- 醫療器材軟體安全與風險管理標準（IEC 81001-5-1、ISO 14971）依課程 HW5 規範標註為 **`N/A`**；本模組安全設計完全對齊 [SRS.md](../../../SRS.md) 之 `NFR-002`、`NFR-005`、`NFR-006`、`NFR-007`。
 
 ---
 

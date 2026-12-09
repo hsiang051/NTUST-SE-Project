@@ -8,7 +8,7 @@
 | 設計基線 | `origin/main` 的 `a37c3d24bf1f5958b505e9da105f59df1d1c567c`，含 PR #13～#17 |
 | 對應程式碼目錄 | `app/pages/admin/`、`app/components/admin/`、`server/api/admin/`、`server/modules/admin/`、`shared/schemas/admin.schema.ts`、`tests/unit/admin/` |
 | 同資料夾圖檔 | [類別圖](./admin_class_diagram.mmd) ｜ [稽核循序圖](./admin_audit_sequence.mmd) |
-| 參考文件 | [SRS v1.0](../../../../SRS.md) ｜ [UML v1.2](../../../uml/UML_DIAGRAMS.md) ｜ [SDS 總覽](../../README.md) ｜ [架構總覽](../../architecture/02_architecture_overview.md) ｜ [設計決策](../../architecture/03_design_decisions.md) ｜ [程式模組組織](../../architecture/04_module_organization.md) |
+| 參考文件 | [SRS v1.0](../../../SRS.md) ｜ [UML v1.2](../../../uml/UML_DIAGRAMS.md) ｜ [SDS 總覽](../../README.md) ｜ [架構總覽](../../architecture/02_architecture_overview.md) ｜ [設計決策](../../architecture/03_design_decisions.md) ｜ [程式模組組織](../../architecture/04_module_organization.md) |
 | Part A 紀錄 | [Admin AI Usage Log](./admin_ai_usage_log.md) |
 
 ## 1. 模組範疇與負責需求（Scope & Allocated SRS Requirements）
