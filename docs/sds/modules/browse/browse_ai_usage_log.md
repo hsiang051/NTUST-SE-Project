@@ -4,7 +4,7 @@
 | :--- | :--- |
 | 日期 | 2026-12-07（Asia/Taipei） |
 | 工具 | OpenAI Codex（GPT-6 系列） |
-| 任務與基線 | [Issue #9](https://github.com/hsiang051/NTUST-SE-Project/issues/9)；本機 `docs/sds-browse` 起點為 GitHub `main` 的 `bf662c9fc88fc668505eb1c26137dba61a4d4b27`。依據 [SRS v1.0](../../../../SRS.md)、[UML v1.2](../../../uml/UML_DIAGRAMS.md)、[SDS v0.1.1](../../README.md) 與 [Account SDS](../account/SDS_account.md)。 |
+| 任務與基線 | [Issue #9](https://github.com/hsiang051/NTUST-SE-Project/issues/9)；本機 `docs/sds-browse` 起點為 GitHub `main` 的 `bf662c9fc88fc668505eb1c26137dba61a4d4b27`。依據 [SRS v1.0](../../../SRS.md)、[UML v1.2](../../../uml/UML_DIAGRAMS.md)、[SDS v0.1.1](../../README.md) 與 [Account SDS](../account/SDS_account.md)。 |
 | PR 參照 | [Shared Infra PR #13](https://github.com/hsiang051/NTUST-SE-Project/pull/13) 的 `1137fc4ed3fcfdddc1a5a8b615d093a4fccea612) 與 [Listing PR #16](https://github.com/hsiang051/NTUST-SE-Project/pull/16) 的 `c6229479c082402997f0ad639a3cee8abecab224`。分析時均未合併。 |
 | AI 用途 | 比對需求及跨模組資料來源，提出三項契約供使用者確認，再撰寫 SDS、Mermaid 及測試規劃，檢查連結、需求追溯與圖檔一致性。 |
 | AI 產出 | [Browse SDS](./SDS_browse.md) ｜ [類別圖](./browse_class_diagram.mmd) ｜ [搜尋與書籍詳情循序圖](./browse_search_sequence.mmd) |

@@ -7,7 +7,7 @@
 | 文件版本與狀態 | `v1.0`（2026-12-07，HW5 Part A 細部設計，待團隊審查） |
 | 負責組員 | `hsiang051`（[Issue #9](https://github.com/hsiang051/NTUST-SE-Project/issues/9)） |
 | 對應程式碼目錄 | `app/pages/index.vue`、`app/pages/books/`、`app/components/browse/`、`server/api/books/`、`server/modules/browse/`、`tests/unit/browse/` |
-| 參考文件 | [SDS 總覽](../../README.md) ｜ [系統架構總覽](../../architecture/02_architecture_overview.md) ｜ [程式模組組織](../../architecture/04_module_organization.md) ｜ [SRS v1.0](../../../../SRS.md) ｜ [UML v1.2](../../../uml/UML_DIAGRAMS.md) |
+| 參考文件 | [SDS 總覽](../../README.md) ｜ [系統架構總覽](../../architecture/02_architecture_overview.md) ｜ [程式模組組織](../../architecture/04_module_organization.md) ｜ [SRS v1.0](../../../SRS.md) ｜ [UML v1.2](../../../uml/UML_DIAGRAMS.md) |
 | Part A 紀錄 | [Browse AI Usage Log](./browse_ai_usage_log.md) |
 
 ## 1. 模組範疇與負責需求（Scope & Allocated SRS Requirements）

@@ -10,7 +10,7 @@
 | 負責組員 | `Achang0611` |
 | 對應程式碼目錄 | `app/layouts/`, `app/components/common/`, `app/middleware/`, `server/middleware/`, `server/utils/`, `server/modules/shared-infra/`, `shared/`, `supabase/`, `tests/unit/shared-infra/` |
 | 同資料夾圖檔清單 | [shared_infra_class_diagram.mmd](./shared_infra_class_diagram.mmd)、[image_upload_sequence.mmd](./image_upload_sequence.mmd)、[cron_expiry_sequence.mmd](./cron_expiry_sequence.mmd) |
-| 參考文件 | [SDS 總覽](../../README.md) ｜ [系統架構總覽](../../architecture/02_architecture_overview.md)（v0.1.1） ｜ [設計決策](../../architecture/03_design_decisions.md) ｜ [程式模組組織](../../architecture/04_module_organization.md) ｜ [SRS.md](../../../../SRS.md)（v1.0） ｜ [UML_DIAGRAMS.md](../../../uml/UML_DIAGRAMS.md)（v1.2） |
+| 參考文件 | [SDS 總覽](../../README.md) ｜ [系統架構總覽](../../architecture/02_architecture_overview.md)（v0.1.1） ｜ [設計決策](../../architecture/03_design_decisions.md) ｜ [程式模組組織](../../architecture/04_module_organization.md) ｜ [SRS.md](../../../SRS.md)（v1.0） ｜ [UML_DIAGRAMS.md](../../../uml/UML_DIAGRAMS.md)（v1.2） |
 
 ---
 
@@ -635,7 +635,7 @@ export interface DeadlineClock {
 
 ### 5.5 非適用標準聲明
 
-- 醫療器材網路安全與風險標準（IEC 81001-5-1、ISO 14971）依課程 HW5 規範標註為 **`N/A`**；本模組資安設計完全對齊 [SRS.md](../../../../SRS.md) 之 `NFR-004`～`NFR-009`。
+- 醫療器材網路安全與風險標準（IEC 81001-5-1、ISO 14971）依課程 HW5 規範標註為 **`N/A`**；本模組資安設計完全對齊 [SRS.md](../../../SRS.md) 之 `NFR-004`～`NFR-009`。
 
 ---
 

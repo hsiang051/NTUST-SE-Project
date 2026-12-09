@@ -9,7 +9,7 @@
 | 負責組員 | `@hsiang051`（Issue #8 指派） |
 | 對應程式碼目錄 | `app/pages/listings/`, `app/components/listing/`, `server/api/books/`, `server/api/listings/`, `server/modules/listing/`, `tests/unit/listing/` |
 | 同資料夾圖檔規範 | 本模組之 `.mmd` 檔一律存放於本資料夾（例如 `./listing_class_diagram.mmd`、`./listing_publish_sequence.mmd`） |
-| 參考文件 | [SDS 總覽](../../README.md) ｜ [系統架構總覽](../../architecture/02_architecture_overview.md) ｜ [設計決策](../../architecture/03_design_decisions.md) ｜ [程式模組組織](../../architecture/04_module_organization.md) ｜ [SRS.md](../../../../SRS.md)（v1.0） ｜ [UML_DIAGRAMS.md](../../../uml/UML_DIAGRAMS.md)（v1.2） |
+| 參考文件 | [SDS 總覽](../../README.md) ｜ [系統架構總覽](../../architecture/02_architecture_overview.md) ｜ [設計決策](../../architecture/03_design_decisions.md) ｜ [程式模組組織](../../architecture/04_module_organization.md) ｜ [SRS.md](../../../SRS.md)（v1.0） ｜ [UML_DIAGRAMS.md](../../../uml/UML_DIAGRAMS.md)（v1.2） |
 
 ---
 
