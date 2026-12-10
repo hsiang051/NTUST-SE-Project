@@ -49,7 +49,7 @@
 | **本模組（`order`）** | `public.orders`、`public.shipments`、下單與履約原子 RPC | 僅由 `OrderService`／`SupabaseOrderRepository` 管理寫入；外部模組不得直接修改 `orders` 或 `shipments` |
 | **`listing`** | 下單 RPC 內聯動 `listings.status`（`ACTIVE → LOCKED`、`LOCKED → SOLD / INACTIVE`） | `order` 不依賴 `ListingRepository`；取消轉 `INACTIVE` 後由 `listing` 模組提供賣家手動重上架（`FR-005`） |
 | **`after-sales`** | 公開 `OrderService.getOrderContextForAfterSales()` 與狀態機邊界 | `after-sales` 透過公開介面與專屬爭議／裁決 RPC 串接 `PENDING_CONFIRMATION → DISPUTED → CANCELLED / COMPLETED` |
-| **`admin`** | 公開 `OrderService.listOrdersForAdmin()` 與 `getOrderDetailForAdmin()` 查閱方法 | 僅供後台檢視訂單與強制留存稽核日誌（`RECIPIENT_PII_VIEW`），不提供任何跳過流程或改狀態方法（`FR-022`） |
+| **`admin`** | 公開 `listOrdersForAdmin()`、`getOrderDetailForAdmin()` 與 `getRecipientPiiForAdmin()` | 一般詳情固定遮罩，顯式收件個資查閱須留存稽核（`RECIPIENT_PII_VIEW`），不提供任何跳過流程或改狀態方法（`FR-022`） |
 | **`account`** | 公開 `OrderService.hasOpenOrdersForUser()` | 供刪帳前置檢核（`FR-024`）判斷是否存在未結束訂單（`PENDING_SHIPMENT`、`SHIPPING`、`PENDING_CONFIRMATION`、`DISPUTED`） |
 | **`shared-infra`** | `ServerGuards`、`SupabaseClientProvider`、`DeadlineClock`、`AuditLogService`、`pg_cron` `process_expired_orders()` | 統一使用 `isBeforeDeadline`、`AppError` 與雙 Client 分流；`pg_cron` 每 30 秒原子結轉 `ship_deadline <= NOW()` 與 `confirm_deadline <= NOW()` |
 
@@ -177,26 +177,28 @@ classDiagram
     class OrderRepository {
         <<interface>>
         +createOrderAtomic(params) OrderDetailDto
-        +shipOrderAtomic(params) OrderDetailDto
-        +markPickedUpAtomic(params) OrderDetailDto
+        +shipOrderAtomic(actor, params) FulfilledOrderDetail
+        +markPickedUpAtomic(actor, orderId) FulfilledOrderDetail
         +confirmReceiptAtomic(params) OrderDetailDto
         +cancelOrderAtomic(params) OrderDetailDto
         +findOrderById(client, orderId) OrderRow
         +findOrdersByParticipant(client, userId, query) OrderSummaryDto[]
-        +findOrderForPrivilegedRead(orderId) OrderRow
+        +findMaskedOrderForAdmin(actor, orderId) MaskedOrderDetail
+        +findRecipientPiiForAdmin(actor, orderId) RecipientPiiDto
         +hasOpenOrdersForUser(userId) Boolean
     }
 
     class SupabaseOrderRepository {
         -SupabaseClientProvider clientProvider
         +createOrderAtomic(params) OrderDetailDto
-        +shipOrderAtomic(params) OrderDetailDto
-        +markPickedUpAtomic(params) OrderDetailDto
+        +shipOrderAtomic(actor, params) FulfilledOrderDetail
+        +markPickedUpAtomic(actor, orderId) FulfilledOrderDetail
         +confirmReceiptAtomic(params) OrderDetailDto
         +cancelOrderAtomic(params) OrderDetailDto
         +findOrderById(client, orderId) OrderRow
         +findOrdersByParticipant(client, userId, query) OrderSummaryDto[]
-        +findOrderForPrivilegedRead(orderId) OrderRow
+        +findMaskedOrderForAdmin(actor, orderId) MaskedOrderDetail
+        +findRecipientPiiForAdmin(actor, orderId) RecipientPiiDto
         +hasOpenOrdersForUser(userId) Boolean
     }
 
@@ -209,11 +211,13 @@ classDiagram
         +createOrder(actor, input) OrderDetailDto
         +getOrderDetail(actor, event, orderId) OrderDetailDto
         +listMyOrders(actor, event, query) OrderSummaryDto[]
-        +markShipped(actor, orderId, input, receivedAt) OrderDetailDto
-        +markPickedUp(actor, orderId) OrderDetailDto
+        +markShipped(actor, orderId, input, receivedAt) FulfilledOrderDetail
+        +markPickedUp(actor, orderId) FulfilledOrderDetail
         +confirmReceipt(actor, orderId, receivedAt) OrderDetailDto
         +cancelOrder(actor, orderId, input, receivedAt) OrderDetailDto
-        +getOrderDetailForAdmin(adminActor, orderId, includePii, note) AdminOrderDetailDto
+        +getOrderDetailForAdmin(adminActor, orderId) MaskedOrderDetail
+        +getRecipientPiiForAdmin(adminActor, orderId, verifiedContext) RecipientPiiDto
+        +listOrdersForAdmin(actor, page) Page~AdminOrderSummary~
         +getOrderContextForAfterSales(orderId) OrderAfterSalesContext
         +hasOpenOrdersForUser(userId) Boolean
     }
@@ -346,6 +350,7 @@ sequenceDiagram
     participant Svc as OrderService
     participant SM as OrderStateMachine
     participant Clock as DeadlineClock
+    participant Repo as SupabaseOrderRepository
     participant PG as PostgreSQL (Order Atomic RPCs)
 
     alt 分支 A：待出貨期間主動取消（FR-016, BR-013）
@@ -372,18 +377,35 @@ sequenceDiagram
         API->>Svc: markShipped(sellerActor, orderId, input, receivedAt)
         Svc->>SM: assertTransition(PENDING_SHIPMENT, SHIP)
         Svc->>Clock: isBeforeDeadline(receivedAt, order.shipDeadline) -> true
-        Svc->>PG: RPC ship_order_atomic(orderId, sellerId, method, tracking, receivedAt)
-        PG->>PG: INSERT shipments (status='SHIPPED', shipped_at=NOW()) & orders.status='SHIPPING'
-        PG-->>API: 200 OK (訂單轉運送中)
+        Svc->>Repo: shipOrderAtomic(actor, params)
+        Repo->>PG: ship_order_atomic(orderId, sellerId, method, tracking, receivedAt)
+        PG->>PG: 寫入 SHIPPED 物流及 SHIPPING 訂單，RETURNING 取得異動列
+        PG-->>Repo: order_fulfillment_result（同交易訂單與物流欄位）
+        Repo->>Repo: 映射 shipment，依賣家及新狀態套用個資投影
+        Repo-->>Svc: FulfilledOrderDetail
+        Svc-->>API: OrderDetailDto
+        API-->>Seller: 200 OK（含物流明細）
 
         Buyer->>API: POST /api/orders/:id/pickup (手動點選已取貨 FR-014)
         API->>Svc: markPickedUp(buyerActor, orderId)
         Svc->>SM: assertTransition(SHIPPING, PICKUP)
-        Svc->>PG: RPC mark_order_picked_up_atomic(orderId, buyerId)
+        Svc->>Repo: markPickedUpAtomic(actor, orderId)
+        Repo->>PG: mark_order_picked_up_atomic(orderId, buyerId)
         PG->>PG: 讀取現行 system_settings.confirm_deadline_hours (BR-012)
-        PG->>PG: UPDATE shipments (status='DELIVERED', picked_up_at=stage_started_at)
-        PG->>PG: UPDATE orders (status='PENDING_CONFIRMATION', 寫入 confirm_deadline)
-        PG-->>API: 200 OK (待確認收貨，啟動確認計時)
+        PG->>PG: UPDATE shipments 為 DELIVERED 並 RETURNING 物流列
+        alt 無 SHIPPED 物流列可更新
+            PG-->>Repo: INTERNAL_ERROR，整筆回滾
+            Repo-->>Svc: AppError
+            Svc-->>API: 500 INTERNAL_ERROR
+            API-->>Buyer: 500
+        else 取得本次更新的物流列
+            PG->>PG: UPDATE orders 為 PENDING_CONFIRMATION 並 RETURNING 訂單列
+            PG-->>Repo: order_fulfillment_result（含本次 picked_up_at）
+            Repo->>Repo: 映射 shipment，依買家及新狀態套用個資投影
+            Repo-->>Svc: FulfilledOrderDetail
+            Svc-->>API: OrderDetailDto
+            API-->>Buyer: 200 OK（含物流明細）
+        end
 
         Buyer->>API: POST /api/orders/:id/confirm (確認期限內點選確認收貨 FR-015)
         API->>Svc: confirmReceipt(buyerActor, orderId, receivedAt)
@@ -413,7 +435,8 @@ API 入口擷取一次伺服器接收時間 `receivedAt`，用同一時點比較
 2. **買家手動點選「已取貨」（`FR-014`, `BR-004`, `BR-012`）**：
    - 僅該筆訂單買家可呼叫 `POST /api/orders/:id/pickup`。
    - 檢核 `OrderStateMachine.assertTransition(status, 'PICKUP')`（僅 `SHIPPING` 合法）。
-   - 原子 RPC 讀取當下 `system_settings.confirm_deadline_hours`（預設 `72`），更新 `shipments.status = 'DELIVERED'`、`shipments.picked_up_at = stage_started_at`，並將訂單轉為 `'PENDING_CONFIRMATION'` 且寫入 `confirm_deadline = picked_up_at + make_interval(hours => v_confirm_hours)`。
+   - 原子 RPC 讀取當下 `system_settings.confirm_deadline_hours`（預設 `72`），更新 `shipments.status = 'DELIVERED'`、`shipments.picked_up_at = stage_started_at`，並將訂單轉為 `'PENDING_CONFIRMATION'` 且寫入 `confirm_deadline = picked_up_at + make_interval(hours => v_confirm_hours)`。找不到可更新的 `SHIPPED` 物流列時，以 `500 INTERNAL_ERROR` 回滾整筆交易。
+   - 出貨與取貨皆由兩次異動的 `RETURNING` 取得訂單與物流，回傳 §6.2 的明列欄位。Repository 映射完整 `shipment`，依操作人與異動後狀態套用 §3.4 個資投影。有權時僅補讀受限收件欄位，物流資料來自此次 RPC。
 3. **買家確認收貨與逾期自動完成（`FR-015`, `BR-004`, `BR-005`, `BR-012`）**：
    - 僅買家可呼叫 `POST /api/orders/:id/confirm`。
    - 檢核 `PENDING_CONFIRMATION` 且 `receivedAt < confirmDeadline`（滿期限即拒回 `422 DEADLINE_EXPIRED`）。
@@ -456,10 +479,9 @@ API 入口擷取一次伺服器接收時間 `receivedAt`，用同一時點比較
    ])
 
    export function canViewRecipientPii(
-     viewerRole: 'BUYER' | 'SELLER' | 'ADMIN' | 'OTHER',
+     viewerRole: 'BUYER' | 'SELLER' | 'OTHER',
      viewerId: string,
      order: Pick<OrderRow, 'buyerId' | 'sellerId' | 'status'>,
-     adminExplicitPiiRequest = false,
    ): boolean {
      if (viewerRole === 'BUYER' && viewerId === order.buyerId) {
        return true
@@ -467,16 +489,15 @@ API 入口擷取一次伺服器接收時間 `receivedAt`，用同一時點比較
      if (viewerRole === 'SELLER' && viewerId === order.sellerId) {
        return SELLER_PII_VISIBLE_STATUSES.has(order.status)
      }
-     if (viewerRole === 'ADMIN') {
-       return adminExplicitPiiRequest
-     }
      return false
    }
    ```
 2. **讀取分流執行流程**：
    - 列表查詢（`GET /api/orders`）與買賣家單筆詳情（`GET /api/orders/:id`）先以 `User Client`（受 RLS 約束）讀取訂單基本欄位、書目／書況快照與物流紀錄；因資料庫對 `authenticated` 角色已執行欄層 `REVOKE SELECT` 封鎖收件欄位，一般查詢絕不會意外帶出收件個資。
    - 僅當 `OrderPolicy.canViewRecipientPii(...) === true`（例如買家本人，或該筆賣家且狀態在 `PENDING_SHIPMENT` / `SHIPPING` / `PENDING_CONFIRMATION`）時，始由 `OrderRepository.findRecipientPiiByOrderId(orderId)` 透過 `Service Role Client` 在同一查詢中再套用買／賣家 ID 與賣家可見狀態的條件，補充載入收件欄位並組裝 `recipientPii`；其餘情況一律回傳 `recipientPii: null` 與 `isRecipientPiiMasked: true`。
-   - 管理員透過 `admin` 模組顯式查閱收件個資時，必須呼叫 `OrderService.getOrderDetailForAdmin(adminActor, orderId, true, note)`，系統先寫入 `AuditLogService.record({ actionType: 'RECIPIENT_PII_VIEW', targetEntity: 'ORDER', targetId: orderId, ... })` 後始得回傳完整個資（`NFR-006`, `NFR-009`）。
+   - 後台普通詳情由 `getOrderDetailForAdmin(adminActor, orderId)` 使用 User Client 與 ADMIN RLS，只投影 §6.1 授權的訂單欄位及物流欄位，固定附上 `recipientPii: null`、`isRecipientPiiMasked: true`。不執行敏感查詢或顯式查閱稽核。
+   - Admin 的顯式查閱流程驗證輸入並組成伺服器內部的 `VerifiedRecipientPiiContext`（見 [Admin §3.3](../admin/SDS_admin.md)），再委派 `getRecipientPiiForAdmin`。Order 核對情境的訂單 ID 與目標相同，並在敏感資料查詢中以伺服器取得的 `actor.userId` 重驗 `role = 'ADMIN' AND is_active AND deleted_at IS NULL`。無權、訂單不存在或情境不符均不交付資料。
+   - 讀取成功後，Order 依情境產生固定稽核備註 `ORDER` 或 `DISPUTE:<disputeId>`，等待 `AuditLogService.record` 寫入一筆 `RECIPIENT_PII_VIEW`（`ORDER`／目標訂單 ID、前後狀態為 `null`）。只有稽核成功才交付 `RecipientPiiDto`。稽核失敗回 `500 INTERNAL_ERROR`，回應和日誌不含收件資料（`NFR-006`, `NFR-009`）。
 
 ---
 
@@ -489,12 +510,12 @@ API 入口擷取一次伺服器接收時間 `receivedAt`，用同一時點比較
 | **`POST`** | `/api/orders` | `requireVerifiedUser` | `CreateOrderSchema`（Body） | **`201 Created`**：`OrderDetailDto`<br>**錯誤**：`400`, `401`, `403`（未驗證/停用/自購）, `404`, `409`（`LISTING_ALREADY_ORDERED` / `INVALID_STATE_TRANSITION`） | `FR-012`, `BR-002`, `BR-012`, `NFR-003`, `NFR-008` |
 | **`GET`** | `/api/orders` | `requireAuth` | `ListOrdersQuerySchema`（Query: `role`, `status`, `page`, `pageSize`） | **`200 OK`**：`{ items: OrderSummaryDto[], total: number }`<br>**錯誤**：`400`, `401`, `403` | `FR-012`～`FR-016`, `NFR-009` |
 | **`GET`** | `/api/orders/:id` | `requireAuth`（限該筆買家或賣家） | `OrderIdParamSchema`（UUID） | **`200 OK`**：`OrderDetailDto`（依 `BR-011` 動態遮罩 `recipientPii`）<br>**錯誤**：`400`, `401`, `403`, `404` | `FR-012`～`FR-016`, `BR-011`, `NFR-009` |
-| **`POST`** | `/api/orders/:id/ship` | `requireAuth`（限該筆賣家） | `OrderIdParamSchema` + `ShipOrderSchema` | **`200 OK`**：`OrderDetailDto`<br>**錯誤**：`400`, `401`, `403`, `404`, `409`（狀態不符）, `422`（`DEADLINE_EXPIRED`） | `FR-013`, `BR-003`, `NFR-002` |
-| **`POST`** | `/api/orders/:id/pickup` | `requireAuth`（限該筆買家） | `OrderIdParamSchema` | **`200 OK`**：`OrderDetailDto`<br>**錯誤**：`400`, `401`, `403`, `404`, `409`（狀態不符） | `FR-014`, `BR-004`, `BR-012`, `NFR-002` |
+| **`POST`** | `/api/orders/:id/ship` | `requireAuth`（限該筆賣家） | `OrderIdParamSchema` + `ShipOrderSchema` | **`200 OK`**：`OrderDetailDto`（含完整 `shipment`）<br>**錯誤**：`400`, `401`, `403`, `404`, `409`（狀態不符）, `422`（`DEADLINE_EXPIRED`）, `500` | `FR-013`, `BR-003`, `NFR-002` |
+| **`POST`** | `/api/orders/:id/pickup` | `requireAuth`（限該筆買家） | `OrderIdParamSchema` | **`200 OK`**：`OrderDetailDto`（含完整 `shipment`）<br>**錯誤**：`400`, `401`, `403`, `404`, `409`（狀態不符）, `500` | `FR-014`, `BR-004`, `BR-012`, `NFR-002` |
 | **`POST`** | `/api/orders/:id/confirm` | `requireAuth`（限該筆買家） | `OrderIdParamSchema` | **`200 OK`**：`OrderDetailDto`（賣家側遮罩收件個資）<br>**錯誤**：`400`, `401`, `403`, `404`, `409`（狀態不符）, `422`（`DEADLINE_EXPIRED`） | `FR-015`, `BR-004`, `BR-005`, `BR-011`, `NFR-002` |
 | **`POST`** | `/api/orders/:id/cancel` | `requireAuth`（限該筆買家或賣家） | `OrderIdParamSchema` + `CancelOrderSchema` | **`200 OK`**：`OrderDetailDto`（刊登轉 `INACTIVE`，賣家側遮罩收件個資）<br>**錯誤**：`400`, `401`, `403`, `404`, `409`（狀態不符）, `422`（`DEADLINE_EXPIRED`） | `FR-016`, `BR-003`, `BR-011`, `BR-013`, `NFR-002` |
 
-> **管理後台端點分工註記**：管理員查閱所有訂單及顯式觸發查閱收件個資（必記 `RECIPIENT_PII_VIEW`）之 HTTP 端點掛載於 `server/api/admin/orders/`（由 `admin` 模組套用 `requireAdmin` 後委派 `OrderService.getOrderDetailForAdmin()`），本模組亦不提供任何直接變更訂單狀態之後台端點（`FR-022`, `NFR-002`）。
+> **管理後台端點分工註記**：管理員查閱所有訂單及顯式觸發查閱收件個資（必記 `RECIPIENT_PII_VIEW`）之 HTTP 端點掛載於 `server/api/admin/orders/`（由 `admin` 模組套用 `requireAdmin` 後分別委派 `getOrderDetailForAdmin` 與 `getRecipientPiiForAdmin`），本模組亦不提供任何直接變更訂單狀態之後台端點（`FR-022`, `NFR-002`）。
 
 ### 4.2 Zod 輸入驗證 Schema 契約（`shared/schemas/order.schema.ts`）
 
@@ -639,6 +660,18 @@ export interface OrderDetailDto {
   reviewDeadline: string | null
 }
 
+export type FulfilledOrderDetail = OrderDetailDto & { shipment: ShipmentDto }
+
+export type MaskedOrderDetail = Omit<OrderDetailDto, 'recipientPii' | 'isRecipientPiiMasked'> & {
+  recipientPii: null
+  isRecipientPiiMasked: true
+}
+
+// 僅由 Admin 依已通過檢核的伺服器資料組成，不用作 HTTP 請求型別。
+export type VerifiedRecipientPiiContext =
+  | { context: 'ORDER'; orderId: string }
+  | { context: 'DISPUTE'; orderId: string; disputeId: string }
+
 // 供 after-sales 與 account 模組呼叫的最小唯讀上下文
 export interface OrderAfterSalesContext {
   orderId: string
@@ -664,8 +697,8 @@ export interface IOrderService {
     orderId: string,
     input: z.infer<typeof ShipOrderSchema>,
     receivedAt: Date,
-  ): Promise<OrderDetailDto>
-  markPickedUp(actor: AuthContext, orderId: string): Promise<OrderDetailDto>
+  ): Promise<FulfilledOrderDetail>
+  markPickedUp(actor: AuthContext, orderId: string): Promise<FulfilledOrderDetail>
   confirmReceipt(actor: AuthContext, orderId: string, receivedAt: Date): Promise<OrderDetailDto>
   cancelOrder(
     actor: AuthContext,
@@ -675,18 +708,36 @@ export interface IOrderService {
   ): Promise<OrderDetailDto>
   // 跨模組公開方法
   listOrdersForAdmin(actor: AuthContext, page: PageQuery): Promise<Page<AdminOrderSummary>>
-  getOrderDetailForAdmin(
+  getOrderDetailForAdmin(adminActor: AuthContext, orderId: string): Promise<MaskedOrderDetail>
+  getRecipientPiiForAdmin(
     adminActor: AuthContext,
     orderId: string,
-    includeRecipientPii: boolean,
-    auditNote?: string | null,
-  ): Promise<OrderDetailDto>
+    context: VerifiedRecipientPiiContext,
+  ): Promise<RecipientPiiDto>
   getOrderContextForAfterSales(orderId: string): Promise<OrderAfterSalesContext | null>
   hasOpenOrdersForUser(userId: string): Promise<boolean>
 }
 ```
 
 管理員列表由 User Client 及既有 ADMIN RLS 讀取，沿用 [Admin §4.2](../admin/SDS_admin.md#42-adminservice-公開方法與回應型別) 的 `AdminOrderSummary`。普通詳情沿用安全欄位投影，顯式查閱依 §3.4。用於判斷交易身分的查詢上下文限伺服器使用。
+
+#### Order Repository 履約與後台讀取介面
+
+```ts
+interface OrderRepository {
+  shipOrderAtomic(actor: AuthContext, params: {
+    orderId: string
+    shippingMethod: string
+    trackingNumber: string
+    receivedAt: Date
+  }): Promise<FulfilledOrderDetail>
+  markPickedUpAtomic(actor: AuthContext, orderId: string): Promise<FulfilledOrderDetail>
+  findMaskedOrderForAdmin(actor: AuthContext, orderId: string): Promise<MaskedOrderDetail | null>
+  findRecipientPiiForAdmin(actor: AuthContext, orderId: string): Promise<RecipientPiiDto>
+}
+```
+
+查詢 Adapter 使用當次請求的 Client。顯式查閱查詢重驗目前管理員，無權時拋出共用 `403`，管理員有權但查無訂單時拋出 `404 NOT_FOUND`。UUID 參數中的賣家／買家 ID 來自 `actor.userId`。兩支履約 RPC 以相同的 snake_case 欄位契約回傳單筆 `order_fulfillment_result`，見 §6.2。Repository 依欄名映射訂單欄位及 7 項快照，組裝 `shipment` 的 `id`、`orderId`、`shippingMethod`、`trackingNumber`、`status`、`shippedAt`、`pickedUpAt`。RPC 失敗，或結果缺少物流欄位、物流與訂單不匹配、取貨結果缺 `picked_up_at`，均不得組裝成功 DTO；結果契約異常回 `500 INTERNAL_ERROR`。
 
 ### 4.4 錯誤碼與訊息清單（對齊 `SDS_shared_infra.md` 註冊表）
 
@@ -700,6 +751,7 @@ export interface IOrderService {
 | `NOT_FOUND` | `404` | 指定之刊登 ID 或訂單 ID 不存在 | `找不到指定的刊登或訂單` |
 | `LISTING_ALREADY_ORDERED` | `409` | 並發下單競爭失敗或刊登處於 `LOCKED`／`SOLD`（`FR-012`, `BR-002`, `NFR-003`） | **`此刊登已被下單，無法購買`** |
 | `INVALID_STATE_TRANSITION` | `409` | 違反 `OrderStateMachine` 6 狀態轉移表（`NFR-002`）或下單對象刊登為 `INACTIVE` | `目前訂單或刊登狀態不允許執行此操作` |
+| `INTERNAL_ERROR` | `500` | 履約物流缺失／結果不完整或後台顯式查閱稽核失敗 | 共用錯誤訊息，無收件欄位 |
 | `DEADLINE_EXPIRED` | `422` | `receivedAt >= deadline`（滿出貨／確認期限拒絕操作，`BR-003`, `BR-004`, `BR-012`） | `已超過操作期限，無法執行此操作` |
 
 ---
@@ -712,7 +764,7 @@ export interface IOrderService {
 | :--- | :--- | :---: | :--- |
 | **買賣雙方查詢訂單列表與非個資基本欄位** | `User Client`（`getUserClient(event)`） | **是** | 帶入使用者 JWT，由 `orders_participant_select` RLS 確保僅能讀取 `buyer_id = auth.uid()` 或 `seller_id = auth.uid()`；同時透過欄層 `REVOKE SELECT` 使 `User Client` 無法直接讀出收件個資欄位 |
 | **寫入型原子交易 RPC**（下單、出貨、取貨、確認、取消） | `Service Role Client`（`getServiceRoleClient()`） | 否（繞過 RLS） | 呼叫前強制通過 Nitro `ServerGuards`；顯式傳入已驗證之 `actorId` 至 RPC 內部複驗買／賣家身分、前置狀態與 `p_received_at < deadline`；且所有 RPC 對 `PUBLIC, anon, authenticated` 撤銷執行權 |
-| **受 Policy 核准之收件個資讀取／管理員查閱／跨模組唯讀** | `Service Role Client`（`getServiceRoleClient()`） | 否（繞過 RLS） | 嚴格受限於：(1) `OrderPolicy.canViewRecipientPii` 回傳 `true`；(2) 管理員通過 `requireAdmin` 且同步呼叫 `AuditLogService.record('RECIPIENT_PII_VIEW')`；(3) `after-sales`／`account` 僅取得最小上下文欄位（不含個資） |
+| **受 Policy 核准之收件個資讀取／管理員查閱／跨模組唯讀** | `Service Role Client`（`getServiceRoleClient()`） | 否（繞過 RLS） | 嚴格受限於：(1) `OrderPolicy.canViewRecipientPii` 回傳 `true`；(2) 顯式查閱通過 `requireAdmin`、目標情境及查詢內角色重驗，且同步呼叫 `AuditLogService.record('RECIPIENT_PII_VIEW')`；(3) `after-sales`／`account` 僅取得最小上下文欄位（不含個資） |
 
 ### 5.2 角色權限隔離與操作守衛矩陣
 
@@ -723,7 +775,7 @@ export interface IOrderService {
 | **標記出貨** | `requireAuth` | `actorId === order.sellerId` | 買家、第三人、管理員（`FR-022` 禁代操作） |
 | **標記已取貨／確認收貨** | `requireAuth` | `actorId === order.buyerId` | 賣家、第三人、管理員 |
 | **主動取消（待出貨期間）** | `requireAuth` | `actorId === order.buyerId \|\| actorId === order.sellerId` | 進入 `SHIPPING` 後的任何角色、第三人、管理員 |
-| **後台查閱訂單／個資** | `requireAdmin` | 強制同步寫入 `audit_logs`（`RECIPIENT_PII_VIEW`） | 一般會員；管理員亦不得呼叫任何狀態變更 API |
+| **後台查閱訂單／個資** | `requireAdmin` | 普通詳情只讀安全欄位；顯式查閱核對情境及目前管理員權限，並同步寫入 `RECIPIENT_PII_VIEW` | 一般會員；管理員亦不得呼叫任何狀態變更 API |
 
 ### 5.3 收件個資最小化與動態遮罩矩陣（`BR-011`, `NFR-008`, `NFR-009`）
 
@@ -1033,6 +1085,39 @@ BEGIN
 END;
 $$;
 
+-- 出貨／取貨共用的具名結果，欄位與順序明列，排除收件個資。
+CREATE TYPE public.order_fulfillment_result AS (
+  id uuid,
+  listing_id uuid,
+  buyer_id uuid,
+  seller_id uuid,
+  closing_price integer,
+  snapshot_book_title text,
+  snapshot_book_author text,
+  snapshot_book_isbn text,
+  snapshot_book_publisher text,
+  snapshot_book_edition text,
+  snapshot_book_category text,
+  snapshot_book_cover_url text,
+  snapshot_condition text,
+  status text,
+  delivery_type text,
+  cancelled_by uuid,
+  cancel_reason text,
+  created_at timestamptz,
+  updated_at timestamptz,
+  ship_deadline timestamptz,
+  confirm_deadline timestamptz,
+  review_deadline timestamptz,
+  shipment_id uuid,
+  shipment_order_id uuid,
+  shipping_method text,
+  tracking_number text,
+  shipment_status text,
+  shipped_at timestamptz,
+  picked_up_at timestamptz
+);
+
 -- 2. 賣家標記出貨（FR-013, BR-003）
 CREATE OR REPLACE FUNCTION public.ship_order_atomic(
   p_order_id uuid,
@@ -1041,13 +1126,14 @@ CREATE OR REPLACE FUNCTION public.ship_order_atomic(
   p_tracking_number text,
   p_received_at timestamptz
 )
-RETURNS public.orders
+RETURNS public.order_fulfillment_result
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = ''
 AS $$
 DECLARE
   v_order public.orders;
+  v_shipment public.shipments;
 BEGIN
   PERFORM 1 FROM public.users WHERE id = p_seller_id AND is_active AND deleted_at IS NULL FOR SHARE;
   IF NOT FOUND THEN
@@ -1069,7 +1155,8 @@ BEGIN
   END IF;
 
   INSERT INTO public.shipments (order_id, shipping_method, tracking_number, status, shipped_at)
-  VALUES (v_order.id, btrim(p_shipping_method), btrim(p_tracking_number), 'SHIPPED', NOW());
+  VALUES (v_order.id, btrim(p_shipping_method), btrim(p_tracking_number), 'SHIPPED', NOW())
+  RETURNING * INTO v_shipment;
 
   UPDATE public.orders
      SET status = 'SHIPPING',
@@ -1077,7 +1164,16 @@ BEGIN
    WHERE id = v_order.id
   RETURNING * INTO v_order;
 
-  RETURN v_order;
+  RETURN ROW(
+    v_order.id, v_order.listing_id, v_order.buyer_id, v_order.seller_id, v_order.closing_price,
+    v_order.snapshot_book_title, v_order.snapshot_book_author, v_order.snapshot_book_isbn,
+    v_order.snapshot_book_publisher, v_order.snapshot_book_edition, v_order.snapshot_book_category,
+    v_order.snapshot_book_cover_url, v_order.snapshot_condition, v_order.status, v_order.delivery_type,
+    v_order.cancelled_by, v_order.cancel_reason, v_order.created_at, v_order.updated_at,
+    v_order.ship_deadline, v_order.confirm_deadline, v_order.review_deadline,
+    v_shipment.id, v_shipment.order_id, v_shipment.shipping_method, v_shipment.tracking_number,
+    v_shipment.status, v_shipment.shipped_at, v_shipment.picked_up_at
+  )::public.order_fulfillment_result;
 END;
 $$;
 
@@ -1086,13 +1182,14 @@ CREATE OR REPLACE FUNCTION public.mark_order_picked_up_atomic(
   p_order_id uuid,
   p_buyer_id uuid
 )
-RETURNS public.orders
+RETURNS public.order_fulfillment_result
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = ''
 AS $$
 DECLARE
   v_order public.orders;
+  v_shipment public.shipments;
   v_confirm_hours integer;
   v_stage_started_at timestamptz;
 BEGIN
@@ -1121,7 +1218,11 @@ BEGIN
   UPDATE public.shipments
      SET status = 'DELIVERED',
          picked_up_at = v_stage_started_at
-   WHERE order_id = v_order.id;
+   WHERE order_id = v_order.id AND status = 'SHIPPED'
+  RETURNING * INTO v_shipment;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'INTERNAL_ERROR:SHIPPED_SHIPMENT_MISSING';
+  END IF;
 
   UPDATE public.orders
      SET status = 'PENDING_CONFIRMATION',
@@ -1130,7 +1231,16 @@ BEGIN
    WHERE id = v_order.id
   RETURNING * INTO v_order;
 
-  RETURN v_order;
+  RETURN ROW(
+    v_order.id, v_order.listing_id, v_order.buyer_id, v_order.seller_id, v_order.closing_price,
+    v_order.snapshot_book_title, v_order.snapshot_book_author, v_order.snapshot_book_isbn,
+    v_order.snapshot_book_publisher, v_order.snapshot_book_edition, v_order.snapshot_book_category,
+    v_order.snapshot_book_cover_url, v_order.snapshot_condition, v_order.status, v_order.delivery_type,
+    v_order.cancelled_by, v_order.cancel_reason, v_order.created_at, v_order.updated_at,
+    v_order.ship_deadline, v_order.confirm_deadline, v_order.review_deadline,
+    v_shipment.id, v_shipment.order_id, v_shipment.shipping_method, v_shipment.tracking_number,
+    v_shipment.status, v_shipment.shipped_at, v_shipment.picked_up_at
+  )::public.order_fulfillment_result;
 END;
 $$;
 
@@ -1272,8 +1382,8 @@ GRANT EXECUTE ON FUNCTION public.cancel_order_atomic(uuid, uuid, timestamptz, te
 | 需求編號 | 負責元件／介面／SQL | 驗證方式／備註 |
 | :--- | :--- | :--- |
 | **`FR-012`** | `POST /api/orders`, `requireVerifiedUser`, `CreateOrderSchema`, `OrderService.createOrder`, `public.create_order_atomic` | 驗證 7 項書目快照、書況／成交價凍結、非自購檢查與立即鎖定刊登（`UT-ORD-01`, `UT-ORD-06`～`UT-ORD-08`） |
-| **`FR-013`** | `POST /api/orders/:id/ship`, `ShipOrderSchema`, `OrderService.markShipped`, `public.ship_order_atomic`, `public.shipments` | 驗證物流方式 1～50 字、單號 1～100 `[A-Za-z0-9-]` 與訂單／物流狀態聯動（`UT-ORD-09`, `UT-ORD-10`） |
-| **`FR-014`** | `POST /api/orders/:id/pickup`, `OrderService.markPickedUp`, `public.mark_order_picked_up_atomic` | 驗證買家手動取貨更新 `DELIVERED`、`PENDING_CONFIRMATION` 與快照 `confirm_deadline`（`UT-ORD-11`） |
+| **`FR-013`** | `POST /api/orders/:id/ship`, `ShipOrderSchema`, `OrderService.markShipped`, `public.ship_order_atomic`, `public.shipments` | 驗證物流方式 1～50 字、單號 1～100 `[A-Za-z0-9-]` 與訂單／物流狀態聯動（`UT-ORD-09`, `UT-ORD-10`, `UT-ORD-19`, `INT-ORD-01`） |
+| **`FR-014`** | `POST /api/orders/:id/pickup`, `OrderService.markPickedUp`, `public.mark_order_picked_up_atomic` | 驗證買家手動取貨更新 `DELIVERED`、`PENDING_CONFIRMATION` 與快照 `confirm_deadline`（`UT-ORD-11`, `UT-ORD-19`, `INT-ORD-01`） |
 | **`FR-015`** | `POST /api/orders/:id/confirm`, `OrderService.confirmReceipt`, `public.confirm_order_receipt_atomic`, `shared-infra` `process_expired_orders()` | 驗證買家手動確認與逾期自動完成皆轉 `COMPLETED`、刊登轉 `SOLD` 並開啟 `review_deadline`（`UT-ORD-12`） |
 | **`FR-016`** | `POST /api/orders/:id/cancel`, `CancelOrderSchema`, `OrderService.cancelOrder`, `public.cancel_order_atomic` | 驗證待出貨期內買／賣家主動取消與非 `PENDING_SHIPMENT` 拒取消（`UT-ORD-13`, `UT-ORD-14`） |
 | **`BR-002`** | `public.create_order_atomic`（`FOR UPDATE`）, `uq_orders_active_listing` 部分唯一索引 | 並發搶購整合測試驗證僅 1 筆成功且刊登轉 `LOCKED`（`UT-ORD-08` + 並發測試） |
@@ -1285,12 +1395,15 @@ GRANT EXECUTE ON FUNCTION public.cancel_order_atomic(uuid, uuid, timestamptz, te
 | **`BR-013`** | `public.cancel_order_atomic`, `pg_cron` 自動取消, `uq_orders_active_listing`（`WHERE status <> 'CANCELLED'`） | 驗證取消後刊登轉 `INACTIVE` 不自動恢復可售；手動重上架後新訂單不受阻（`UT-ORD-13`） |
 | **`NFR-002`** | `OrderStateMachine` 6 狀態轉移表與所有 RPC 前置狀態檢核 | 全狀態 × 全事件單元測試矩陣驗證合法轉移通過、非法轉移一律回 `409 INVALID_STATE_TRANSITION`（`UT-ORD-01`, `UT-ORD-02`） |
 | **`NFR-003`** | `public.create_order_atomic`（`SELECT ... FOR UPDATE` + 失敗回傳「此刊登已被下單，無法購買」） | 並發兩買家同時呼叫下單僅一筆成立，失敗者不建單且回 `409` 與指定提示訊息（`UT-ORD-08`） |
+| **`FR-022`、`NFR-006`** | `getOrderDetailForAdmin`、`getRecipientPiiForAdmin`、`AuditLogService.record` | `UT-ORD-17`、`UT-ORD-20`、Admin `INT-ADM-04` |
 | **`NFR-008`** | `CreateOrderSchema`（`.strict()` 互斥驗證宅配／超商欄位）, `chk_orders_delivery_fields` CHECK 約束 | 驗證缺必要欄位或夾帶身分證／生日等多餘欄位回 `400 VALIDATION_ERROR`（`UT-ORD-06`, `UT-ORD-07`） |
-| **`NFR-009`** | `OrderPolicy.maskRecipientPii`, `OrderService.getOrderDetail`, `OrderService.getOrderDetailForAdmin`, `orders` RLS＋欄層權限 | 驗證第三人讀取回 `403`、前端直查 PII 遭 Postgres 拒絕、管理員查閱必記 `RECIPIENT_PII_VIEW`（`UT-ORD-05`, `UT-ORD-16`, `UT-ORD-17`） |
+| **`NFR-009`** | `OrderPolicy.maskRecipientPii`, `OrderService.getOrderDetail`, `OrderService.getOrderDetailForAdmin`、`getRecipientPiiForAdmin`, `orders` RLS＋欄層權限 | 驗證第三人讀取回 `403`、前端直查 PII 遭 Postgres 拒絕、管理員查閱必記 `RECIPIENT_PII_VIEW`（`UT-ORD-05`, `UT-ORD-16`, `UT-ORD-17`, `UT-ORD-20`、Admin `INT-ADM-04`） |
 
 ---
 
 ## 8. 單元測試規劃（Unit Test Plan）
+
+[DR-02／DR-09 設計與驗證紀錄](../../appendix/ai_design_review_order_admin.md)
 
 所有測試置於 `tests/unit/order/*.spec.ts`，以 Vitest 搭配純函式直測及 Fake `OrderRepository`／Fake `DeadlineClock`／Fake `AuditLogService` 執行，無須連線真實資料庫（直接銜接 HW5 Part B）：
 
@@ -1300,7 +1413,7 @@ GRANT EXECUTE ON FUNCTION public.cancel_order_atomic(uuid, uuid, timestamptz, te
 | **`UT-ORD-02`** | `OrderStateMachine` | 測試所有非法轉移組合（如 `PENDING_SHIPMENT` 直接轉 `COMPLETED`、`SHIPPING` 觸發 `CANCEL_MANUAL`、`COMPLETED`/`CANCELLED` 任何轉移） | `canTransition()` 回傳 `false`，`assertTransition()` 拋出 `AppError(409, 'INVALID_STATE_TRANSITION')` |
 | **`UT-ORD-03`** | `OrderPolicy` | 驗證時間邊界：`now` 早於期限 1 毫秒（`now < deadline`）、剛好等於期限（`now === deadline`）與晚於期限（`now > deadline`） | `now < deadline` 通過；`now === deadline` 與 `now > deadline` 皆拋出 `AppError(422, 'DEADLINE_EXPIRED')` |
 | **`UT-ORD-04`** | `OrderPolicy` | 以賣家身分測試 6 種訂單狀態下 `maskRecipientPii()` 之結果 | `PENDING_SHIPMENT`、`SHIPPING`、`PENDING_CONFIRMATION` 回傳完整收件個資；`DISPUTED`、`COMPLETED`、`CANCELLED` 回傳 `null` |
-| **`UT-ORD-05`** | `OrderPolicy` | 以買家本人、第三人（非買非賣）與未經顯式觸發之管理員呼叫 `canViewRecipientPii()` | 買家於 6 狀態皆為 `true`；第三人一律 `false`；管理員未帶顯式旗標為 `false` |
+| **`UT-ORD-05`** | `OrderPolicy` | 以買家本人、第三人（非買非賣）呼叫 `canViewRecipientPii()` | 買家於 6 狀態皆為 `true`；第三人一律 `false` |
 | **`UT-ORD-06`** | `CreateOrderSchema` | 驗證宅配（缺 `recipientAddress` 或多傳 `storeName`）與超商取貨（缺 `storeChain` 或 `storeName`）以及夾帶額外個資欄位（如 `idNumber`） | `.strict()` 與 `discriminatedUnion` 檢核失敗，回傳 `VALIDATION_ERROR` |
 | **`UT-ORD-07`** | `OrderService` | 買家對自己刊登下單（`actor.userId === listing.sellerId`） | 拒絕建單並拋出 `AppError(403, 'FORBIDDEN')` |
 | **`UT-ORD-08`** | `OrderService` | 模擬並發競爭失敗：Fake `OrderRepository.createOrderAtomic` 拋出 `LISTING_ALREADY_ORDERED` | 回傳 `AppError(409, 'LISTING_ALREADY_ORDERED')` 且訊息為「此刊登已被下單，無法購買」，不寫入重複訂單 |
@@ -1312,5 +1425,9 @@ GRANT EXECUTE ON FUNCTION public.cancel_order_atomic(uuid, uuid, timestamptz, te
 | **`UT-ORD-14`** | `OrderService` | 於 `SHIPPING` 或 `PENDING_CONFIRMATION` 狀態呼叫 `cancelOrder()` | 拋出 `AppError(409, 'INVALID_STATE_TRANSITION')`，拒絕取消 |
 | **`UT-ORD-15`** | `OrderService` / Snapshot | 驗證建單快照：下單回傳 DTO 完整保存 7 項書目欄位、`snapshotCondition`、`closingPrice` 與當下 `shipDeadline`（不受後續更改設定影響） | `bookSnapshot` 7 欄位與 `closingPrice` 完整保留且與建單時刻快照一致 |
 | **`UT-ORD-16`** | `OrderService` | 驗證 `getOrderDetail()` 對非該筆訂單參與者回傳 `403 FORBIDDEN`，以及對賣家在 `COMPLETED` 狀態回傳 `isRecipientPiiMasked: true` 且 `recipientPii: null` | 嚴格隔離第三人，並確保結束狀態不外洩買家個資 |
-| **`UT-ORD-17`** | `OrderService` | 管理員呼叫 `getOrderDetailForAdmin(admin, orderId, true, '爭議查閱')` 顯式查閱收件資訊 | 回傳完整個資並驗證 `AuditLogService.record` 被呼叫一次（`actionType: 'RECIPIENT_PII_VIEW'`, `targetEntity: 'ORDER'`） |
+| **`UT-ORD-17`** | `OrderService` | 使用已核對的訂單／爭議情境顯式查閱，分別令稽核成功與失敗；另測角色無效及情境 ID 不符 | 成功只回 `RecipientPiiDto`，且寫一筆含系統情境備註的 `RECIPIENT_PII_VIEW`；稽核失敗回 `500` 且無收件欄位；無權或不符時不提交查閱稽核 |
 | **`UT-ORD-18`** | `OrderService` | 呼叫 `hasOpenOrdersForUser(userId)` 測試使用者分別擁有 `DISPUTED` 訂單與僅有 `COMPLETED`／`CANCELLED` 訂單 | 存在進行中／爭議訂單時回傳 `true`（阻擋 `FR-024` 刪帳）；僅終態訂單時回傳 `false` |
+| **`UT-ORD-19`** | `SupabaseOrderRepository` | 真實 Repository 注入 Fake RPC Client，分別提供出貨、固定取貨時間與缺少物流欄位的 RPC 回應。 | 出貨具方法、單號、`SHIPPED`、`shippedAt` 及 `pickedUpAt: null`；取貨具完整 `DELIVERED` 物流及指定 `pickedUpAt`。保留各操作人的個資投影；缺物流時回 `500`。 |
+| **`UT-ORD-20`** | `OrderService` | 呼叫普通後台詳情 | 僅走安全欄位查詢，固定遮罩，無敏感欄位查詢或稽核。 |
+
+PostgreSQL `INT-ORD-01` 納入 #35 STS，在 #36 的本地／CI 環境以實際 RPC 驗證出貨及取貨的回傳欄位等於該交易寫入值。另置入 `SHIPPING` 但缺物流的測試訂單，取貨須回內部錯誤，訂單狀態、階段期限及時間戳維持原值。

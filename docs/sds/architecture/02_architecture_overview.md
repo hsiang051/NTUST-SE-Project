@@ -208,7 +208,7 @@ flowchart TB
 - 買家收件資訊（姓名、電話、地址／超商門市）僅由伺服器端依「呼叫者角色 × 訂單狀態」動態組裝輸出：
   - **買家本人**：可查看自己訂單之收件資訊。
   - **該筆訂單賣家**：僅在 `PENDING_SHIPMENT`、`SHIPPING`、`PENDING_CONFIRMATION` 三狀態下可見；進入 `DISPUTED`、`COMPLETED` 或 `CANCELLED` 後立即由 Server DTO 遮蔽隱藏（`BR-011`）。
-  - **管理員**：僅於處理訂單或爭議時透過專用後台查閱端點存取，並**強制同步寫入 `audit_logs`**（`NFR-009`）。
+  - **管理員**：普通訂單詳情只查安全欄位並固定遮罩。顯式查閱透過既有專用 POST 傳入伺服器核對的訂單或爭議情境，由 Order 獨立回傳收件 DTO，並在回傳前寫入 `audit_logs`（`NFR-006`, `NFR-009`）。
   - **其他使用者**：一律不可存取。
 - 後台異動由主責 RPC 呼叫 Shared Infra 的 `append_audit_log` 在同一交易寫入。顯式查閱收件個資由 Order 在回應前透過 `AuditLogService.record` 寫入。永久保存的 `audit_logs` 由有效管理員透過後台受限 RPC 查閱（`NFR-006`）。
 

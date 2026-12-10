@@ -16,7 +16,7 @@ classDiagram
         +getListing(actor, listingId) AdminListingDetail
         +forceDelistListing(actor, listingId)
         +listOrders(actor, page) Page
-        +getOrder(actor, orderId) OrderDetailDto
+        +getOrder(actor, orderId) MaskedOrderDetail
         +viewRecipientPii(actor, orderId, context) RecipientPiiDto
         +listDisputes(actor, page) Page
         +getDispute(actor, disputeId) AdminDisputeDetail
@@ -38,7 +38,8 @@ classDiagram
     class AccountService
     class ListingService
     class OrderService {
-        +getOrderDetailForAdmin(actor, id, includeRecipientPii, auditNote) OrderDetailDto
+        +getOrderDetailForAdmin(actor, orderId) MaskedOrderDetail
+        +getRecipientPiiForAdmin(actor, orderId, verifiedContext) RecipientPiiDto
     }
     class DisputeService
     class AuditLogService {
