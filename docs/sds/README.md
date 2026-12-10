@@ -46,7 +46,7 @@
 | 附錄 | 文件 | 內容摘要 | 狀態 |
 | :--- | :--- | :--- | :--- |
 | Part A | [part_a_integration_log.md](./appendix/part_a_integration_log.md) | 人工決議、AI 協作來源、文件驗證與後續待驗證事項 | 已記錄 |
-| Appendix A | [ai_design_review_log.md](./appendix/ai_design_review_log.md) | HW5 Part B AI Design Review Prompt、Decision Log 表格（≥8 筆、≥2 Accept / ≥2 Reject）、單元測試證據與完整 Transcript 預留區 | 模板待填寫 |
+| Appendix A | [ai_design_review_log.md](./appendix/ai_design_review_log.md) | DR-01～DR-11 人工決策、原始提示與完整輸出、設計修訂驗證 | 待設計修訂 PR 人工審查 |
 
 ---
 

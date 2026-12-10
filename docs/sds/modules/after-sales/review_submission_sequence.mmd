@@ -41,10 +41,11 @@ sequenceDiagram
             Repo-->>Svc: AppError(409, 'CONFLICT')
             Svc-->>API: 409 每方每筆訂單僅限評價一次
         else 寫入成功，原子重算算術平均（四捨五入至小數一位）
+            Note over PG: PostgreSQL 為公開平均評價唯一計算來源
             PG->>PG: SELECT ROUND(AVG(rating)::numeric, 1) FROM public.reviews WHERE reviewee_id = p_reviewee_id
             PG->>PG: UPDATE public.users SET average_rating = v_avg_rating, updated_at = NOW() WHERE id = p_reviewee_id
             PG->>PG: COMMIT
-            PG-->>Repo: ReviewDto + updatedAverageRating
+            PG-->>Repo: 新評價欄位與持久化 average_rating
             Repo-->>Svc: ReviewDto
             Svc-->>API: 201 Created (評價送出即公開，且不可修改或刪除)
             API-->>Reviewer: 201 Created

@@ -50,7 +50,6 @@ classDiagram
         +assertCanViewDispute(actor, orderCtx) void
         +assertCanAdjudicate(actor, dispute) void
         +assertCanSubmitReview(actorId, orderCtx, now, clock) UUID
-        +calculateRoundedAverageRating(ratings) Number
     }
 
     class DisputeService {
@@ -58,6 +57,7 @@ classDiagram
         -AfterSalesPolicy policy
         -OrderService orderService
         -ImageUploadService imageUploadService
+        -StorageGateway storageGateway
         -DeadlineClock clock
         +raiseDispute(actor, input, receivedAt) DisputeDetailDto
         +submitSellerResponse(actor, disputeId, input) DisputeDetailDto
@@ -66,7 +66,7 @@ classDiagram
         +adjudicateDispute(adminActor, disputeId, input) DisputeDetailDto
         +listDisputesForAdmin(actor, page) Page
         +getDisputeForAdmin(actor, id) AdminDisputeDetail
-        +authorizeEvidenceAccess(actor, disputeId, path) Boolean
+        +getEvidenceSignedUrl(actor, disputeId, path) SignedUrlResult
         +hasOpenDisputesForUser(userId) Boolean
     }
 
@@ -77,7 +77,7 @@ classDiagram
         -DeadlineClock clock
         +submitReview(actor, input, receivedAt) ReviewDto
         +listReviewsForOrder(actor, event, orderId) ReviewDto[]
-        +listReviewsForUser(event, userId, query) ReviewListDto
+        +listReviewsForUser(event, userId, page, pageSize) PublicReviewListDto
     }
 
     class AfterSalesRepository {
@@ -87,7 +87,7 @@ classDiagram
         +adjudicateDisputeAtomic(params) DisputeRow
         +findDisputeById(client, disputeId) DisputeRow
         +findDisputeByOrderId(client, orderId) DisputeRow
-        +findDisputeForAuthCheck(disputeId) DisputeAuthContext
+        +findDisputeForAuthCheck(actorId, disputeId) EvidenceAccessContext
         +hasOpenDisputesForUser(userId) Boolean
         +submitReviewAtomic(params) SubmitReviewResult
         +findReviewsByOrderId(client, orderId) ReviewViewRow[]
@@ -101,7 +101,7 @@ classDiagram
         +adjudicateDisputeAtomic(params) DisputeRow
         +findDisputeById(client, disputeId) DisputeRow
         +findDisputeByOrderId(client, orderId) DisputeRow
-        +findDisputeForAuthCheck(disputeId) DisputeAuthContext
+        +findDisputeForAuthCheck(actorId, disputeId) EvidenceAccessContext
         +hasOpenDisputesForUser(userId) Boolean
         +submitReviewAtomic(params) SubmitReviewResult
         +findReviewsByOrderId(client, orderId) ReviewViewRow[]
@@ -116,7 +116,11 @@ classDiagram
     class ImageUploadService {
         <<interface>>
         +verifyOwnedImages(params) VerifiedImageRef[]
-        +getEvidenceSignedUrl(actor, path, disputeId) SignedUrlResult
+    }
+
+    class StorageGateway {
+        <<interface>>
+        +createSignedUrl(bucket, path, expiresInSec) SignedUrlResult
     }
 
     class DeadlineClock {
@@ -143,6 +147,7 @@ classDiagram
     DisputeService --> AfterSalesPolicy
     DisputeService --> OrderService
     DisputeService --> ImageUploadService
+    DisputeService --> StorageGateway
     DisputeService --> DeadlineClock
     DisputeService ..> AppError : throws
     ReviewService --> AfterSalesRepository

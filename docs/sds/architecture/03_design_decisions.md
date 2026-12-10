@@ -22,7 +22,7 @@
 
 - **背景與問題**：本專案為 6～7 人課程專題團隊於有限學期內交付完整 C2C 二手書交易閉環（`SRS.md` v1.0），且 [NFR-010](../../SRS.md#L152) 明訂採用 TypeScript、Nuxt.js 與 Supabase。團隊須於設計階段敲定版本與周邊 Library 組合（`@nuxt/ui` v4、Tailwind CSS、Zod、Pinia、Vitest、`@nuxtjs/supabase`、`sharp`）。
 - **決策內容**：
-  1. 採用 **Nuxt 4（TypeScript）** 作為單一全端框架，搭配官方開源 `@nuxt/ui` v4（RWD 元件）、Pinia（狀態管理）、Zod（前後端共用驗證）與 Vitest（單元測試）。
+  1. 採用 **Nuxt 4（TypeScript）** 作為單一全端框架，搭配官方開源 `@nuxt/ui` v4（RWD 元件）、Pinia（狀態管理）、Zod 4（前後端共用驗證，由 #36 確認相容性並鎖定解析版本）與 Vitest（單元測試）。
   2. 採用 **Supabase** 作為後端服務平台，統一提供 PostgreSQL 15+、Supabase Auth（GoTrue）、Supabase Storage 與 `pg_cron`，透過 `@nuxtjs/supabase` v2 整合。
 - **選型理由與 Ch.5 原則**：
   - **團隊選型考量**：Nuxt.js 擁有龐大成熟的前端生態（Vue 3 與官方全開源 `@nuxt/ui` v4）且相較 Next.js 學習曲線更平緩，能大幅降低組員上手門檻；Supabase 為業界主流選擇，具備高穩定性且免費方案即可完整支撐專題需求（無須自架資料庫與檔案伺服器）。

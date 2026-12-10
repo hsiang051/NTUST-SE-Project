@@ -177,7 +177,7 @@ flowchart TB
 | **`listing`** | ISBN 外部書目查詢、手動建檔與 ISBN 去重、刊登 CRUD、1～5 張實拍聲明檢核、下架與取消後手動重新上架 | `Book`, `Listing` | [SDS_listing.md](../modules/listing/SDS_listing.md) |
 | **`browse`** | 書名／作者／ISBN 不分大小寫模糊搜尋、12 分類與價格區間交集篩選、書籍頁與在售刊登清單 | `Book`, `Listing`, `User`（公開欄位） | [SDS_browse.md](../modules/browse/SDS_browse.md) |
 | **`order`** | 下單並原子鎖定刊登、凍結成交價與 7 項書目／書況快照、模擬物流出貨與取貨、確認收貨、主動與逾期取消、收件個資動態遮罩 | `Order`, `Shipment`, `Listing` | [SDS_order.md](../modules/order/SDS_order.md) |
-| **`after-sales`** | 待確認收貨提出「書況不符」爭議、雙方照片與外部對話截圖舉證、管理員二元裁決串接、訂單完成後雙向互評與平均評價計算 | `Dispute`, `Review`, `Order` | [SDS_after_sales.md](../modules/after-sales/SDS_after_sales.md) |
+| **`after-sales`** | 待確認收貨提出「書況不符」爭議、雙方照片與外部對話截圖舉證、管理員二元裁決串接、案件證據授權與簽章編排、訂單完成後雙向互評（平均值由 PostgreSQL 持久化） | `Dispute`, `Review`, `Order` | [SDS_after_sales.md](../modules/after-sales/SDS_after_sales.md) |
 | **`admin`** | 使用者停用／恢復、違規刊登強制下架、訂單查閱（嚴禁跳過流程）、爭議審閱與裁決、交易與評價期限調整（1～720 整數小時）、稽核日誌查詢 | `AuditLog`, `SystemSettings`（期限設定） | [SDS_admin.md](../modules/admin/SDS_admin.md) |
 | **`shared-infra`** | 全域 RWD Layout、Auth/Verified/RBAC Middleware、PostgreSQL Client/RPC 封裝、`sharp` 圖片解碼驗證與 Storage 上傳、`EmailGateway`、`ExternalBookClient`、`AuditLogService`、`pg_cron` 到期排程 | 橫切基礎設施介面與 Adapter | [SDS_shared_infra.md](../modules/shared-infra/SDS_shared_infra.md) |
 
@@ -212,8 +212,11 @@ flowchart TB
   - **其他使用者**：一律不可存取。
 - 後台異動由主責 RPC 呼叫 Shared Infra 的 `append_audit_log` 在同一交易寫入。顯式查閱收件個資由 Order 在回應前透過 `AuditLogService.record` 寫入。永久保存的 `audit_logs` 由有效管理員透過後台受限 RPC 查閱（`NFR-006`）。
 
+公開評價、Account 公開檔案與 Browse 賣家投影均讀取 PostgreSQL 的 `users.average_rating`。平均值由 After-Sales 提交評價交易計算並保存。
+
 ### 5. 圖片上傳安全驗證管線（`FR-008`, `FR-017`, `FR-018`, `NFR-007`）
 - 所有刊登實拍照片（1～5 張，且賣家須勾選實拍聲明）與爭議證據圖片（照片與外部對話截圖）皆須經由 Nitro 上傳端點交由 `shared-infra` 之 `ImageUploadService` 處理：
   1. 檢核檔案大小 `≤ 5 MB` 與請求標頭；
   2. 以 `sharp` 實際解碼影像資料並讀取真實格式（`metadata().format`），確認可正常解讀且嚴格屬於 `jpeg`、`png` 或 `webp`（防範副檔名竄改或損毀檔案）；
   3. 通過檢核後以 UUID 路徑寫入 Supabase Storage 並回傳安全存取路徑；不符規則時立即拒絕並回傳明確原因。
+- 證據讀取沿用 `GET /api/uploads/signed-url`。Nitro 委派 After-Sales 檢查查閱者有效性、案件關聯及路徑白名單，再由 Shared Infra 的 Storage Adapter 簽發私有桶 300 秒網址。

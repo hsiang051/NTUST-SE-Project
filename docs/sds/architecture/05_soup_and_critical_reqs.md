@@ -17,7 +17,7 @@
 | **`typescript`** | `^5.x` | https://www.typescriptlang.org | Apache-2.0 | 靜態型別語言與前後端契約檢查 | `NFR-010` |
 | **`@nuxt/ui`** | `^4.x` | https://ui.nuxt.com | MIT | Nuxt 官方開源 UI 元件庫（含 RWD 表格、表單、Modal、無障礙元件） | `NFR-001`, `FR-020`～`FR-023` |
 | **`tailwindcss`** | `^4.x` | https://tailwindcss.com | MIT | Utility-first CSS 樣式系統（搭配 `@nuxt/ui` v4） | `NFR-001` |
-| **`zod`** | `^3.x` / `^4.x` | https://zod.dev | MIT | 前後端共用輸入檢核與型別推導（`shared/schemas/`） | `FR-001`, `FR-007`, `FR-012`, `FR-013`, `FR-019`, `FR-028`, `NFR-008` |
+| **`zod`** | `4.x` | https://zod.dev | MIT | 前後端共用輸入檢核與型別推導（`shared/schemas/`） | `FR-001`, `FR-007`, `FR-012`, `FR-013`, `FR-019`, `FR-028`, `NFR-008` |
 | **`pinia` / `@pinia/nuxt`** | `^2.x` / `^3.x` | https://pinia.vuejs.org | MIT | 前端跨頁面狀態管理（登入使用者狀態、瀏覽篩選條件） | `FR-002`, `FR-009`, `FR-010` |
 | **`@nuxtjs/supabase`** | `^2.1.x` | https://supabase.nuxtjs.org | MIT | Nuxt 4 官方 Supabase 整合模組（SSR Cookie 與 Server Client） | `NFR-010`, `NFR-005` |
 | **`@supabase/supabase-js`** | `^2.x` | https://supabase.com/docs/reference/javascript | MIT | Supabase PostgreSQL / Auth / Storage / RPC 客戶端 SDK | `NFR-010`, `NFR-002`, `NFR-003` |
@@ -27,6 +27,8 @@
 | **`vitest`** | `^2.x` / `^3.x` | https://vitest.dev | MIT | 單元測試與回歸測試執行框架（支援 HW5 Part B） | 品質驗證、HW5 Part B |
 | **`@nuxt/test-utils`** | `^3.x` / `^4.x` | https://nuxt.com/docs/getting-started/testing | MIT | Nuxt 元件與 Nitro API 整合測試工具 | 品質驗證、HW5 Part B |
 | **`@nuxt/eslint`** | `^1.x` | https://eslint.nuxt.com | MIT | TypeScript 與 Nuxt 程式碼風格與靜態檢查 | 程式碼品質與維護性 |
+
+> #36 初始化正式專案時確認 Zod 4 與 Nuxt／表單相關依賴相容，並以 lockfile 固定實際解析版本。前後端及 CI 使用相同鎖定版本。
 
 ### 5.2 SOUP 風險控管與相依治理
 

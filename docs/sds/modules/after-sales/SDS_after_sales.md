@@ -29,7 +29,7 @@
 
 | 需求編號 | 需求摘要 | 備註 |
 | :--- | :--- | :--- |
-| **`FR-017`** | 買家於 `PENDING_CONFIRMATION` 且確認期限前，以「書況不符」提出爭議（上傳 ≥1 張照片＋文字說明），訂單轉 `DISPUTED` 並暫停自動完成 | 主責（協作 `order`） |
+| **`FR-017`** | 買家於 `PENDING_CONFIRMATION` 且確認期限前，以「書況不符」提出爭議（上傳 ≥1 張證據圖片＋文字說明），訂單轉 `DISPUTED` 並暫停自動完成 | 主責（協作 `order`） |
 | **`FR-018`** | 賣家於爭議中上傳照片／外部對話截圖與文字回應；買賣雙方與管理員可查證據；裁決僅買家有理（轉 `CANCELLED`／刊登 `INACTIVE`）或賣家有理（轉 `COMPLETED`／刊登 `SOLD`） | 主責（裁決由 `admin` 觸發） |
 | **`FR-019`** | 訂單完成後評價期限內（預設 336h）雙向互評；每方每筆限 1 次、不可修改刪除；1～5 整數星等、文字選填 ≤500 字；送出即公開；平均評價四捨五入至小數一位 | 主責 |
 | **`BR-006`** | 僅限 `PENDING_CONFIRMATION` 狀態可提出爭議 | 主責 |
@@ -48,7 +48,7 @@
 | **`listing`** | `adjudicate_dispute_atomic` RPC 內聯動 `listings.status`（`LOCKED → INACTIVE / SOLD`） | `after-sales` 不直接呼叫 `ListingRepository`；買家有理取消後轉 `INACTIVE`，賣家若要重上架須走 `listing` 手動流程（`BR-013`） |
 | **`admin`** | 公開 `DisputeService.adjudicateDispute()`、`listDisputesForAdmin()`、`getDisputeForAdmin()` | 由 `admin` 套用 `requireAdmin` 後呼叫；裁決交易內原子寫入 `audit_logs`（`DISPUTE_ADJUDICATE`，`NFR-006`） |
 | **`account`** | `DisputeService.hasOpenDisputesForUser()`、`public.users.average_rating` | 對齊 `SDS_account.md`：刪帳 RPC（`FR-024`）檢查 `public.disputes.ruling = 'PENDING'`；已刪帳使用者保留既有評價並由 `public.public_user_profiles` 呈現 `nickname = '已刪除使用者'` |
-| **`shared-infra`** | `ImageUploadService`（`verifyOwnedImages`、`getEvidenceSignedUrl`）、`DeadlineClock`、`SupabaseClientProvider`、`append_audit_log`、`AppError` | 爭議照片與外部對話截圖上傳至私有桶 `dispute-evidence`，一律通過 `sharp` 解碼驗證（`NFR-007`）與 300 秒短效簽章 URL 檢視 |
+| **`shared-infra`** | `ImageUploadService.verifyOwnedImages`、`StorageGateway.createSignedUrl`、`DeadlineClock`、`SupabaseClientProvider`、`append_audit_log`、`AppError` | 爭議照片與外部對話截圖上傳至私有桶 `dispute-evidence`，一律通過 `sharp` 解碼驗證（`NFR-007`）與 300 秒短效簽章 URL 檢視 |
 
 ---
 
@@ -58,9 +58,9 @@
 
 | 元件名稱 | 檔案路徑 | 職責說明 | 依賴介面 |
 | :--- | :--- | :--- | :--- |
-| **`DisputeService`** | `server/modules/after-sales/dispute.service.ts` | 本模組爭議能力對外唯一入口。編排買家提出爭議（含 `ImageUploadService.verifyOwnedImages` 查驗）、賣家提交回應與截圖證據、參與者／管理員檢視爭議與私有桶簽章授權、管理員二元裁決與刪帳未結爭議檢查 | `AfterSalesRepository`, `AfterSalesPolicy`, `OrderService`, `OrderStateMachine`, `ImageUploadService`, `DeadlineClock`, `AppError` |
+| **`DisputeService`** | `server/modules/after-sales/dispute.service.ts` | 本模組爭議能力對外唯一入口。編排買家提出爭議（含 `ImageUploadService.verifyOwnedImages` 查驗）、賣家提交回應與截圖證據、參與者／管理員檢視爭議與授權後由注入的 StorageGateway 簽發私有桶短效網址、管理員二元裁決與刪帳未結爭議檢查 | `AfterSalesRepository`, `AfterSalesPolicy`, `OrderService`, `OrderStateMachine`, `ImageUploadService`, `StorageGateway`, `DeadlineClock`, `AppError` |
 | **`ReviewService`** | `server/modules/after-sales/review.service.ts` | 本模組評價能力對外唯一入口。編排雙向評價提交（驗證訂單完成狀態、評價期限 `now < reviewDeadline`、參與者身分、不可重複提交）及查詢訂單／使用者公開評價清單（含已刪帳署名「已刪除使用者」） | `AfterSalesRepository`, `AfterSalesPolicy`, `OrderService`, `DeadlineClock`, `AppError` |
-| **`AfterSalesPolicy`** | `server/modules/after-sales/after-sales.policy.ts` | 純函式領域規則引擎（無 DB/IO 依賴）。負責買家提爭議資格與時間閘門、賣家回應資格（限 `PENDING` 裁決狀態）、證據檢視授權、管理員裁決前置檢核、評價期限／對象檢核及算術平均四捨五入至小數一位計算 | `shared/types/after-sales.ts`, `DeadlineClock` |
+| **`AfterSalesPolicy`** | `server/modules/after-sales/after-sales.policy.ts` | 純函式領域規則引擎（無 DB/IO 依賴）。負責買家提爭議資格與時間閘門、賣家回應資格（限 `PENDING` 裁決狀態）、證據檢視授權、管理員裁決前置檢核、評價期限／對象檢核 | `shared/types/after-sales.ts`, `DeadlineClock` |
 | **`AfterSalesRepository` / `SupabaseAfterSalesRepository`** | `server/modules/after-sales/after-sales.repository.ts` | 定義持久化介面與 Supabase 實作。唯讀查詢（訂單／公開評價、參與者查閱爭議）採 `User Client`（`getUserClient(event)`，受 RLS 約束）；跨表原子寫入 RPC（建爭議、賣家回應、二元裁決含寫入 `audit_logs`、提交評價含鎖定重算 `users.average_rating`）與簽章授權上下文查詢採 `Service Role Client`（`getServiceRoleClient()`） | `SupabaseClientProvider`, `shared/types/after-sales.ts` |
 | **前端頁面與元件** | `app/pages/orders/`, `app/components/after-sales/` | 訂單詳情頁內嵌提出爭議表單、賣家回應與對話截圖上傳表單、私有桶簽章圖片檢視器（到期自動重取）、雙方評價表單與公開星等列表（RWD 適配 `NFR-001`） | `shared/schemas/after-sales.schema.ts`, `shared/types/after-sales.ts` |
 
@@ -121,7 +121,6 @@ classDiagram
         +assertCanViewDispute(actor, orderCtx) void
         +assertCanAdjudicate(actor, dispute) void
         +assertCanSubmitReview(actorId, orderCtx, now, clock) UUID
-        +calculateRoundedAverageRating(ratings) Number
     }
 
     class DisputeService {
@@ -129,6 +128,7 @@ classDiagram
         -AfterSalesPolicy policy
         -OrderService orderService
         -ImageUploadService imageUploadService
+        -StorageGateway storageGateway
         -DeadlineClock clock
         +raiseDispute(actor, input, receivedAt) DisputeDetailDto
         +submitSellerResponse(actor, disputeId, input) DisputeDetailDto
@@ -137,7 +137,7 @@ classDiagram
         +adjudicateDispute(adminActor, disputeId, input) DisputeDetailDto
         +listDisputesForAdmin(actor, page) Page
         +getDisputeForAdmin(actor, id) AdminDisputeDetail
-        +authorizeEvidenceAccess(actor, disputeId, path) Boolean
+        +getEvidenceSignedUrl(actor, disputeId, path) SignedUrlResult
         +hasOpenDisputesForUser(userId) Boolean
     }
 
@@ -148,7 +148,7 @@ classDiagram
         -DeadlineClock clock
         +submitReview(actor, input, receivedAt) ReviewDto
         +listReviewsForOrder(actor, event, orderId) ReviewDto[]
-        +listReviewsForUser(event, userId, query) ReviewListDto
+        +listReviewsForUser(event, userId, page, pageSize) PublicReviewListDto
     }
 
     class AfterSalesRepository {
@@ -158,7 +158,7 @@ classDiagram
         +adjudicateDisputeAtomic(params) DisputeRow
         +findDisputeById(client, disputeId) DisputeRow
         +findDisputeByOrderId(client, orderId) DisputeRow
-        +findDisputeForAuthCheck(disputeId) DisputeAuthContext
+        +findDisputeForAuthCheck(actorId, disputeId) EvidenceAccessContext
         +hasOpenDisputesForUser(userId) Boolean
         +submitReviewAtomic(params) SubmitReviewResult
         +findReviewsByOrderId(client, orderId) ReviewViewRow[]
@@ -172,7 +172,7 @@ classDiagram
         +adjudicateDisputeAtomic(params) DisputeRow
         +findDisputeById(client, disputeId) DisputeRow
         +findDisputeByOrderId(client, orderId) DisputeRow
-        +findDisputeForAuthCheck(disputeId) DisputeAuthContext
+        +findDisputeForAuthCheck(actorId, disputeId) EvidenceAccessContext
         +hasOpenDisputesForUser(userId) Boolean
         +submitReviewAtomic(params) SubmitReviewResult
         +findReviewsByOrderId(client, orderId) ReviewViewRow[]
@@ -187,7 +187,11 @@ classDiagram
     class ImageUploadService {
         <<interface>>
         +verifyOwnedImages(params) VerifiedImageRef[]
-        +getEvidenceSignedUrl(actor, path, disputeId) SignedUrlResult
+    }
+
+    class StorageGateway {
+        <<interface>>
+        +createSignedUrl(bucket, path, expiresInSec) SignedUrlResult
     }
 
     class DeadlineClock {
@@ -214,6 +218,7 @@ classDiagram
     DisputeService --> AfterSalesPolicy
     DisputeService --> OrderService
     DisputeService --> ImageUploadService
+    DisputeService --> StorageGateway
     DisputeService --> DeadlineClock
     DisputeService ..> AppError : throws
     ReviewService --> AfterSalesRepository
@@ -246,9 +251,11 @@ sequenceDiagram
     participant API as Nitro API (/api/disputes & /api/admin/disputes)
     participant ImgSvc as ImageUploadService (shared-infra)
     participant Svc as DisputeService
+    participant Repo as AfterSalesRepository
     participant OrderSvc as OrderService
     participant Clock as DeadlineClock
     participant PG as PostgreSQL (Dispute RPCs)
+    participant Storage as StorageGateway (shared-infra)
 
     Note over Buyer,PG: 【階段一：買家於待確認收貨期間提出書況不符爭議（FR-017, BR-006, NFR-007）】
     Buyer->>ImgSvc: POST /api/uploads/images (purpose='dispute_evidence', sharp 解碼存私有桶)
@@ -274,7 +281,28 @@ sequenceDiagram
     API->>Svc: submitSellerResponse(sellerActor, disputeId, input)
     Svc->>ImgSvc: verifyOwnedImages({actorId, purpose, paths})（有附件時）
     Svc->>PG: RPC respond_dispute_atomic(sellerId, disputeId, response, paths) (service_role)
-    PG-->>API: 200 OK (買賣雙方與管理員可透過 /api/uploads/signed-url 取得 300 秒簽章 URL 檢視)
+    PG-->>Svc: DisputeDetailDto（證據路徑）
+    Svc-->>API: DisputeDetailDto
+    API-->>Seller: 200 OK
+
+    Note over Buyer,Storage: 開啟證據附件（代表情境，買賣雙方與管理員共用）
+    Admin->>API: GET /api/uploads/signed-url (disputeId, path) [requireAuth]
+    API->>Svc: getEvidenceSignedUrl(actor, disputeId, path)
+    Svc->>Repo: findDisputeForAuthCheck(actor.userId, disputeId)
+    Repo-->>Svc: 目前帳號有效性、角色與案件證據路徑
+    opt 有效帳號且案件存在
+        Svc->>OrderSvc: getOrderContextForAfterSales(orderId)
+        OrderSvc-->>Svc: 買賣雙方 ID
+    end
+    alt 帳號、案件關聯或證據路徑白名單檢核失敗
+        Svc-->>API: AppError（未呼叫 Storage）
+        API-->>Admin: 403 或 404
+    else 通過全部檢核
+        Svc->>Storage: createSignedUrl(dispute-evidence, path, 300)
+        Storage-->>Svc: SignedUrlResult 或 Storage 錯誤
+        Svc-->>API: SignedUrlResult 或 AppError
+        API-->>Admin: 200 或共用錯誤
+    end
 
     Note over Admin,PG: 【階段三：管理員二元裁決原子更新與稽核紀錄（FR-018, FR-023, BR-008, NFR-006）】
     Admin->>API: POST /api/admin/disputes/:id/adjudicate (ruling) [requireAdmin]
@@ -298,19 +326,27 @@ sequenceDiagram
 
 #### 爭議處理核心演算法與狀態聯動規則
 1. **提出爭議（`FR-017`, `BR-006`, `NFR-007`）**：
-   - 兩階段上傳安全檢核：買家先透過 `shared-infra` `POST /api/uploads/images`（`purpose = 'dispute_evidence'`）上傳至少一張書況照片，可附外部對話截圖，經 `sharp` 實際解碼驗證（JPEG/PNG/WebP、≤ 5 MB）存入私有桶 `dispute-evidence`。
-   - `DisputeService.raiseDispute()` 檢核買家為該筆訂單買家、Order §3.3 的 `RAISE_DISPUTE` 前置狀態 `PENDING_CONFIRMATION`、`DeadlineClock.isBeforeDeadline(receivedAt, orderCtx.confirmDeadline)`（滿期限立即回 `422 DEADLINE_EXPIRED`）、原因必為 `'CONDITION_MISMATCH'`（書況不符）、文字說明（1～2,000 字）與至少 1 張照片路徑。
+   - 兩階段上傳安全檢核：買家先透過 `shared-infra` `POST /api/uploads/images`（`purpose = 'dispute_evidence'`）上傳 1～10 張證據圖片至單一 `evidencePhotoPaths`，可附外部對話截圖。介面可提示提供書況照片，管理員判斷證據是否充分。圖片經 `sharp` 實際解碼驗證（JPEG/PNG/WebP、≤ 5 MB）存入私有桶 `dispute-evidence`。[DR-04 人工決策](https://github.com/hsiang051/NTUST-SE-Project/issues/25#issuecomment-7557868979)
+   - `DisputeService.raiseDispute()` 檢核買家為該筆訂單買家、Order §3.3 的 `RAISE_DISPUTE` 前置狀態 `PENDING_CONFIRMATION`、`DeadlineClock.isBeforeDeadline(receivedAt, orderCtx.confirmDeadline)`（滿期限立即回 `422 DEADLINE_EXPIRED`）、原因必為 `'CONDITION_MISMATCH'`（書況不符）、文字說明（1～2,000 字）及 1～10 筆不重複的證據圖片路徑。系統檢核張數與技術條件，圖片內容由管理員審閱。
    - 呼叫 `ImageUploadService.verifyOwnedImages({ actorId, purpose: 'dispute_evidence', paths })` 確認路徑格式、歸屬買家本人及物件實際存在於私有桶，防範 IDOR 與偽造路徑。
    - `create_dispute_atomic` RPC 內以 `FOR UPDATE` 鎖定訂單並複驗狀態與 `p_received_at < confirm_deadline`，寫入 `public.disputes`（`ruling = 'PENDING'`）並將 `orders.status` 更新為 `'DISPUTED'`。轉為 `DISPUTED` 後，`shared-infra` 的 `pg_cron` 排程條件（`WHERE status = 'PENDING_CONFIRMATION'`）自動略過該訂單，且 `order` 模組動態遮罩立即對賣家隱藏買家收件個資（`BR-011`）。
 2. **賣家提交回應與證據檢視（`FR-018`, `BR-007`）**：
    - 僅該筆訂單賣家可於 `dispute.ruling === 'PENDING'` 且 `order.status === 'DISPUTED'` 期間呼叫 `POST /api/disputes/:id/respond`，提交文字回應（1～2,000 字）與選填照片／外部對話截圖（0～10 張；若有附件則同走 `verifyOwnedImages`）。
-   - 買家、賣家與管理員檢視爭議詳情時，透過 `DisputeService.authorizeEvidenceAccess()` 檢核身分後，由 `shared-infra` `GET /api/uploads/signed-url` 核發 300 秒效期簽章網址讀取私有桶影像。
+   - 買家、賣家或有效管理員開啟附件時，`GET /api/uploads/signed-url` 驗證 Session 與輸入後，只委派 `DisputeService.getEvidenceSignedUrl(actor, disputeId, path)`。After-Sales 在該用例完成授權與簽章。
 3. **管理員二元裁決與原子稽核（`FR-018`, `FR-023`, `BR-008`, `NFR-006`）**：
    - `admin` 模組通過 `requireAdmin` 後呼叫 `DisputeService.adjudicateDispute()`。請求僅送 `ruling`，交易提交後端點回 `204 No Content`。
    - `adjudicate_dispute_atomic` RPC 依固定鎖定順序（有效管理員帳號 → `orders → disputes → listings`）取得帳號共享鎖及其餘資料的排他列鎖，確認 `ruling === 'PENDING'` 且 `orders.status === 'DISPUTED'`：
      - **`BUYER_FAVORED`（買家有理）**：`orders.status = 'CANCELLED'`、`listings.status = 'INACTIVE'`（`BR-013`，不自動恢復可售、不可評價）；更新 `disputes` 裁決欄位。
      - **`SELLER_FAVORED`（賣家有理）**：讀取當下 `system_settings.review_deadline_hours`（預設 `336`，`BR-012`），`orders.status = 'COMPLETED'`、`orders.review_deadline = stage_started_at + interval`、`listings.status = 'SOLD'`；更新 `disputes` 裁決欄位並開啟雙向評價計時。
    - 同一資料庫交易內呼叫 Shared Infra 的 `append_audit_log`，以裁決結果組成系統備註（`action_type = 'DISPUTE_ADJUDICATE'`, `target_entity = 'DISPUTE'`），確保裁決結果與永久稽核紀錄絕不脫鉤（`NFR-006`）。
+
+---
+
+#### 證據查閱與簽章
+
+1. `getEvidenceSignedUrl` 只接收 `requireAuth` 所得的 `AuthContext`。Repository 以 `actor.userId` 重驗帳號尚未刪除且有效，取得目前角色，以及指定案件的 `order_id` 與買賣雙方證據路徑。無效帳號回 `403 ACCOUNT_SUSPENDED`；查無案件回 `404 NOT_FOUND`。
+2. 用 `OrderService.getOrderContextForAfterSales(orderId)` 取得關聯訂單最小欄位。After-Sales 驗證目前角色為有效 `ADMIN` 或該筆訂單買家／賣家，並要求 `path` 完全符合 `buyer_evidence_paths` 或 `seller_evidence_paths` 的項目；非關聯身分或白名單不符回 `403 FORBIDDEN`。
+3. 全部通過後才呼叫注入的 `StorageGateway.createSignedUrl('dispute-evidence', path, 300)`。桶名與有效秒數由 After-Sales 固定，回傳既有 `{ signedUrl, expiresAt }`。儲存服務暫不可用時回 `503 EXTERNAL_SERVICE_UNAVAILABLE`。Shared Infra 的 Storage Adapter 只接收儲存參數。
 
 ---
 
@@ -362,10 +398,11 @@ sequenceDiagram
             Repo-->>Svc: AppError(409, 'CONFLICT')
             Svc-->>API: 409 每方每筆訂單僅限評價一次
         else 寫入成功，原子重算算術平均（四捨五入至小數一位）
+            Note over PG: PostgreSQL 為公開平均評價唯一計算來源
             PG->>PG: SELECT ROUND(AVG(rating)::numeric, 1) FROM public.reviews WHERE reviewee_id = p_reviewee_id
             PG->>PG: UPDATE public.users SET average_rating = v_avg_rating, updated_at = NOW() WHERE id = p_reviewee_id
             PG->>PG: COMMIT
-            PG-->>Repo: ReviewDto + updatedAverageRating
+            PG-->>Repo: 新評價欄位與持久化 average_rating
             Repo-->>Svc: ReviewDto
             Svc-->>API: 201 Created (評價送出即公開，且不可修改或刪除)
             API-->>Reviewer: 201 Created
@@ -380,17 +417,8 @@ sequenceDiagram
    - 資料庫藉由 `UNIQUE (order_id, reviewer_id)` 約束保證每方每筆訂單限評 1 次；重複提交捕捉 SQLSTATE `23505` 回傳 `409 CONFLICT`。
    - 系統不提供任何 `PUT`/`PATCH`/`DELETE /api/reviews/*` 端點，且資料庫透過 `trg_reviews_immutable` Trigger 禁止 `UPDATE` 與 `DELETE`，達成「送出後不可修改或刪除」與「送出即公開」。
 3. **平均評價算術平均（四捨五入至小數一位）**：
-   - 資料庫依 UUID 順序鎖定兩個 `public.users` 帳號後再鎖訂單，以被評價者列鎖序列化評價（同一被評者的並行重算依序完成），並以 `ROUND(AVG(rating)::numeric, 1)` 寫入 `public.users.average_rating`（`numeric(2, 1)`）；尚無評價時維持 `NULL`（與 `SDS_account.md` 與 `SDS_browse.md` 顯示「尚無評價」契約一致）。
-   - 純函式領域計算 `AfterSalesPolicy.calculateRoundedAverageRating(ratings: number[]): number | null` 採整數半進位公式避免二進位浮點誤差：
-     ```ts
-     export function calculateRoundedAverageRating(ratings: readonly number[]): number | null {
-       if (ratings.length === 0) return null
-       const sum = ratings.reduce((acc, r) => acc + r, 0)
-       const count = ratings.length
-       // 等價於十進位四捨五入至小數第 1 位（0.05 進位），與 PostgreSQL ROUND(AVG::numeric, 1) 一致
-       return Math.floor((sum * 20 + count) / (2 * count)) / 10
-     }
-     ```
+   - PostgreSQL `submit_review_atomic` 是平均評價唯一計算來源。交易依 UUID 順序鎖定兩個 `public.users` 帳號後再鎖訂單，以被評價者列鎖序列化評價（同一被評者的並行重算依序完成），並以 `ROUND(AVG(rating)::numeric, 1)` 寫入 `public.users.average_rating`（`numeric(2, 1)`）；尚無評價時維持 `NULL`（與 `SDS_account.md` 與 `SDS_browse.md` 顯示「尚無評價」契約一致）。
+   - 公開評價查詢由 Repository 讀取 `public.public_user_profiles.average_rating`，與 `public_reviews` 分頁一起回傳。ReviewService 及 Account、Browse 的公開投影沿用同一持久化平均值（含 `null`），各頁不以回傳評價重算。
 
 ---
 
@@ -409,10 +437,12 @@ sequenceDiagram
 
 > **跨模組端點分工註記**：
 > - 管理員審閱所有爭議案件與執行裁決（`POST /api/admin/disputes/:id/adjudicate`）掛載於 `server/api/admin/disputes/`，由 `admin` 模組套用 `requireAdmin` + `AdjudicateDisputeSchema` 後委派 `DisputeService.adjudicateDispute()`（`FR-023`）。
-> - 爭議證據影像簽章（`GET /api/uploads/signed-url`）由 `shared-infra` 實作，簽發前委派 `DisputeService.authorizeEvidenceAccess()` 確認呼叫者為買家、賣家或 `ADMIN`。
+> - 既有 `GET /api/uploads/signed-url` 由 Nitro 路由委派 `DisputeService.getEvidenceSignedUrl`。HTTP 輸入及回應見 [Shared Infra §4.1](../shared-infra/SDS_shared_infra.md)，授權與簽章見 §3.1。
 > - 系統刻意**不提供**任何 `PUT`/`PATCH`/`DELETE /api/reviews/*` 端點，落實 `FR-019` 送出即公開且不可修改或刪除。
 
 ### 4.2 Zod 輸入驗證 Schema 契約（`shared/schemas/after-sales.schema.ts`）
+
+共用 Schema 採 Zod 4。Nitro 將驗證錯誤的欄位路徑與訊息映射至既有 `400 VALIDATION_ERROR`。
 
 ```ts
 import { z } from 'zod'
@@ -425,15 +455,15 @@ export const DisputeOrderIdParamSchema = z.object({
   orderId: z.string().uuid('訂單編號格式不正確'),
 })
 
-const EvidencePathsSchema = z
-  .array(z.string().trim().min(1, '圖片路徑不可為空').max(300))
-  .refine((paths) => new Set(paths).size === paths.length, '不可傳入重複的圖片路徑')
+const EvidencePathsSchema = z.array(z.string().trim().min(1, '圖片路徑不可為空').max(300))
+const hasUniquePaths = (paths: string[]) => new Set(paths).size === paths.length
+const duplicatePathError = '不可傳入重複的圖片路徑'
 
 export const CreateDisputeSchema = z
   .object({
     orderId: z.string().uuid('訂單編號格式不正確'),
     reason: z.literal('CONDITION_MISMATCH', {
-      errorMap: () => ({ message: '爭議原因僅限「書況不符」' }),
+      error: '爭議原因僅限「書況不符」',
     }),
     description: z
       .string()
@@ -441,8 +471,9 @@ export const CreateDisputeSchema = z
       .min(1, '請填寫爭議文字說明')
       .max(2000, '爭議說明不可超過 2,000 字'),
     evidencePhotoPaths: EvidencePathsSchema
-      .min(1, '提出爭議須至少上傳 1 張書況照片')
-      .max(10, '單次最多上傳 10 張證據圖片'),
+      .min(1, '提出爭議須至少上傳 1 張證據圖片')
+      .max(10, '單次最多上傳 10 張證據圖片')
+      .refine(hasUniquePaths, { error: duplicatePathError }),
   })
   .strict()
 
@@ -455,6 +486,7 @@ export const SellerDisputeResponseSchema = z
       .max(2000, '回應說明不可超過 2,000 字'),
     evidencePhotoPaths: EvidencePathsSchema
       .max(10, '單次最多上傳 10 張證據圖片')
+      .refine(hasUniquePaths, { error: duplicatePathError })
       .default([]),
   })
   .strict()
@@ -462,7 +494,7 @@ export const SellerDisputeResponseSchema = z
 export const AdjudicateDisputeSchema = z
   .object({
     ruling: z.enum(['BUYER_FAVORED', 'SELLER_FAVORED'], {
-      errorMap: () => ({ message: '裁決結果僅限「買家有理」或「賣家有理」' }),
+      error: '裁決結果僅限「買家有理」或「賣家有理」',
     }),
   })
   .strict()
@@ -471,7 +503,7 @@ export const CreateReviewSchema = z
   .object({
     orderId: z.string().uuid('訂單編號格式不正確'),
     rating: z
-      .number({ required_error: '請選擇 1～5 顆星等' })
+      .number({ error: (issue) => issue.input === undefined ? '請選擇 1～5 顆星等' : undefined })
       .int('星等必須為 1～5 的整數')
       .min(1, '星等最低為 1 顆星')
       .max(5, '星等最高為 5 顆星'),
@@ -533,8 +565,23 @@ export interface ReviewDto {
 }
 
 export type PublicReviewDto = Pick<ReviewDto, 'id' | 'reviewerNickname' | 'rating' | 'comment' | 'createdAt'>
+export interface PublicReviewListDto {
+  items: PublicReviewDto[]
+  averageRating: number | null
+  total: number
+}
 
-// server/modules/after-sales/dispute.service.ts（對外公開入口）
+// AfterSalesRepository 簽章查詢結果，限伺服器使用
+interface EvidenceAccessContext {
+  activeActorRole: 'MEMBER' | 'ADMIN' | null // null 表示帳號無效
+  dispute: { orderId: string; buyerEvidencePaths: string[]; sellerEvidencePaths: string[] } | null
+}
+
+interface AfterSalesRepository {
+  findDisputeForAuthCheck(actorId: string, disputeId: string): Promise<EvidenceAccessContext>
+}
+
+// server/modules/after-sales/dispute.service.ts（對外公開入口，SignedUrlResult 由 Shared Infra 提供）
 export interface IDisputeService {
   raiseDispute(actor: AuthContext, input: z.infer<typeof CreateDisputeSchema>, receivedAt: Date): Promise<DisputeDetailDto>
   submitSellerResponse(
@@ -544,7 +591,7 @@ export interface IDisputeService {
   ): Promise<DisputeDetailDto>
   getDisputeById(actor: AuthContext, event: H3Event, disputeId: string): Promise<DisputeDetailDto>
   getDisputeByOrderId(actor: AuthContext, event: H3Event, orderId: string): Promise<DisputeDetailDto>
-  // 供 admin 與 shared-infra 跨模組呼叫
+  // 後台及證據簽章路由的公開用例
   listDisputesForAdmin(actor: AuthContext, page: PageQuery): Promise<Page<AdminDisputeSummary>>
   getDisputeForAdmin(actor: AuthContext, id: string): Promise<AdminDisputeDetail>
   adjudicateDispute(
@@ -552,7 +599,7 @@ export interface IDisputeService {
     disputeId: string,
     input: z.infer<typeof AdjudicateDisputeSchema>,
   ): Promise<DisputeDetailDto>
-  authorizeEvidenceAccess(actor: AuthContext, disputeId: string, path: string): Promise<boolean>
+  getEvidenceSignedUrl(actor: AuthContext, disputeId: string, path: string): Promise<SignedUrlResult>
   hasOpenDisputesForUser(userId: string): Promise<boolean>
 }
 
@@ -565,11 +612,11 @@ export interface IReviewService {
     userId: string,
     page: number,
     pageSize: number,
-  ): Promise<{ items: PublicReviewDto[]; averageRating: number | null; total: number }>
+  ): Promise<PublicReviewListDto>
 }
 ```
 
-後台列表與詳情的投影依 [Admin §4.2](../admin/SDS_admin.md#42-adminservice-公開方法與回應型別)，經有效管理員的 User Client 讀取。參與者及管理員的證據引用均為該案路徑，前端開啟附件時才向 Shared Infra 取得短效簽章。
+後台列表與詳情的投影依 [Admin §4.2](../admin/SDS_admin.md#42-adminservice-公開方法與回應型別)，經有效管理員的 User Client 讀取。參與者及管理員的證據引用均為該案路徑，前端開啟附件時才透過簽章路由委派 After-Sales。
 
 ### 4.4 錯誤碼與訊息清單（對齊 `SDS_shared_infra.md` 註冊表）
 
@@ -578,7 +625,8 @@ export interface IReviewService {
 | `UNAUTHORIZED` | `401` | 未登入或 JWT 無效 | `請先登入後再操作` |
 | `ACCOUNT_SUSPENDED` | `403` | 帳號遭管理員停用（`isActive === false`） | `您的帳號已被停用，無法執行此操作` |
 | `FORBIDDEN` | `403` | 賣家／第三人試圖代提爭議、非該筆賣家試圖回應爭議、第三人查閱爭議或證據簽章 URL、引用他人上傳圖片路徑、非管理員試圖裁決 | `您無權限執行此操作` |
-| `VALIDATION_ERROR` | `400` | 爭議缺照片（0 張）／說明為空／原因非書況不符、星等非 1～5 整數、評價超過 500 字、圖片路徑格式不合法或含重複路徑 | 對應欄位驗證錯誤說明（由 Zod 或 `ImageUploadService` 生成） |
+| `VALIDATION_ERROR` | `400` | 爭議缺證據圖片（0 張）／說明為空／原因非書況不符、星等非 1～5 整數、評價超過 500 字、圖片路徑格式不合法或含重複路徑 | 對應欄位驗證錯誤說明（由 Zod 或 `ImageUploadService` 生成） |
+| `EXTERNAL_SERVICE_UNAVAILABLE` | `503` | Storage 簽章服務暫時不可用 | 共用服務錯誤訊息 |
 | `NOT_FOUND` | `404` | 指定之訂單 ID 或爭議 ID 不存在 | `找不到指定的訂單或爭議案件` |
 | `INVALID_STATE_TRANSITION` | `409` | 非 `PENDING_CONFIRMATION` 狀態提出爭議（`BR-006`）、已裁決爭議重複回應或重複裁決（`NFR-002`）、對非 `COMPLETED`（含 `CANCELLED`／`DISPUTED`）訂單提交評價（`BR-009`） | `目前訂單或爭議狀態不允許執行此操作` |
 | `CONFLICT` | `409` | 該訂單已存在爭議案件，或同一評價者對同一筆訂單重複提交評價（`UNIQUE(order_id, reviewer_id)`，`FR-019`） | `不可重複提出爭議或重複評價` |
@@ -597,13 +645,13 @@ export interface IReviewService {
 | :--- | :--- | :---: | :--- |
 | **買賣雙方查詢自己參與之爭議／公開評價列表** | `User Client`（`getUserClient(event)`） | **是** | 帶入使用者 JWT，由 `disputes_participant_or_admin_select` 與 `reviews_participant_select` RLS 約束關聯資料。公開評價經 `public_reviews` 查詢且回傳公開 DTO；所有表對 `anon`/`authenticated` 撤銷寫入權限 |
 | **建立爭議、賣家回應、管理員裁決（含寫入稽核）、提交評價（含重算平均星等）** | `Service Role Client`（`getServiceRoleClient()`） | 否（繞過 RLS） | 呼叫前必經 Nitro `ServerGuards` 並於 RPC 內重驗參與者／管理員身分、前置狀態與 `p_received_at < deadline`；所有寫入 RPC 一律對 `PUBLIC, anon, authenticated` 撤銷執行權 |
-| **簽章 URL 授權查驗與私有桶影像簽發** | `Service Role Client`（`getServiceRoleClient()`） | 否（繞過 RLS） | 先透過 `DisputeService.authorizeEvidenceAccess()` 確認呼叫者為關聯訂單買家、賣家或 `ADMIN` 且目標 `path` 確實隸屬於該爭議之 `buyer_evidence_paths` 或 `seller_evidence_paths`，方簽發 300 秒短效 URL |
+| **簽章 URL 授權查驗與私有桶影像簽發** | `Service Role Client`（`getServiceRoleClient()`） | 否（繞過 RLS） | `DisputeService.getEvidenceSignedUrl` 重驗帳號有效性、關聯訂單參與者或目前管理員身分，以及 `buyer_evidence_paths` 或 `seller_evidence_paths` 白名單，全部通過後才呼叫 Storage 簽發 300 秒短效 URL |
 
 ### 5.2 爭議私有證據隔離與防兩階段 IDOR（`FR-018`, `NFR-007`）
 
 - **私有儲存桶與短效簽章**：所有爭議照片與外部對話截圖一律由 `shared-infra` `ImageUploadService` 存於**私有 Bucket `dispute-evidence`**（`publicUrl = null`），禁止瀏覽器直傳或公開匿名讀取。
 - **路徑歸屬強制綁定**：買家提出爭議或賣家提交回應時，除通過 `sharp` 解碼外，後端一律呼叫 `ImageUploadService.verifyOwnedImages({ actorId, purpose: 'dispute_evidence', paths })` 驗證每條路徑前綴確為 `dispute_evidence/<actorId>/...` 且檔案存在，徹底阻絕攻擊者將他人私有證據路徑掛進自己爭議中偷窺圖片（IDOR）。
-- **證據範圍白名單**：`authorizeEvidenceAccess(actor, disputeId, path)` 不只檢核使用者為買／賣家或管理員，亦檢核該 `path` 必須存在於該筆 `dispute` 的證據陣列內，防止已取得某案權限之使用者請求讀取無關路徑。
+- **證據範圍白名單**：`getEvidenceSignedUrl(actor, disputeId, path)` 只為指定案件證據陣列內的路徑簽發網址。
 
 ### 5.3 評價不可竄改與去識別化保護（`FR-019`, `FR-024`, `BR-009`）
 
@@ -1020,37 +1068,42 @@ GRANT EXECUTE ON FUNCTION public.submit_review_atomic(uuid, uuid, smallint, time
 
 | 需求編號 | 負責元件／介面／SQL | 驗證方式／備註 |
 | :--- | :--- | :--- |
-| **`FR-017`** | `POST /api/disputes`, `CreateDisputeSchema`, `DisputeService.raiseDispute`, `ImageUploadService.verifyOwnedImages`, `create_dispute_atomic` | 驗證買家於 `PENDING_CONFIRMATION` 且 `now < confirmDeadline` 附 ≥1 張實拍與說明提出爭議、轉 `DISPUTED`、暫停自動完成並隱藏賣家收件個資（`UT-AFS-01`～`UT-AFS-04`） |
-| **`FR-018`** | `POST /api/disputes/:id/respond`, `GET /api/disputes/:id`, `DisputeService.submitSellerResponse`, `DisputeService.adjudicateDispute`, `adjudicate_dispute_atomic`, `/api/uploads/signed-url` | 驗證賣家上傳照片／外部對話截圖回應、買賣雙方與管理員透過私有桶簽章檢視證據、管理員裁決寫入 `audit_logs` 並正確聯動訂單／刊登狀態（`UT-AFS-05`～`UT-AFS-09`） |
-| **`FR-019`** | `POST /api/reviews`, `GET /api/reviews`, `CreateReviewSchema`, `ReviewService.submitReview`, `AfterSalesPolicy.calculateRoundedAverageRating`, `submit_review_atomic`, `trg_reviews_immutable` | 驗證 1～5 整數星等、文字 ≤500 字、限評 1 次（`UNIQUE(order_id, reviewer_id)`）、不可修改刪除、算術平均四捨五入至小數一位及已刪帳顯示「已刪除使用者」（`UT-AFS-10`～`UT-AFS-15`） |
+| **`FR-017`** | `POST /api/disputes`, `CreateDisputeSchema`, `DisputeService.raiseDispute`, `ImageUploadService.verifyOwnedImages`, `create_dispute_atomic` | 驗證買家於 `PENDING_CONFIRMATION` 且 `now < confirmDeadline` 附 1～10 張證據圖片與說明提出爭議、轉 `DISPUTED`、暫停自動完成並隱藏賣家收件個資（`UT-AFS-01`～`UT-AFS-04`） |
+| **`FR-018`** | `POST /api/disputes/:id/respond`, `GET /api/disputes/:id`, `DisputeService.submitSellerResponse`, `DisputeService.adjudicateDispute`、`getEvidenceSignedUrl`, `adjudicate_dispute_atomic`, `/api/uploads/signed-url` | 驗證賣家上傳照片／外部對話截圖回應、買賣雙方與管理員透過私有桶簽章檢視證據、管理員裁決寫入 `audit_logs` 並正確聯動訂單／刊登狀態（`UT-AFS-05`～`UT-AFS-09`） |
+| **`FR-019`** | `POST /api/reviews`, `GET /api/reviews`, `CreateReviewSchema`, `ReviewService.submitReview`, `submit_review_atomic`, `trg_reviews_immutable` | 驗證 1～5 整數星等、文字 ≤500 字、限評 1 次（`UNIQUE(order_id, reviewer_id)`）、不可修改刪除、算術平均四捨五入至小數一位及已刪帳顯示「已刪除使用者」（`UT-AFS-10`～`UT-AFS-15`、`INT-AFS-01`） |
 | **`BR-006`** | `AfterSalesPolicy.assertCanRaiseDispute`, `create_dispute_atomic` 前置狀態檢核 | 驗證 `PENDING_SHIPMENT`、`SHIPPING`、`COMPLETED`、`CANCELLED`、`DISPUTED` 皆拒提爭議並回 `409`（`UT-AFS-01`） |
 | **`BR-007`** | `CreateDisputeSchema`（`reason === 'CONDITION_MISMATCH'`）, `SellerDisputeResponseSchema`, `disputes.reason` CHECK 約束 | 驗證非「書況不符」原因遭拒，且雙方均可附加照片與外部對話截圖（`UT-AFS-03`, `UT-AFS-05`） |
 | **`BR-008`** | `AdjudicateDisputeSchema`, `AfterSalesPolicy.assertCanAdjudicate`, `adjudicate_dispute_atomic` 二元分支 | 驗證僅接受 `BUYER_FAVORED`（→ `CANCELLED` / `INACTIVE`）與 `SELLER_FAVORED`（→ `COMPLETED` / `SOLD`），並拒絕二次裁決（`UT-AFS-07`～`UT-AFS-09`） |
-| **`BR-009`** | `AfterSalesPolicy.assertCanSubmitReview`, `DeadlineClock.isBeforeDeadline`, `submit_review_atomic` | 驗證已取消訂單拒評（`409`）、`now === reviewDeadline` 滿期限拒評（`422`）（`UT-AFS-10`, `UT-AFS-11`） |
+| **`BR-009`** | `AfterSalesPolicy.assertCanSubmitReview`, `DeadlineClock.isBeforeDeadline`, `submit_review_atomic` | 驗證已取消訂單拒評（`409`）、`now === reviewDeadline` 滿期限拒評（`422`）（`UT-AFS-10`, `UT-AFS-11`、`INT-AFS-01`） |
 | **`NFR-002`** | Order §3.3 狀態轉移契約與 `create_dispute_atomic` / `adjudicate_dispute_atomic` 列鎖及狀態檢查 | 驗證所有爭議與裁決嚴格遵循合法訂單狀態轉移（`UT-AFS-01`, `UT-AFS-08`, `UT-AFS-09`） |
+| **`NFR-005`** | `getEvidenceSignedUrl`、伺服器帳號有效性與白名單檢核 | 非關聯身分、停用或跨案路徑均不簽章（`UT-AFS-06`、Admin `INT-ADM-05`） |
 | **`NFR-007`** | `shared-infra` `ImageUploadService.verifyOwnedImages` & `POST /api/uploads/images`（`sharp` 解碼與 5 MB 檢查） | 驗證拒絕未驗證、他人歸屬或不存在之圖片路徑；檔案解碼／格式／大小由 `shared-infra` 單元測試覆蓋（`UT-AFS-04`, `UT-AFS-06`） |
 
 ---
 
 ## 8. 單元測試規劃（Unit Test Plan）
 
-所有測試置於 `tests/unit/after-sales/*.spec.ts`，以 Vitest 搭配純函式直測及 Fake `AfterSalesRepository`／Fake `OrderService`／Fake `ImageUploadService`／Fake `DeadlineClock` 執行，無須連線真實 Supabase（直接銜接 HW5 Part B）：
+所有測試置於 `tests/unit/after-sales/*.spec.ts`，以 Vitest 搭配純函式直測及 Fake `AfterSalesRepository`／Fake `OrderService`／Fake `ImageUploadService`／Fake `StorageGateway`／Fake `DeadlineClock` 執行，無須連線真實 Supabase（直接銜接 HW5 Part B）：
 
 | 測試編號 | 目標元件 | 測試情境 | 預期結果 |
 | :--- | :--- | :--- | :--- |
 | **`UT-AFS-01`** | `DisputeService` / `AfterSalesPolicy` | 對 `PENDING_SHIPMENT`、`SHIPPING`、`COMPLETED`、`CANCELLED` 或已 `DISPUTED` 訂單呼叫 `raiseDispute()` | 拒絕提出爭議並拋出 `AppError(409, 'INVALID_STATE_TRANSITION')`（`BR-006`） |
 | **`UT-AFS-02`** | `DisputeService` / `AfterSalesPolicy` | 買家於 `now === confirmDeadline`（剛好滿確認期限）與 `now > confirmDeadline` 提出爭議 | 拋出 `AppError(422, 'DEADLINE_EXPIRED')`，不建立爭議亦不寫入資料庫 |
-| **`UT-AFS-03`** | `CreateDisputeSchema` | 傳入 0 張照片、`reason` 非 `'CONDITION_MISMATCH'`、空白 `description` 或超過 2,000 字 | Zod `.strict()` 驗證失敗，回傳 `VALIDATION_ERROR` |
+| **`UT-AFS-03`** | `CreateDisputeSchema` | 匯入 Zod 4 Schema。買家附件張數 0、1、10、11；重複／trim 後重複路徑、錯誤原因及空白或過長說明；賣家省略附件、10／11 張及重複路徑 | 買家接受 1～10 張單一陣列，賣家省略得 `[]`，非法輸入映射 `400 VALIDATION_ERROR`。 |
 | **`UT-AFS-04`** | `DisputeService` | 賣家／第三人呼叫 `raiseDispute()`；以及買家傳入他人 `actorId` 或不存在的 `evidencePhotoPaths` | 非買家或他人圖片拋出 `403 FORBIDDEN`；不存在路徑由 Fake `ImageUploadService` 拋出 `422 IMAGE_NOT_FOUND` |
 | **`UT-AFS-05`** | `DisputeService` | 該筆訂單賣家於 `PENDING` 爭議提交文字回應與對話截圖；以及在已裁決爭議上再次提交回應 | 未裁決時成功呼叫 `respondDisputeAtomic`；已裁決時拋出 `409 INVALID_STATE_TRANSITION` |
-| **`UT-AFS-06`** | `DisputeService` | 買家、賣家、管理員與無關第三人分別呼叫 `authorizeEvidenceAccess(actor, disputeId, path)`（含傳入非本案路徑） | 本案買賣雙方及管理員且路徑屬於該案時回傳 `true`；第三人或跨案路徑拋出 `403 FORBIDDEN` |
+| **`UT-AFS-06`** | `DisputeService` | 分別以本案買家、賣家、有效管理員、無關會員及停用／刪除帳號請求；另測不存在案件、別案路徑、類似前綴及 Storage 故障 | 合法時只以固定桶名及 300 秒呼叫一次並回傳原簽章結果；任何授權拒絕或案件不存在均完全不呼叫簽章器；Storage 暫時失敗回 `503` |
 | **`UT-AFS-07`** | `AdjudicateDisputeSchema` / `DisputeService` | 非管理員（`role: 'MEMBER'`）呼叫 `adjudicateDispute()`；或傳入無效 `ruling` 值 | 非管理員拋出 `403 FORBIDDEN`；無效裁決結果遭 Zod 拒絕 |
 | **`UT-AFS-08`** | `DisputeService` | 管理員對 `PENDING` 爭議執行 `BUYER_FAVORED` 裁決 | `adjudicateDisputeAtomic` 將訂單轉 `CANCELLED`、刊登轉 `INACTIVE`、寫入 `DISPUTE_ADJUDICATE` 稽核紀錄 |
 | **`UT-AFS-09`** | `DisputeService` | 管理員對 `PENDING` 爭議執行 `SELLER_FAVORED` 裁決；以及對已裁決爭議重複裁決 | 首次成功轉 `COMPLETED`／刊登 `SOLD` 並開啟 `review_deadline`；重複裁決拋出 `409 INVALID_STATE_TRANSITION` |
 | **`UT-AFS-10`** | `ReviewService` / `AfterSalesPolicy` | 對 `CANCELLED`（含買家有理裁決後）或未完成訂單呼叫 `submitReview()` | 拋出 `AppError(409, 'INVALID_STATE_TRANSITION')`（已取消訂單不可評價，`BR-009`） |
 | **`UT-AFS-11`** | `ReviewService` / `AfterSalesPolicy` | 於 `now === reviewDeadline`（剛好滿 336h）與 `now < reviewDeadline` 提交評價 | `now < reviewDeadline` 成功建評；`now === reviewDeadline` 拋出 `AppError(422, 'DEADLINE_EXPIRED')` |
 | **`UT-AFS-12`** | `ReviewService` | 同一評價者對同一已完成訂單第二次呼叫 `submitReview()`（Fake Repository 拋出 `CONFLICT`） | 拋出 `AppError(409, 'CONFLICT')`，維持每方每筆限評 1 次 |
-| **`UT-AFS-13`** | `CreateReviewSchema` | 測試 `rating` 為 `0`、`6`、`4.5`（非整數）、`1`、`5`，以及 `comment` 500 字 vs 501 字與夾帶多餘欄位 `reviewerId` | 非法星等、超過 500 字或多餘欄位遭拒；合法範圍通過 |
-| **`UT-AFS-14`** | `AfterSalesPolicy` | 呼叫 `calculateRoundedAverageRating()` 測試 `[]`、`[5, 4, 4]`（4.333）、`[5, 4, 5]`（4.667）、`[4, 5]`（4.5）與 `[4, 5, 5, 5]`（4.75） | 分別精確回傳 `null`、`4.3`、`4.7`、`4.5`、`4.8`（四捨五入至小數一位） |
+| **`UT-AFS-13`** | `CreateReviewSchema` | 測試漏填 `rating`、星等為 `0`、`6`、`4.5`（非整數）、`1`、`5`，以及 `comment` 500 字 vs 501 字與夾帶多餘欄位 `reviewerId` | 非法星等、超過 500 字或多餘欄位遭拒；漏填映射 `400 VALIDATION_ERROR`、`rating` 欄位「請選擇 1～5 顆星等」；合法範圍通過 |
+| **`UT-AFS-14`** | `ReviewService`／Repository 映射 | Fake Repository 回傳持久化平均值 `4.8`，當頁只含一筆 5 星；另測該頁為空但仍有歷史評價，以及無評價時回 `null` | Service 保留 `4.8` 或 `null`，與當頁星等或筆數無關；Repository 將 `average_rating` 投影為 `number \| null` |
 | **`UT-AFS-15`** | `ReviewService` | 查詢含已刪除帳號評分之評價清單（`reviewerNickname: '已刪除使用者'`） | 既有星等與內容完整保留公開顯示，評價者署名呈現「已刪除使用者」（`FR-024`） |
 | **`UT-AFS-16`** | `DisputeService` | 呼叫 `hasOpenDisputesForUser(userId)` 測試使用者存在 `PENDING` 爭議 vs 僅有已裁決爭議 | 存在 `PENDING` 爭議回傳 `true`（阻擋刪帳）；僅已裁決爭議回傳 `false` |
+
+## 9. 實作整合驗證規劃
+
+`INT-AFS-01`（`FR-019`、`BR-009`）納入 #35 STS，在 #36 建立的獨立 PostgreSQL 本地／CI 環境套用實際 migration 及可重現的資料。以不同筆已完成且未逾期的訂單經 `submit_review_atomic` 寫入同一被評價者的 `[4, 5, 5, 5]`，斷言最後一次 RPC 及 `users.average_rating` 都為 `4.8`，並驗證無評價者資料仍是 SQL `NULL`。公開評價 API、Account 公開檔案及 Browse 賣家資料都應沿用保存值，包含評價分頁只回傳一筆 5 星的情境。
