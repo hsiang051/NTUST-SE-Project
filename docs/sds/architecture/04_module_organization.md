@@ -66,7 +66,7 @@
 │   ├── migrations/                        # SQL Migrations（資料表、索引、RLS Policy、Atomic RPC、pg_cron）
 │   └── seed.sql                           # 預設管理員帳號（NFR-005）
 │
-├── tests/                                 # Vitest 自動化測試（支援 HW5 Part B）
+├── tests/                                 # Vitest 自動化測試（對接 #35 STS 與正式實作驗證）
 │   ├── unit/                              # 依 7 模組拆分之高速單元測試（使用 Fake/Stub，不依賴外部網路或 DB）
 │   │   ├── account/
 │   │   ├── listing/
@@ -200,8 +200,8 @@ flowchart LR
 
 - **檔案命名**：後端與共用檔一律採用 `kebab-case` 加職責後綴（`order.service.ts`、`order.state-machine.ts`、`order.repository.ts`、`order.schema.ts`）；Vue 元件採 `PascalCase`（`OrderStatusBadge.vue`）；Composable 採 `use<Name>.ts`。
 - **統一錯誤結構**：所有 `/api/*` 錯誤均經 `toHttpError` 轉為一致格式 `{ error: { code, message, details, requestId } }`，避免外洩資料庫堆疊或內部實作細節。
-- **單元測試慣例（銜接 HW5 Part B）**：
-  - 測試檔命名為 `<target>.spec.ts`，置於 `tests/unit/<module>/`。
+- **單元測試慣例（對接 #35 STS 與 `AGENTS.md` 第 5 節）**：
+  - 設計階段暫以 `<target>.spec.ts` 表示目標模組測試規格，置於 `tests/unit/<module>/`；正式實作階段依 [AGENTS.md](../../../AGENTS.md) 第 5 節於相同目錄結構下區分人工測試與 AI 測試檔名：`<target>.human.spec.ts` 與 `<target>.ai.spec.ts`。
   - 每個單元測試案例維持單一責任，優先覆蓋純函式 `*.policy.ts` / `*.state-machine.ts` 以及注入 Fake Repository / Fake Adapter 的 `*.service.ts`，確保無須連線真實 Supabase 即可透過 `pnpm test`（`vitest run`）快速驗證回歸。
 
 ---
@@ -212,8 +212,8 @@ flowchart LR
 
 | 順序 | 主責與相依契約 |
 | :--- | :--- |
-| `0000_account_schema.sql` | Account 建立 `users`、驗證 Token、公開檔案投影與基礎授權。 |
-| `0001_baseline_security.sql` | Shared Infra 建立 `is_admin()` 與基準權限。Account 在此之後套用本人／管理員 policy。 |
+| `0000_account_schema.sql` | Account 建立 `users`、驗證 Token、公開檔案投影與基礎撤權／授權。 |
+| `0001_baseline_security.sql` | Shared Infra 建立 `is_admin()` 與基準預設函式權限；Account 隨即套用依賴 `public.is_admin()` 之 `users_select_own_or_admin` RLS Policy。 |
 | `0002_audit_logs.sql` | Shared Infra 建立 `audit_logs`、交易內追加函式及後台讀取 RPC，參照 Account 帳號列。 |
 | `0003_system_settings.sql` | Admin 建立並初始化唯一設定列，預設為 72／72／336 小時。期限更新 RPC 使用共用稽核函式。 |
 | `0004_immutable_auth_email.sql` | Account 部署 Email 不可修改的 Auth Trigger。 |

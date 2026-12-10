@@ -13,6 +13,7 @@ classDiagram
 
     class IsbnUtils {
         <<shared/utils/isbn.ts>>
+        +compactIsbn(input) string
         +normalizeIsbn(input) string?
     }
 
@@ -24,6 +25,10 @@ classDiagram
         +editListing(actor, listingId, input) ListingDto
         +delistListing(actor, listingId) ListingDto
         +relistListing(actor, listingId, input) ListingDto
+        +countListingsBySeller(actor, sellerId) number
+        +listListingsForAdmin(actor, page) Page~AdminListingSummary~
+        +getListingForAdmin(actor, id) AdminListingDetail
+        +forceDelistForAdmin(actor, id) void
     }
 
     class ListingPolicy {
@@ -44,7 +49,7 @@ classDiagram
 
     class ExternalBookClient {
         <<interface>>
-        +lookupByIsbn(isbn13) ExternalBookMetadata
+        +lookupByIsbn(isbn13) ExternalBookMetadata?
     }
 
     class ImageUploadService {

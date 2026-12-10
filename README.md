@@ -16,4 +16,4 @@
 | 原始構想 | [document.md](./docs/archive/document.md) | 基礎規格書（產品定位、初步流程與核心實體構想） |
 | 需求分析 | [SRS.md](./docs/SRS.md) | 軟體需求規格書（v1.0 需求基線定稿：FR / BR / NFR / Q 決議） |
 | 系統分析 | [UML_DIAGRAMS.md](./docs/uml/UML_DIAGRAMS.md) | UML 模型規格書（v1.2 使用案例圖、類別圖、狀態機圖、循序圖與 `.mmd` 原始檔） |
-| 系統設計 | [SDS 總覽](./docs/sds/README.md) | 軟體設計規格書（v0.1 架構總覽、設計決策、Nuxt 4 模組組織、SOUP 清冊與 7 大模組模板） |
+| 系統設計 | [SDS 總覽](./docs/sds/README.md) | 軟體設計規格書（v1.1 實作前設計基線：架構總覽、設計決策、Nuxt 4 模組組織、SOUP 清冊與 7 大模組細部設計） |

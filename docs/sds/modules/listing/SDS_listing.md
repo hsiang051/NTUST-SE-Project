@@ -4,8 +4,8 @@
 | :--- | :--- |
 | 文件編號 | `SDS-MOD-02` |
 | 所屬模組 | 書籍與刊登管理模組（`listing`） |
-| 文件版本 | `v1.0` |
-| 文件狀態 | **Part A 已整合（待團隊 PR 審查）** |
+| 文件版本 | `v1.1` |
+| 文件狀態 | **實作前設計基線候選（2026-12-10，依 #34 最終整合檢查更新）** |
 | 負責組員 | `@hsiang051`（Issue #8 指派） |
 | 對應程式碼目錄 | `app/pages/listings/`, `app/components/listing/`, `server/api/books/`, `server/api/listings/`, `server/modules/listing/`, `tests/unit/listing/` |
 | 同資料夾圖檔規範 | 本模組之 `.mmd` 檔一律存放於本資料夾（例如 `./listing_class_diagram.mmd`、`./listing_publish_sequence.mmd`） |
@@ -23,10 +23,12 @@
 
 | 需求編號 | 需求摘要 | 備註 |
 | :--- | :--- | :--- |
+| **`FR-004`** | 個人檔案顯示賣家刊登數量（透過 `ListingService.countListingsBySeller` 提供唯讀統計） | 協作（與 `account`） |
 | **`FR-005`** | 賣家建立、編輯、上架、下架刊登；狀態為 `ACTIVE / LOCKED / SOLD / INACTIVE`；`LOCKED` 與 `SOLD` 不可編輯；`INACTIVE` 經確認在庫、更新書況與檢核後可手動重上架 | 主責 |
 | **`FR-006`** | 輸入 ISBN 透過外部 API（Google Books API 或 Open Library API）帶入書名、作者、出版社與封面；查無資料提示手動填寫 | 主責（外部呼叫委派 `shared-infra`） |
 | **`FR-007`** | 手動填寫書目（書名、作者、12 項預設分類必填；ISBN、出版社、版次、封面選填；符合字數與 ISBN-10/13 格式限制） | 主責 |
 | **`FR-008`** | 每筆刊登必填 1～5 張實拍照片與賣家實拍聲明，於建立送出與上架時檢核 | 主責 |
+| **`FR-021`** | 管理員查看所有刊登並強制下架違規刊登（`ACTIVE → INACTIVE` 並同交易寫入稽核） | 協作（與 `admin`） |
 | **`BR-001`** | 一筆刊登代表一本實體書；價格限新臺幣整數 NT$1～100,000 | 主責 |
 | **`BR-010`** | `Book` 與 `Listing` 分開保存；有 ISBN 以 ISBN 去重，無 ISBN 不自動去重，不同版次視為不同書目 | 主責 |
 | **`BR-013`** | 訂單取消後刊登轉 `INACTIVE`，須由賣家手動確認在庫、更新書況並通過檢核後方可重新上架 | 協作（與 `order`） |
@@ -45,7 +47,7 @@
 | `ExternalBookClient` | `server/modules/shared-infra/external-book.client.ts` | 依 ISBN 向 Google Books API 或 Open Library API 查詢，封裝供應商選擇、資料轉換、逾時與降級。 | 由 `shared-infra` 管理 Adapter |
 | `ImageUploadService` | `server/modules/shared-infra/image-upload.service.ts` | 共用上傳端點委派格式、大小及完整解碼檢核。Listing 在建立、換照片及重新上架前，透過 `verifyOwnedImages` 查驗照片路徑的用途、歸屬與存在性。 | 由 `shared-infra` 管理圖片驗證與 Storage Adapter |
 
-前端以 HTTP 與 `shared/` 共用契約互動。Nitro Route Handler 執行守衛、解析 DTO、呼叫 Service 和轉換 HTTP 錯誤。Service 接收伺服器建立的權限上下文，依賴透過建構子或工廠注入。Listing 沿用 `DD-03` 的共用 Adapter，Policy 維持純函式。圖中 `ListingPhoto` 為持久化明細，對應 UML 的 `Listing.photoUrls`。`Book` 的選填欄位與刪帳後 `sellerId` 的空值規則見第 6 節。照片查驗採用已合併的 [PR #13](https://github.com/hsiang051/NTUST-SE-Project/pull/13) 所定義的 `ImageUploadService.verifyOwnedImages`。
+前端以 HTTP 與 `shared/` 共用契約互動。Nitro Route Handler 執行守衛、解析 DTO、呼叫 Service 和轉換 HTTP 錯誤。Service 接收伺服器建立的權限上下文，依賴透過建構子或工廠注入。Listing 沿用 `DD-03` 的共用 Adapter，Policy 維持純函式。圖中 `ListingPhoto` 為持久化明細，對應 UML 的 `Listing.photoUrls`。`Book` 的選填欄位見第 6 節；依 Part A 決議 1A，`seller_id` 維持 `NOT NULL`，刪帳後指向去識別化帳號列。照片查驗採用已合併的 [PR #13](https://github.com/hsiang051/NTUST-SE-Project/pull/13) 所定義的 `ImageUploadService.verifyOwnedImages`。
 
 原始圖檔：[listing_class_diagram.mmd](./listing_class_diagram.mmd)
 
@@ -65,6 +67,7 @@ classDiagram
 
     class IsbnUtils {
         <<shared/utils/isbn.ts>>
+        +compactIsbn(input) string
         +normalizeIsbn(input) string?
     }
 
@@ -76,6 +79,10 @@ classDiagram
         +editListing(actor, listingId, input) ListingDto
         +delistListing(actor, listingId) ListingDto
         +relistListing(actor, listingId, input) ListingDto
+        +countListingsBySeller(actor, sellerId) number
+        +listListingsForAdmin(actor, page) Page~AdminListingSummary~
+        +getListingForAdmin(actor, id) AdminListingDetail
+        +forceDelistForAdmin(actor, id) void
     }
 
     class ListingPolicy {
@@ -96,7 +103,7 @@ classDiagram
 
     class ExternalBookClient {
         <<interface>>
-        +lookupByIsbn(isbn13) ExternalBookMetadata
+        +lookupByIsbn(isbn13) ExternalBookMetadata?
     }
 
     class ImageUploadService {
@@ -382,8 +389,8 @@ interface ListingService {
 | 邊界 | 控制 |
 | :--- | :--- |
 | Nitro 守衛 | `requireAuth` 驗證 Session。ISBN 查詢、刊登建立及重新上架另須 `requireVerifiedUser`，取應用層的 `users.is_email_verified` 與 `is_active` 狀態。編輯與下架要求本人及未停用。本人以 Session ID 比對 `seller_id`，並在 RPC 內再次檢查。 |
-| Nitro User Client | `serverSupabaseClient(event)` 帶入請求的 JWT，由本人列表／詳情查詢使用。Browse 公開讀取同樣受 RLS 約束，匿名僅可看允許公開的在售資料。 |
-| Nitro Service Role Client | `serverSupabaseServiceRole(event)` 限第 6.3 節的原子寫入或特權狀態操作。守衛完成後由伺服器傳入 `actorId`，RPC 按操作重查帳號、擁有權及前置狀態。瀏覽器只經 Nitro 呼叫業務操作，金鑰留在伺服器。 |
+| Nitro User Client | `SupabaseClientProvider.getUserClient(event)`（內部封裝 `serverSupabaseClient(event)`）帶入請求的 JWT，由本人列表／詳情及後台唯讀查詢使用。Browse 公開讀取同樣受 RLS 約束，匿名僅可看允許公開的在售資料。 |
+| Nitro Service Role Client | `SupabaseClientProvider.getServiceRoleClient()`（透過請求範圍 Adapter 封裝 `serverSupabaseServiceRole(event)`）限第 6.3 節的原子寫入或特權狀態操作。守衛完成後由伺服器傳入 `actorId`，RPC 按操作重查帳號、擁有權及前置狀態。瀏覽器只經 Nitro 呼叫業務操作，金鑰留在伺服器。 |
 | 前端輸入 | Zod 拒絕額外鍵（如 `sellerId`、`actorId`、`status`）。任意 URL 只允許用作書目封面，刊登實拍引用只能來自共用上傳。書況與書目文字以純文字顯示。 |
 | 實拍照片 | Storage 寫入限通過共用上傳管線。Listing 透過 `verifyOwnedImages` 確認物件存在於 `listing-photos`、用途為 `listing_photo`，且路徑的賣家 UUID 等於伺服器驗證取得的 `actorId`。該路徑前綴由伺服器在上傳時產生，檔案禁止使用者覆寫或刪除。重新上架沿用原物件時也須重新確認引用資格。 |
 | 個資最小化 | Listing 僅使用賣家識別碼做授權與關聯。公開刊登回應限展示內容及賣家公開暱稱、平均評價（FR-004、FR-011），本人 DTO 限第 4.2 節欄位。帳號憑證、Email 及買家收件資料均由原主責模組管理。醫療器材相關網路安全與風險條款（IEC 81001-5-1、ISO 14971）為 `N/A`。 |
@@ -392,14 +399,14 @@ interface ListingService {
 
 ## 6. 資料模型與持久化設計（Data Schema & Persistence）
 
-### 6.1 PostgreSQL Schema、約束與索引
+### 6.1 PostgreSQL Schema、約束與索引（`supabase/migrations/0005_listing.sql`）
 
 欄位位於 `public` schema。`ListingStatus` 與 `BookCategory` 分別映射為 PostgreSQL `listing_status` 與 `book_category` enum，採 §3.4／§4.3 的值。所有主鍵 UUID 保持穩定，時間使用 `timestamptz`，顯示為 Asia/Taipei。各欄位預設 `NOT NULL`，表內標示可空者除外。
 
 | 資料表 | 欄位、型別與約束 |
 | :--- | :--- |
 | `books` | `id uuid PK DEFAULT gen_random_uuid()`；`isbn text NULL`，有值時須為以 978 或 979 開頭的 13 位數字；`title text`、`author text`（修剪後 1～200 字）；`publisher text NULL`、`edition text NULL`（有值時修剪後 1～200 字）；`category book_category`；`cover_url text NULL`（有值為 HTTP(S) URL，由 Zod 驗證）。 |
-| `listings` | `id uuid PK DEFAULT gen_random_uuid()`；`book_id uuid`，FK 至 `books(id) ON DELETE RESTRICT`；`seller_id uuid NOT NULL`，FK 至 `public.users(id) ON DELETE RESTRICT`，刪帳後仍指向去識別化歷史列；`price integer CHECK (price BETWEEN 1 AND 100000)`；`condition_description text`（修剪後 1～2,000 字）；`photo_declaration boolean CHECK (photo_declaration)`；`status listing_status` 由 RPC 設定，`ACTIVE`／`LOCKED` 須有賣家；`created_at timestamptz DEFAULT now()`、`updated_at timestamptz DEFAULT now()`，寫入成功時更新後者。 |
+| `listings` | `id uuid PK DEFAULT gen_random_uuid()`；`book_id uuid`，FK 至 `books(id) ON DELETE RESTRICT`；`seller_id uuid NOT NULL`，FK 至 `public.users(id) ON DELETE RESTRICT`，刪帳後仍指向去識別化歷史列；`price integer CHECK (price BETWEEN 1 AND 100000)`；`condition_description text`（修剪後 1～2,000 字）；`photo_declaration boolean CHECK (photo_declaration)`；`status listing_status` 由 RPC 設定；`created_at timestamptz DEFAULT now()`、`updated_at timestamptz DEFAULT now()`，寫入成功時更新後者。 |
 | `listing_photos` | `listing_id uuid`，FK 至 `listings(id) ON DELETE RESTRICT`；`position smallint CHECK (position BETWEEN 1 AND 5)`；`storage_path text`（共用服務產生的路徑，桶別固定為刊登照片）；複合 PK `(listing_id, position)`，同一刊登 `UNIQUE (listing_id, storage_path)`。 |
 
 必填文字在資料庫以 `CHECK (char_length(btrim(column)) BETWEEN 1 AND upper_bound)` 拒絕空白或超限值，RPC 僅寫入已依 §4.3 修剪的文字。刊登不存在庫存數量欄位。成立的刊登相片以寫入 RPC 在交易內維持 1～5 張與連續順序；編輯替換採同交易重建明細。照片與 DB 分開儲存，Listing 保留上傳物件供表單重試，下架與重上架均保留原訂單與評價。
@@ -460,7 +467,7 @@ GRANT SELECT ON public.browse_active_listings TO anon, authenticated;
 | `listing_force_delist(p_actor_id uuid, p_listing_id uuid)` | 鎖定並重驗有效管理員，再鎖定該筆刊登。限定 `ACTIVE → INACTIVE`，以 `append_audit_log` 寫入 `LISTING_FORCE_DELIST`。查無刊登回 404，狀態不符回 409，稽核失敗整筆回滾。 |
 
 照片路徑格式、數量、唯一性與聲明由 RPC 再確認。物件存在性與上傳驗證由 Service 在進入 RPC 前向共用服務查驗。修改刊登與替換照片均透過這些寫入路徑，保留跨表一致性；跨模組訂單 RPC 僅依第 3.4 節協調刊登狀態轉移。
-權限按 SDS v0.1.1 設定。基準 migration 由團隊指定 RPC 建立角色並依架構套用 `ALTER DEFAULT PRIVILEGES … REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated`。Listing 各函式另明確撤權及授權。
+權限按 SDS 架構規範（[系統架構總覽 §2.2](../../architecture/02_architecture_overview.md#22-系統部署拓樸與信任邊界deployment-trust-boundaries)）設定。基準 migration 由團隊指定 RPC 建立角色並依架構套用 `ALTER DEFAULT PRIVILEGES … REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated`。Listing 各函式另明確撤權及授權。
 
 ```sql
 REVOKE EXECUTE ON FUNCTION public.listing_create(uuid, jsonb) FROM PUBLIC, anon, authenticated;
@@ -480,6 +487,7 @@ GRANT EXECUTE ON FUNCTION public.listing_force_delist(uuid, uuid) TO service_rol
 
 | 需求編號 | 負責元件／介面 | 驗證方式／備註 |
 | :--- | :--- | :--- |
+| `FR-004` | `ListingService.countListingsBySeller` | 提供 Account 個人檔案與後台使用者詳情之刊登數量唯讀查詢 |
 | `FR-005` | `ListingService`、`ListingPolicy`、四個賣家寫入 RPC | UT-LST-01、02、08、09；驗證本人權限、四種狀態與同列並行鎖定 |
 | `FR-006` | `GET /api/books/isbn`、`ExternalBookClient` | UT-LST-03、04；命中帶入欄位，查無／逾時降級可手動完成 |
 | `FR-007` | `BookInputSchema`、`BookCategory`、`listing_create` | UT-LST-03、05；必填、選填、正規化、12 分類與文字邊界 |
@@ -487,6 +495,7 @@ GRANT EXECUTE ON FUNCTION public.listing_force_delist(uuid, uuid) TO service_rol
 | `BR-001` | `CreateListingSchema`、`listings.price`、`listing_create` | UT-LST-05、08；價格邊界，每次合法建立僅新增一筆刊登 |
 | `BR-010` | `books`／`listings` FK、`books_isbn_uq`、`listing_create` | UT-LST-03、10；資料庫整合驗證同 ISBN 並行只有一筆書目，各刊登均連至該筆書目 |
 | `BR-013` | `ListingPolicy`、`POST /api/listings/:id/relist`、`listing_relist` | UT-LST-01、09；跨模組驗證三種取消均轉 `INACTIVE`、舊訂單與快照保留、新訂單沿用防重複鎖定 |
+| `FR-021` | `AdminService` 委派 `listListingsForAdmin`、`getListingForAdmin`、`forceDelistForAdmin`、`listing_force_delist` | 由 [Admin §8](../admin/SDS_admin.md#8-單元測試規劃unit-test-plan) `UT-ADM-04`、`INT-ADM-03` 驗證強制下架與權限隔離 |
 | `NFR-007` | `POST /api/uploads/images`、`ImageUploadService` | UT-LST-07 驗證拒絕未驗證引用；JPEG／PNG／WebP、5 MB 邊界、偽造格式與損壞檔案由 Shared Infra 測試 |
 
 ## 8. 單元測試規劃（Unit Test Plan）

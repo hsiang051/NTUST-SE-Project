@@ -1,6 +1,6 @@
 # AI Design Review 設計修訂｜Account
 
-修訂日期為 2026-12-10（Asia/Taipei），共同基準為 `634e10f84bf77caca699343134af6eabf0c5ade9`。團隊先於 GitHub 確認決策，OpenAI Codex 依人工決策核對 SRS、修改 SDS 與 Mermaid、執行檢查並準備 PR。此次修改等待隊友人工審查。
+修訂日期為 2026-12-10（Asia/Taipei），共同基準為 `634e10f84bf77caca699343134af6eabf0c5ade9`。團隊先於 GitHub 確認決策，OpenAI Codex 依人工決策核對 SRS、修改 SDS 與 Mermaid、執行檢查並準備 PR。本組修訂已於 PR #38 完成審查並合併至 `main`。
 
 | 項目 | 人工決策與修訂 |
 | :--- | :--- |

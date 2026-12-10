@@ -3,10 +3,10 @@
 | 項目 | 內容 |
 | :--- | :--- |
 | 文件編號 | `SDS-MOD-07` |
-| 文件版本 | `v1.0` |
+| 文件版本 | `v1.1` |
 | 所屬模組 | 跨模組共用基礎設施模組（`shared-infra`） |
-| 制定日期 | 2026-12-07 |
-| 文件狀態 | **Part A 已整合（待團隊 PR 審查）** |
+| 制定日期 | 2026-12-10 |
+| 文件狀態 | **實作前設計基線候選（v1.1，依 #34 最終整合檢查更新）** |
 | 負責組員 | `Achang0611` |
 | 對應程式碼目錄 | `app/layouts/`, `app/components/common/`, `app/middleware/`, `server/middleware/`, `server/utils/`, `server/modules/shared-infra/`, `shared/`, `supabase/`, `tests/unit/shared-infra/` |
 | 同資料夾圖檔清單 | [shared_infra_class_diagram.mmd](./shared_infra_class_diagram.mmd)、[image_upload_sequence.mmd](./image_upload_sequence.mmd)、[cron_expiry_sequence.mmd](./cron_expiry_sequence.mmd) |
@@ -94,7 +94,7 @@ classDiagram
     }
 
     class ServerGuards {
-        +resolveAuthContext(event) AuthContext
+        +resolveAuthContext(event) AuthContext?
         +requireAuth(event) AuthContext
         +requireVerifiedUser(event) AuthContext
         +requireAdmin(event) AuthContext
@@ -105,6 +105,10 @@ classDiagram
         +Integer httpStatus
         +String message
         +Object details
+    }
+
+    class HttpErrorMapper {
+        <<server/utils/http-error.ts>>
         +toHttpError(err, requestId) HttpErrorResponse
     }
 
@@ -121,7 +125,7 @@ classDiagram
 
     class StorageGateway {
         <<interface>>
-        +uploadObject(bucket, path, buffer, contentType) StorageUploadResult
+        +uploadObject(params) StorageUploadResult
         +exists(bucket, path) Boolean
         +createSignedUrl(bucket, path, expiresInSec) SignedUrlResult
         +deleteObject(bucket, path) void
@@ -129,7 +133,7 @@ classDiagram
 
     class SupabaseStorageAdapter {
         -SupabaseClientProvider clientProvider
-        +uploadObject(bucket, path, buffer, contentType) StorageUploadResult
+        +uploadObject(params) StorageUploadResult
         +exists(bucket, path) Boolean
         +createSignedUrl(bucket, path, expiresInSec) SignedUrlResult
         +deleteObject(bucket, path) void
@@ -145,7 +149,7 @@ classDiagram
         -ImageValidator validator
         -StorageGateway storage
         +uploadImage(actorId, purpose, file) UploadedImageDto
-        +verifyOwnedImages(actorId, purpose, paths) VerifiedImageRef[]
+        +verifyOwnedImages(params) VerifiedImageRef[]
     }
 
     class EmailGateway {
@@ -217,6 +221,7 @@ classDiagram
     ServerGuards ..> SupabaseClientProvider : uses
     ServerGuards ..> AuthContext : returns
     ServerGuards ..> AppError : throws
+    HttpErrorMapper ..> AppError : converts
 
     ImageValidator <|.. SharpImageValidator
     StorageGateway <|.. SupabaseStorageAdapter
@@ -405,7 +410,7 @@ sequenceDiagram
 }
 ```
 
-> 若 `purpose === 'dispute_evidence'`，圖片存於私有桶 `dispute-evidence`，回應中 `publicUrl` 為 `null`，前端開啟證據時透過 `GET /api/uploads/signed-url` 取得 300 秒效期簽章網址。路由驗證 Session 與查詢參數後委派 After-Sales 的 `getEvidenceSignedUrl(actor, disputeId, path)`。After-Sales 完成有效身分、案件關聯與路徑白名單查驗後，呼叫注入的 `StorageGateway`。Shared Infra 只執行 Storage 操作，無 After-Sales 執行期依賴。Storage 服務暫不可用時回 `503 EXTERNAL_SERVICE_UNAVAILABLE`。
+> 若 `purpose === 'dispute_evidence'`，圖片存於私有桶 `dispute-evidence`，回應中 `publicUrl` 為 `null`，前端開啟證據時透過 `GET /api/uploads/signed-url` 取得 300 秒效期簽章網址。查詢參數以 `SignedUrlQuerySchema`（`path: z.string().trim().min(1).max(300)`、`disputeId: z.string().uuid()`，`.strict()`）驗證；路由驗證 Session 與查詢參數後委派 After-Sales 的 `getEvidenceSignedUrl(actor, disputeId, path)`。After-Sales 完成有效身分、案件關聯與路徑白名單查驗後，呼叫注入的 `StorageGateway`。Shared Infra 只執行 Storage 操作，無 After-Sales 執行期依賴。Storage 服務暫不可用時回 `503 EXTERNAL_SERVICE_UNAVAILABLE`。
 
 ### 4.2 跨模組 TypeScript Port 介面（供其餘 6 模組依賴注入）
 
@@ -426,9 +431,9 @@ import type { H3Event } from 'h3'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 export interface SupabaseClientProvider {
-  /** 帶入當前請求使用者 JWT，受 PostgreSQL RLS 約束（一般讀取優先使用） */
+  /** 帶入當前請求使用者 JWT，受 PostgreSQL RLS 約束（一般讀取優先使用；內部封裝 serverSupabaseClient(event)） */
   getUserClient(event: H3Event): Promise<SupabaseClient>
-  /** 使用 service_role Key，繞過 RLS（僅限通過 Nitro Guard 之原子 RPC 與系統特權操作） */
+  /** 使用 service_role Key，繞過 RLS（僅限通過 Nitro Guard 之原子 RPC 與系統特權操作；由請求範圍 Adapter 封裝 serverSupabaseServiceRole(event)） */
   getServiceRoleClient(): SupabaseClient
 }
 
@@ -580,19 +585,19 @@ export interface DeadlineClock {
 | :--- | :---: | :--- | :--- |
 | `UNAUTHORIZED` | `401` | 未登入、JWT 過期或無效 | 全模組 |
 | `FORBIDDEN` | `403` | 非管理員存取後台、非資源擁有者／訂單參與者操作 | 全模組 |
-| `ACCOUNT_SUSPENDED` | `403` | 帳號已被管理員停用（`isActive === false`），禁止執行操作 | `shared-infra`, `account`, `listing`, `order` |
+| `ACCOUNT_SUSPENDED` | `403` | 帳號已被管理員停用（`isActive === false`），禁止執行操作 | `shared-infra`, `account`, `listing`, `order`, `after-sales`, `admin` |
 | `EMAIL_NOT_VERIFIED` | `403` | 尚未完成註冊 Email 驗證，禁止建立刊登、上架或下單（`FR-003`） | `shared-infra`, `listing`, `order` |
 | `VALIDATION_ERROR` | `400` | Zod Schema 檢核失敗（欄位缺失、字數／價格／期限範圍不符） | 全模組 |
 | `NOT_FOUND` | `404` | 指定之書目、刊登、訂單、爭議或使用者不存在 | 全模組 |
-| `CONFLICT` | `409` | Email 重複註冊、重複評價、有未結訂單／爭議不可刪帳 | `account`, `after-sales` |
+| `CONFLICT` | `409` | Email 重複註冊、重複評價、有未結訂單／爭議不可刪帳、違反管理員停用或指定條件 | `account`, `after-sales`, `admin` |
 | `LISTING_ALREADY_ORDERED` | `409` | 並發下單競爭失敗，回應「此刊登已被下單，無法購買」（`FR-012`, `NFR-003`） | `order` |
-| `INVALID_STATE_TRANSITION` | `409` | 違反訂單 6 狀態機或刊登狀態轉移規則（`NFR-002`） | `order`, `listing`, `after-sales` |
+| `INVALID_STATE_TRANSITION` | `409` | 違反訂單 6 狀態機或刊登狀態轉移規則（`NFR-002`） | `order`, `listing`, `after-sales`, `admin` |
 | `DEADLINE_EXPIRED` | `422` | 系統收到請求時間 `now >= deadline`（出貨／確認／爭議／評價已滿期限） | `order`, `after-sales` |
 | `IMAGE_TOO_LARGE` | `413` | 上傳圖片超過單張 5 MB 上限（`NFR-007`） | `shared-infra` |
 | `IMAGE_UNSUPPORTED_FORMAT` | `422` | `sharp` 解碼後真實格式非 JPEG / PNG / WebP（`NFR-007`） | `shared-infra` |
 | `IMAGE_CORRUPTED` | `422` | 檔案無法正常解讀為有效圖片或影像資料損毀（`NFR-007`） | `shared-infra` |
 | `IMAGE_NOT_FOUND` | `422` | 兩階段送出之圖片路徑已不存在於對應 Storage Bucket（可能已刪除或為偽造路徑） | `shared-infra`, `listing`, `after-sales` |
-| `EXTERNAL_SERVICE_UNAVAILABLE` | `503` | 寄信服務暫時失敗或 Storage 服務暫不可用 | `shared-infra` |
+| `EXTERNAL_SERVICE_UNAVAILABLE` | `503` | 寄信服務暫時失敗或 Storage 服務暫不可用 | `shared-infra`, `account`, `listing`, `after-sales` |
 | `INTERNAL_ERROR` | `500` | 未預期系統例外（僅記伺服器 Log，對外回傳通用訊息） | 全模組 |
 
 ---
@@ -631,7 +636,7 @@ export interface DeadlineClock {
 
 ### 5.5 非適用標準聲明
 
-- 醫療器材網路安全與風險標準（IEC 81001-5-1、ISO 14971）依課程 HW5 規範標註為 **`N/A`**；本模組資安設計完全對齊 [SRS.md](../../../SRS.md) 之 `NFR-004`～`NFR-009`。
+- 醫療器材網路安全與風險標準（IEC 81001-5-1、ISO 14971）依課程 HW5 規範標註為 **`N/A`**；本模組資安設計規格已對齊 [SRS.md](../../../SRS.md) 之 `NFR-004`～`NFR-009`，實際執行期與部署環境行為須於 `#35`／`#36` 實作驗證。
 
 ---
 
@@ -822,7 +827,7 @@ BEGIN
   upd_sold_listings AS (
     UPDATE public.listings l
     SET status = 'SOLD',
-        updated_at = NOW()
+        updated_at = v_review_started_at
     FROM upd_done_orders u
     WHERE l.id = u.listing_id AND l.status = 'LOCKED'
     RETURNING l.id

@@ -6,23 +6,23 @@
 
 ## 團隊人工決策
 
-| 建議 | 人工決策 | 理由與設計證據 |
-| :--- | :--- | :--- |
-| DR-01 自助刪帳 | [Accept · #22](https://github.com/hsiang051/NTUST-SE-Project/issues/22#issuecomment-7490316035) | 沿用集合鎖維持至少一位有效管理員。[Account SDS §6.3、§8](../modules/account/SDS_account.md) |
-| DR-02 履約回傳 | [Accept · #23](https://github.com/hsiang051/NTUST-SE-Project/issues/23#issuecomment-7557726308) | 物流異動與回傳契約須一致，取貨缺物流列須回滾。[Order SDS §6.2、§8](../modules/order/SDS_order.md) |
-| DR-03 Zod 版本 | [Accept · #24](https://github.com/hsiang051/NTUST-SE-Project/issues/24#issuecomment-7557813277) | 共用驗證採 Zod 4，保留原 HTTP 錯誤契約。[SOUP §5.1](../architecture/05_soup_and_critical_reqs.md) |
-| DR-04 圖片分類 | [Reject · #25](https://github.com/hsiang051/NTUST-SE-Project/issues/25#issuecomment-7557868979) | 保留單一證據圖欄位，管理員判斷證據是否充分。修正 SDS 的照片張數文案與驗證契約。[After-Sales SDS §3.1、§4.2](../modules/after-sales/SDS_after_sales.md) |
-| DR-05 重寄交易 | [Accept · #26](https://github.com/hsiang051/NTUST-SE-Project/issues/26#issuecomment-7557944784) | 同一交易檢查狀態與冷卻、核發新 Token，避免重寄與驗證競態。[Account SDS §6.3、§8](../modules/account/SDS_account.md) |
-| DR-06 逾期排程隔離 | [Reject · #27](https://github.com/hsiang051/NTUST-SE-Project/issues/27#issuecomment-7490413161) | MVP 採批次原子交易，以回滾及早發現資料異常，實作再驗 60 秒界線。 |
-| DR-07 證據版號 | [Reject · #28](https://github.com/hsiang051/NTUST-SE-Project/issues/28#issuecomment-7490427699) | MVP 保留目前裁決介面，證據版號與 If-Match 未採納。 |
-| DR-08 證據簽章 | [Accept · #29](https://github.com/hsiang051/NTUST-SE-Project/issues/29#issuecomment-7558003389) | After-Sales 集中授權與簽章呼叫順序，Shared Infra 提供 Storage 操作。[After-Sales SDS §3.1、§5.2](../modules/after-sales/SDS_after_sales.md) |
-| DR-09 個資查閱 | [Accept · #30](https://github.com/hsiang051/NTUST-SE-Project/issues/30#issuecomment-7558085950) | 分開遮罩詳情與查閱情境，顯式查閱等候稽核成功。[Admin SDS §3.3、§4.4](../modules/admin/SDS_admin.md) |
-| DR-10 ISBN 正規化 | [Accept · #31](https://github.com/hsiang051/NTUST-SE-Project/issues/31#issuecomment-7490362351) | 單一純函式處理完整 ISBN，保留 Browse 片段搜尋。[既有 PR #33 與測試證據](https://github.com/hsiang051/NTUST-SE-Project/pull/33) |
-| DR-11 平均評價 | [Accept · #32](https://github.com/hsiang051/NTUST-SE-Project/issues/32#issuecomment-7558207785) | PostgreSQL 持久化平均評價，公開讀取沿用存值；測試對準實際 RPC 與 Repository 映射。[After-Sales SDS §3.2、§8–9](../modules/after-sales/SDS_after_sales.md) |
+| 建議 | 人工決策 | 合併與結案狀態 | 理由與設計證據 |
+| :--- | :--- | :--- | :--- |
+| DR-01 自助刪帳 | [Accept · #22](https://github.com/hsiang051/NTUST-SE-Project/issues/22#issuecomment-7490316035) | PR #38 已合併（Issue 已結案） | 沿用集合鎖維持至少一位有效管理員。[Account SDS §6.3、§8](../modules/account/SDS_account.md) |
+| DR-02 履約回傳 | [Accept · #23](https://github.com/hsiang051/NTUST-SE-Project/issues/23#issuecomment-7557726308) | PR #39 已合併（Issue 已結案） | 物流異動與回傳契約須一致，取貨缺物流列須回滾。[Order SDS §6.2、§8](../modules/order/SDS_order.md) |
+| DR-03 Zod 版本 | [Accept · #24](https://github.com/hsiang051/NTUST-SE-Project/issues/24#issuecomment-7557813277) | PR #40 已合併（Issue 已結案） | 共用驗證採 Zod 4，保留原 HTTP 錯誤契約。[SOUP §5.1](../architecture/05_soup_and_critical_reqs.md) |
+| DR-04 圖片分類 | [Reject · #25](https://github.com/hsiang051/NTUST-SE-Project/issues/25#issuecomment-7557868979) | 文案於 PR #40 同步釐清（Issue 已結案） | 保留單一證據圖欄位，管理員判斷證據是否充分。修正 SDS 的照片張數文案與驗證契約。[After-Sales SDS §3.1、§4.2](../modules/after-sales/SDS_after_sales.md) |
+| DR-05 重寄交易 | [Accept · #26](https://github.com/hsiang051/NTUST-SE-Project/issues/26#issuecomment-7557944784) | PR #38 已合併（Issue 已結案） | 同一交易檢查狀態與冷卻、核發新 Token，避免重寄與驗證競態。[Account SDS §6.3、§8](../modules/account/SDS_account.md) |
+| DR-06 逾期排程隔離 | [Reject · #27](https://github.com/hsiang051/NTUST-SE-Project/issues/27#issuecomment-7490413161) | 不納入 MVP，實作驗證 60 秒界線（Issue 已結案） | MVP 採批次原子交易，以回滾及早發現資料異常，實作再驗 60 秒界線。 |
+| DR-07 證據版號 | [Reject · #28](https://github.com/hsiang051/NTUST-SE-Project/issues/28#issuecomment-7490427699) | 不納入 MVP（Issue 已結案） | MVP 保留目前裁決介面，證據版號與 If-Match 未採納。 |
+| DR-08 證據簽章 | [Accept · #29](https://github.com/hsiang051/NTUST-SE-Project/issues/29#issuecomment-7558003389) | PR #40 已合併（Issue 已結案） | After-Sales 集中授權與簽章呼叫順序，Shared Infra 提供 Storage 操作。[After-Sales SDS §3.1、§5.2](../modules/after-sales/SDS_after_sales.md) |
+| DR-09 個資查閱 | [Accept · #30](https://github.com/hsiang051/NTUST-SE-Project/issues/30#issuecomment-7558085950) | PR #39 已合併（Issue 已結案） | 分開遮罩詳情與查閱情境，顯式查閱等候稽核成功。[Admin SDS §3.3、§4.4](../modules/admin/SDS_admin.md) |
+| DR-10 ISBN 正規化 | [Accept · #31](https://github.com/hsiang051/NTUST-SE-Project/issues/31#issuecomment-7490362351) | PR #33 已合併（Issue 已結案） | 單一純函式處理完整 ISBN，保留 Browse 片段搜尋。[既有 PR #33 與測試證據](https://github.com/hsiang051/NTUST-SE-Project/pull/33) |
+| DR-11 平均評價 | [Accept · #32](https://github.com/hsiang051/NTUST-SE-Project/issues/32#issuecomment-7558207785) | PR #40 已合併（Issue 已結案） | PostgreSQL 持久化平均評價，公開讀取沿用存值；測試對準實際 RPC 與 Repository 映射。[After-Sales SDS §3.2、§8–9](../modules/after-sales/SDS_after_sales.md) |
 
 ## After-Sales 與共用契約修訂紀錄
 
-修訂日期為 2026-12-10（Asia/Taipei）。OpenAI Codex 根據本輪目標與人工決策修改 SDS、UML、Mermaid、型別及測試規劃，執行驗證並準備 PR。此次文件修改等待隊友人工審查。Account 與 Order／Admin 的個別驗證隨各自 PR 保存。
+修訂日期為 2026-12-10（Asia/Taipei）。OpenAI Codex 根據本輪目標與人工決策修改 SDS、UML、Mermaid、型別及測試規劃，執行驗證並準備 PR。本輪修訂已於 PR #40 完成審查並合併（Account、Order／Admin 與 DR-10 分別於 PR #38、PR #39、PR #33 合併）。Account 與 Order／Admin 的個別驗證隨各自 PR 保存。
 
 - Mermaid 11.17.2 解析 26 個原始圖和 27 個內嵌圖，5 個更新圖與內嵌圖一致。本地 Markdown 連結及 GitHub 人工決策連結核對通過。
 - 由 SDS 取出 After-Sales 與 Shared Infra 型別，TypeScript 5.9.3 嚴格型別檢查通過。直接執行摘出的 Zod 4.6.7 Schema 共 27 個斷言通過，涵蓋買家 0～11 張、重複及 trim 後重複路徑、賣家附件預設與數量、非法爭議原因與裁決、缺少星等的欄位與訊息。

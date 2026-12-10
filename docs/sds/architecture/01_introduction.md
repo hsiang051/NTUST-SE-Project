@@ -12,7 +12,7 @@
 1. **系統架構層文件（`docs/sds/architecture/`）**：描述全系統共通之簡介、邏輯與部署架構、設計決策與理由（Design Decisions and Rationale）、Nuxt 4 + Supabase 程式模組組織規範，以及 SOUP 與關鍵需求總表。
 2. **模組細部設計文件（`docs/sds/modules/<module>/`）**：依 [SRS.md](../../SRS.md)（v1.0）之 6 大必做業務模組（`account`、`listing`、`browse`、`order`、`after-sales`、`admin`）外加 1 個跨模組共用基礎設施（`shared-infra`）獨立拆分，便於 6～7 人開發團隊平行撰寫規格、進行程式碼實作與單元測試。
 
-Part A v1.0 包含架構、七份模組規格、Mermaid 原始檔與測試規劃。整合決議與文件驗證見 [Part A 整合紀錄](../appendix/part_a_integration_log.md)。AI 設計審查原始紀錄、人工決策與修訂驗證見 [AI Design Review Log](../appendix/ai_design_review_log.md)。
+`v1.1` 為本系統之**實作前設計基線（Pre-Implementation Design Baseline）**，整合 `v1.0`（Part A：架構、七份模組規格、Mermaid 原始檔與初步測試規劃）、AI Design Review 決議（DR-01～DR-11，透過 PR #33、#38～#40 合併）與 Issue #34 七大模組最終整合檢查結果。本基線並非不可修改之最終版本；若正式實作期間與規格發生差異，須依 [AGENTS.md](../../../AGENTS.md) 經人工確認後同步更新相關文件並保留原有設計理由，且設計階段的靜態／片段檢核不取代 [#35 STS](https://github.com/hsiang051/NTUST-SE-Project/issues/35) 與 [#36 正式環境](https://github.com/hsiang051/NTUST-SE-Project/issues/36) 之實作驗證。整合決議與初步文件驗證見 [Part A 整合紀錄](../appendix/part_a_integration_log.md)；AI 設計審查原始紀錄、人工決策與修訂驗證見 [AI Design Review Log](../appendix/ai_design_review_log.md)。
 
 ---
 

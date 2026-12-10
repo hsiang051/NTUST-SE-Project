@@ -3,10 +3,10 @@
 | 項目 | 內容 |
 | :--- | :--- |
 | 文件編號 | `SDS-MOD-05` |
-| 文件版本 | `v1.0` |
+| 文件版本 | `v1.1` |
 | 所屬模組 | 售後（爭議與評價）模組（`after-sales`） |
-| 制定日期 | 2026-12-07 |
-| 文件狀態 | **Part A 已整合（待團隊 PR 審查）** |
+| 制定日期 | 2026-12-10 |
+| 文件狀態 | **實作前設計基線候選（v1.1，依 #34 最終整合檢查更新）** |
 | 負責組員 | `nash-101010` |
 | 對應程式碼目錄 | `app/pages/orders/`, `app/components/after-sales/`, `server/api/disputes/`, `server/api/reviews/`, `server/modules/after-sales/`, `tests/unit/after-sales/` |
 | 同資料夾圖檔清單 | [after_sales_class_diagram.mmd](./after_sales_class_diagram.mmd)、[dispute_adjudication_sequence.mmd](./dispute_adjudication_sequence.mmd)、[review_submission_sequence.mmd](./review_submission_sequence.mmd) |
@@ -58,7 +58,7 @@
 
 | 元件名稱 | 檔案路徑 | 職責說明 | 依賴介面 |
 | :--- | :--- | :--- | :--- |
-| **`DisputeService`** | `server/modules/after-sales/dispute.service.ts` | 本模組爭議能力對外唯一入口。編排買家提出爭議（含 `ImageUploadService.verifyOwnedImages` 查驗）、賣家提交回應與截圖證據、參與者／管理員檢視爭議與授權後由注入的 StorageGateway 簽發私有桶短效網址、管理員二元裁決與刪帳未結爭議檢查 | `AfterSalesRepository`, `AfterSalesPolicy`, `OrderService`, `OrderStateMachine`, `ImageUploadService`, `StorageGateway`, `DeadlineClock`, `AppError` |
+| **`DisputeService`** | `server/modules/after-sales/dispute.service.ts` | 本模組爭議能力對外唯一入口。編排買家提出爭議（含 `ImageUploadService.verifyOwnedImages` 查驗）、賣家提交回應與截圖證據、參與者／管理員檢視爭議與授權後由注入的 StorageGateway 簽發私有桶短效網址、管理員二元裁決與刪帳未結爭議檢查 | `AfterSalesRepository`, `AfterSalesPolicy`, `OrderService`, `ImageUploadService`, `StorageGateway`, `DeadlineClock`, `AppError` |
 | **`ReviewService`** | `server/modules/after-sales/review.service.ts` | 本模組評價能力對外唯一入口。編排雙向評價提交（驗證訂單完成狀態、評價期限 `now < reviewDeadline`、參與者身分、不可重複提交）及查詢訂單／使用者公開評價清單（含已刪帳署名「已刪除使用者」） | `AfterSalesRepository`, `AfterSalesPolicy`, `OrderService`, `DeadlineClock`, `AppError` |
 | **`AfterSalesPolicy`** | `server/modules/after-sales/after-sales.policy.ts` | 純函式領域規則引擎（無 DB/IO 依賴）。負責買家提爭議資格與時間閘門、賣家回應資格（限 `PENDING` 裁決狀態）、證據檢視授權、管理員裁決前置檢核、評價期限／對象檢核 | `shared/types/after-sales.ts`, `DeadlineClock` |
 | **`AfterSalesRepository` / `SupabaseAfterSalesRepository`** | `server/modules/after-sales/after-sales.repository.ts` | 定義持久化介面與 Supabase 實作。唯讀查詢（訂單／公開評價、參與者查閱爭議）採 `User Client`（`getUserClient(event)`，受 RLS 約束）；跨表原子寫入 RPC（建爭議、賣家回應、二元裁決含寫入 `audit_logs`、提交評價含鎖定重算 `users.average_rating`）與簽章授權上下文查詢採 `Service Role Client`（`getServiceRoleClient()`） | `SupabaseClientProvider`, `shared/types/after-sales.ts` |
@@ -430,10 +430,10 @@ sequenceDiagram
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`POST`** | `/api/disputes` | `requireAuth`（限該筆訂單買家） | `CreateDisputeSchema` | **`201 Created`**：`DisputeDetailDto`<br>**錯誤**：`400`, `401`, `403`, `404`, `409`, `422`（`DEADLINE_EXPIRED` / `IMAGE_NOT_FOUND`） | `FR-017`, `BR-006`, `NFR-002`, `NFR-007` |
 | **`GET`** | `/api/disputes/:id` | `requireAuth`（限該筆訂單買／賣家；管理員走 `/api/admin/disputes/:id`） | `DisputeIdParamSchema`（UUID） | **`200 OK`**：`DisputeDetailDto`（含該案的證據路徑）<br>**錯誤**：`400`, `401`, `403`, `404` | `FR-017`, `FR-018` |
-| **`GET`** | `/api/disputes/by-order/:orderId` | `requireAuth`（限該筆訂單買／賣家） | `OrderIdParamSchema`（UUID） | **`200 OK`**：`DisputeDetailDto`<br>**錯誤**：`400`, `401`, `403`, `404` | `FR-017`, `FR-018` |
+| **`GET`** | `/api/disputes/by-order/:orderId` | `requireAuth`（限該筆訂單買／賣家） | `DisputeOrderIdParamSchema`（UUID） | **`200 OK`**：`DisputeDetailDto`<br>**錯誤**：`400`, `401`, `403`, `404` | `FR-017`, `FR-018` |
 | **`POST`** | `/api/disputes/:id/respond` | `requireAuth`（限該筆訂單賣家） | `DisputeIdParamSchema` + `SellerDisputeResponseSchema` | **`200 OK`**：`DisputeDetailDto`<br>**錯誤**：`400`, `401`, `403`, `404`, `409`, `422`（`IMAGE_NOT_FOUND`） | `FR-018`, `BR-007`, `NFR-007` |
 | **`POST`** | `/api/reviews` | `requireAuth`（限該筆訂單買家或賣家） | `CreateReviewSchema` | **`201 Created`**：`ReviewDto`<br>**錯誤**：`400`, `401`, `403`, `404`, `409`（非 `COMPLETED` 或重複評價）, `422`（`DEADLINE_EXPIRED`） | `FR-019`, `BR-009` |
-| **`GET`** | `/api/reviews` | Public（依 `userId`）／`requireAuth`（依 `orderId`，限參與者） | `ListReviewsQuerySchema` | **`200 OK`**：公開查詢回 `{ items: PublicReviewDto[], averageRating, total }`；訂單查詢回 `{ items: ReviewDto[], averageRating: null, total }`<br>**錯誤**：`400`, `404` | `FR-019` |
+| **`GET`** | `/api/reviews` | Public（依 `userId`）／`requireAuth`（依 `orderId`，限參與者） | `ListReviewsQuerySchema` | **`200 OK`**：公開查詢回 `{ items: PublicReviewDto[], averageRating, total }`；訂單查詢回 `{ items: ReviewDto[], averageRating: null, total }`<br>**錯誤**：`400`, `401`, `403`, `404` | `FR-019` |
 
 > **跨模組端點分工註記**：
 > - 管理員審閱所有爭議案件與執行裁決（`POST /api/admin/disputes/:id/adjudicate`）掛載於 `server/api/admin/disputes/`，由 `admin` 模組套用 `requireAdmin` + `AdjudicateDisputeSchema` 後委派 `DisputeService.adjudicateDispute()`（`FR-023`）。
@@ -616,7 +616,7 @@ export interface IReviewService {
 }
 ```
 
-後台列表與詳情的投影依 [Admin §4.2](../admin/SDS_admin.md#42-adminservice-公開方法與回應型別)，經有效管理員的 User Client 讀取。參與者及管理員的證據引用均為該案路徑，前端開啟附件時才透過簽章路由委派 After-Sales。
+後台列表與詳情的投影依 [Admin §4.2](../admin/SDS_admin.md#42-adminservice-公開方法與回應型別)，由 Nitro Route Handler 依請求組裝之有效管理員 `User Client`（`SupabaseClientProvider.getUserClient(event)`）讀取。參與者及管理員的證據引用均為該案路徑，前端開啟附件時才透過簽章路由委派 After-Sales。`hasOpenDisputesForUser` 供 UI 預檢等非關鍵路徑使用，帳號刪除交易內之最終檢核仍由 Account `delete_user_account_data` RPC 原子執行。
 
 ### 4.4 錯誤碼與訊息清單（對齊 `SDS_shared_infra.md` 註冊表）
 
@@ -626,7 +626,6 @@ export interface IReviewService {
 | `ACCOUNT_SUSPENDED` | `403` | 帳號遭管理員停用（`isActive === false`） | `您的帳號已被停用，無法執行此操作` |
 | `FORBIDDEN` | `403` | 賣家／第三人試圖代提爭議、非該筆賣家試圖回應爭議、第三人查閱爭議或證據簽章 URL、引用他人上傳圖片路徑、非管理員試圖裁決 | `您無權限執行此操作` |
 | `VALIDATION_ERROR` | `400` | 爭議缺證據圖片（0 張）／說明為空／原因非書況不符、星等非 1～5 整數、評價超過 500 字、圖片路徑格式不合法或含重複路徑 | 對應欄位驗證錯誤說明（由 Zod 或 `ImageUploadService` 生成） |
-| `EXTERNAL_SERVICE_UNAVAILABLE` | `503` | Storage 簽章服務暫時不可用 | 共用服務錯誤訊息 |
 | `NOT_FOUND` | `404` | 指定之訂單 ID 或爭議 ID 不存在 | `找不到指定的訂單或爭議案件` |
 | `INVALID_STATE_TRANSITION` | `409` | 非 `PENDING_CONFIRMATION` 狀態提出爭議（`BR-006`）、已裁決爭議重複回應或重複裁決（`NFR-002`）、對非 `COMPLETED`（含 `CANCELLED`／`DISPUTED`）訂單提交評價（`BR-009`） | `目前訂單或爭議狀態不允許執行此操作` |
 | `CONFLICT` | `409` | 該訂單已存在爭議案件，或同一評價者對同一筆訂單重複提交評價（`UNIQUE(order_id, reviewer_id)`，`FR-019`） | `不可重複提出爭議或重複評價` |
@@ -660,13 +659,13 @@ export interface IReviewService {
 
 ### 5.4 非適用標準聲明
 
-- 醫療器材軟體安全與風險管理標準（IEC 81001-5-1、ISO 14971）依課程 HW5 規範標註為 **`N/A`**；本模組安全設計完全對齊 [SRS.md](../../../SRS.md) 之 `NFR-002`、`NFR-005`、`NFR-006`、`NFR-007`。
+- 醫療器材軟體安全與風險管理標準（IEC 81001-5-1、ISO 14971）依課程 HW5 規範標註為 **`N/A`**；本模組安全設計規格已對齊 [SRS.md](../../../SRS.md) 之 `NFR-002`、`NFR-005`、`NFR-006`、`NFR-007`，實際資料庫與執行期行為須於 `#35`／`#36` 實作驗證。
 
 ---
 
 ## 6. 資料模型與持久化設計（Data Schema & Persistence）
 
-> **跨模組欄位對齊確認**：`public.disputes` 之 `order_id` 與 `ruling`（`'PENDING'` / `'BUYER_FAVORED'` / `'SELLER_FAVORED'`）完全對齊 [SDS_account.md](../account/SDS_account.md) `delete_user_account_data()` 刪帳阻擋查詢；`public.reviews` 更新 `public.users.average_rating` 亦完全對齊 `numeric(2, 1)` 欄位約束與 [SDS_browse.md](../browse/SDS_browse.md) 無評價為 `NULL` 之契約。
+> **跨模組欄位設計對齊**：`public.disputes` 之 `order_id` 與 `ruling`（`'PENDING'` / `'BUYER_FAVORED'` / `'SELLER_FAVORED'`）設計規格已對齊 [SDS_account.md](../account/SDS_account.md) `delete_user_account_data()` 刪帳阻擋查詢；`public.reviews` 更新 `public.users.average_rating` 亦已對齊 `numeric(2, 1)` 欄位約束與 [SDS_browse.md](../browse/SDS_browse.md) 無評價為 `NULL` 之契約（實際 Migration 執行與跨模組查詢須於 `#35`／`#36` 實作階段驗證）。
 
 ### 6.1 資料表、約束、索引與 RLS 定義（`supabase/migrations/0008_disputes_and_reviews.sql`）
 
@@ -738,9 +737,9 @@ REVOKE ALL ON public.disputes FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.disputes TO authenticated;
 GRANT ALL ON public.disputes TO service_role;
 
-REVOKE ALL ON public.reviews FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.reviews FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.reviews TO authenticated;
-GRANT ALL ON public.reviews TO service_role;
+GRANT SELECT, INSERT ON public.reviews TO service_role;
 
 -- 爭議僅限該筆訂單買家、賣家與管理員可讀（FR-018）
 CREATE POLICY "disputes_participant_or_admin_select"
@@ -930,7 +929,6 @@ BEGIN
     IF NOT FOUND THEN
       RAISE EXCEPTION 'INTERNAL_ERROR:DEADLINE_SETTINGS_MISSING';
     END IF;
-    v_stage_started_at := clock_timestamp();
     v_new_order_status := 'COMPLETED';
     v_new_listing_status := 'SOLD';
     v_review_deadline := v_stage_started_at + make_interval(hours => v_review_hours);

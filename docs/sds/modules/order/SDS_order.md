@@ -3,10 +3,10 @@
 | 項目 | 內容 |
 | :--- | :--- |
 | 文件編號 | `SDS-MOD-04` |
-| 文件版本 | `v1.0` |
+| 文件版本 | `v1.1` |
 | 所屬模組 | 交易與物流履約模組（`order`） |
-| 制定日期 | 2026-12-07 |
-| 文件狀態 | **Part A 已整合（待團隊 PR 審查）** |
+| 制定日期 | 2026-12-10 |
+| 文件狀態 | **實作前設計基線候選（v1.1，依 #34 最終整合檢查更新）** |
 | 負責組員 | `nash-101010` |
 | 對應程式碼目錄 | `app/pages/orders/`, `app/components/order/`, `server/api/orders/`, `server/modules/order/`, `tests/unit/order/` |
 | 同資料夾圖檔清單 | [order_class_diagram.mmd](./order_class_diagram.mmd)、[order_checkout_sequence.mmd](./order_checkout_sequence.mmd)、[order_fulfillment_sequence.mmd](./order_fulfillment_sequence.mmd) |
@@ -64,7 +64,7 @@
 | **`OrderService`** | `server/modules/order/order.service.ts` | 本模組對外唯一公開入口（遵循 `DD-05`）。編排下單、查詢、出貨、取貨、確認收貨、主動取消與跨模組查詢；協調守衛上下文、狀態機、時間閘門、收件個資動態遮罩與管理員稽核記錄 | `OrderRepository`, `OrderStateMachine`, `OrderPolicy`, `DeadlineClock`, `AuditLogService`, `AppError` |
 | **`OrderStateMachine`** | `server/modules/order/order.state-machine.ts` | 純函式 6 狀態機（無 DB/IO 依賴）。維護合法狀態轉移表（`NFR-002`），提供 `canTransition`、`assertTransition`、`getAllowedEvents` 與 `isTerminalStatus`，嚴格拒絕所有流程外轉移 | `shared/types/order.ts` |
 | **`OrderPolicy`** | `server/modules/order/order.policy.ts` | 純函式領域規則引擎。負責買家不可自購（`FR-012`）、參與者身分隔離（買家／賣家）、`now < deadline` 嚴格時間閘門（`BR-003`～`BR-005`, `BR-012`）與「角色 × 狀態」收件個資遮罩判斷（`BR-011`, `NFR-009`） | `shared/types/order.ts`, `DeadlineClock` |
-| **`OrderRepository` / `SupabaseOrderRepository`** | `server/modules/order/order.repository.ts` | 定義持久化介面與 Supabase 實作。一般讀取採 `User Client`（`getUserClient(event)`，受 RLS 約束且僅讀非敏感欄位）；原子寫入 RPC、受 Policy 放行之收件個資讀取、管理員查閱與刪帳未結單檢查採 `Service Role Client`（`getServiceRoleClient()`） | `SupabaseClientProvider`, `shared/types/order.ts` |
+| **`OrderRepository` / `SupabaseOrderRepository`** | `server/modules/order/order.repository.ts` | 定義持久化介面與 Supabase 實作。一般讀取與後台普通訂單列表／詳情採 `User Client`（`getUserClient(event)`，受 RLS 約束且僅讀非敏感欄位）；原子寫入 RPC、受 Policy 放行之收件個資讀取、後台顯式個資查閱與刪帳未結單檢查採 `Service Role Client`（`getServiceRoleClient()`） | `SupabaseClientProvider`, `shared/types/order.ts` |
 | **前端頁面與元件** | `app/pages/orders/`, `app/components/order/` | 買賣雙方訂單列表、下單收件表單（宅配／超商切換）、模擬出貨／取貨／確認／取消操作 UI；僅透過 Nitro `/api/orders/*` 通訊，時間統一使用 `formatTaipeiDateTime()`（`NFR-001`） | `shared/schemas/order.schema.ts`, `shared/types/order.ts` |
 
 ### 2.2 模組類別與介面結構圖
@@ -182,8 +182,10 @@ classDiagram
         +confirmReceiptAtomic(params) OrderDetailDto
         +cancelOrderAtomic(params) OrderDetailDto
         +findOrderById(client, orderId) OrderRow
-        +findOrdersByParticipant(client, userId, query) OrderSummaryDto[]
+        +findOrdersByParticipant(client, userId, query) Page~OrderSummaryDto~
+        +findOrdersForAdmin(actor, page) Page~AdminOrderSummary~
         +findMaskedOrderForAdmin(actor, orderId) MaskedOrderDetail
+        +findRecipientPiiByOrderId(orderId) RecipientPiiDto?
         +findRecipientPiiForAdmin(actor, orderId) RecipientPiiDto
         +hasOpenOrdersForUser(userId) Boolean
     }
@@ -196,8 +198,10 @@ classDiagram
         +confirmReceiptAtomic(params) OrderDetailDto
         +cancelOrderAtomic(params) OrderDetailDto
         +findOrderById(client, orderId) OrderRow
-        +findOrdersByParticipant(client, userId, query) OrderSummaryDto[]
+        +findOrdersByParticipant(client, userId, query) Page~OrderSummaryDto~
+        +findOrdersForAdmin(actor, page) Page~AdminOrderSummary~
         +findMaskedOrderForAdmin(actor, orderId) MaskedOrderDetail
+        +findRecipientPiiByOrderId(orderId) RecipientPiiDto?
         +findRecipientPiiForAdmin(actor, orderId) RecipientPiiDto
         +hasOpenOrdersForUser(userId) Boolean
     }
@@ -210,7 +214,7 @@ classDiagram
         -AuditLogService auditLog
         +createOrder(actor, input) OrderDetailDto
         +getOrderDetail(actor, event, orderId) OrderDetailDto
-        +listMyOrders(actor, event, query) OrderSummaryDto[]
+        +listMyOrders(actor, event, query) Page~OrderSummaryDto~
         +markShipped(actor, orderId, input, receivedAt) FulfilledOrderDetail
         +markPickedUp(actor, orderId) FulfilledOrderDetail
         +confirmReceipt(actor, orderId, receivedAt) OrderDetailDto
@@ -300,7 +304,7 @@ sequenceDiagram
     Repo->>PG: RPC create_order_atomic(buyerA, listingId, deliveryPayload)
     Repo->>PG: RPC create_order_atomic(buyerB, listingId, deliveryPayload)
 
-    PG->>PG: BEGIN TRANSACTION (Buyer A 先取得 listings 列鎖)
+    PG->>PG: BEGIN TRANSACTION（依帳號 UUID 先鎖買賣雙方，再鎖刊登）
     PG->>PG: 依 UUID 鎖住買賣雙方帳號，再鎖刊登並重驗
     PG->>PG: 檢核 seller_id != buyerA 與 status == 'ACTIVE'
     PG->>PG: 讀取 books 完整 7 項書目欄位＋成交價與書況說明
@@ -416,6 +420,7 @@ sequenceDiagram
         PG->>PG: orders.status='COMPLETED', listings.status='SOLD', 寫入 review_deadline
         PG-->>Svc: OrderDetailDto (賣家側立即遮蔽買家收件個資 BR-011)
         Svc-->>API: 200 OK (訂單完成，開啟評價期限)
+        API-->>Buyer: 200 OK (OrderDetailDto)
 
     else 分支 C：逾期操作閘門與 pg_cron 自動結轉（BR-003, BR-005）
         Note over Clock,PG: 滿期限 (receivedAt >= deadline) API 立即回 422 DEADLINE_EXPIRED
@@ -455,13 +460,13 @@ API 入口擷取一次伺服器接收時間 `receivedAt`，用同一時點比較
 
 | 目前狀態 | 觸發事件（`OrderTransitionEvent`） | 目標狀態 | 觸發來源 | 備註／期限限制 |
 | :--- | :--- | :--- | :--- | :--- |
-| `PENDING_SHIPMENT` | `SHIP` | `SHIPPING` | 賣家（`FR-013`） | 須 `now < ship_deadline` |
-| `PENDING_SHIPMENT` | `CANCEL_MANUAL` | `CANCELLED` | 買家或賣家（`FR-016`） | 須 `now < ship_deadline`；刊登轉 `INACTIVE` |
+| `PENDING_SHIPMENT` | `SHIP` | `SHIPPING` | 賣家（`FR-013`） | 須 `receivedAt < ship_deadline` |
+| `PENDING_SHIPMENT` | `CANCEL_MANUAL` | `CANCELLED` | 買家或賣家（`FR-016`） | 須 `receivedAt < ship_deadline`；刊登轉 `INACTIVE` |
 | `PENDING_SHIPMENT` | `AUTO_CANCEL_EXPIRED` | `CANCELLED` | `pg_cron`（`BR-003`） | `ship_deadline <= NOW()`；刊登轉 `INACTIVE` |
 | `SHIPPING` | `PICKUP` | `PENDING_CONFIRMATION` | 買家（`FR-014`） | 記錄 `picked_up_at` 與快照 `confirm_deadline` |
-| `PENDING_CONFIRMATION` | `CONFIRM_RECEIPT` | `COMPLETED` | 買家（`FR-015`） | 須 `now < confirm_deadline`；刊登轉 `SOLD`、快照 `review_deadline` |
+| `PENDING_CONFIRMATION` | `CONFIRM_RECEIPT` | `COMPLETED` | 買家（`FR-015`） | 須 `receivedAt < confirm_deadline`；刊登轉 `SOLD`、快照 `review_deadline` |
 | `PENDING_CONFIRMATION` | `AUTO_COMPLETE_EXPIRED` | `COMPLETED` | `pg_cron`（`BR-005`） | `confirm_deadline <= NOW()`；刊登轉 `SOLD`、快照 `review_deadline` |
-| `PENDING_CONFIRMATION` | `RAISE_DISPUTE` | `DISPUTED` | 買家 via `after-sales`（`FR-017`） | 須 `now < confirm_deadline`；暫停自動完成 |
+| `PENDING_CONFIRMATION` | `RAISE_DISPUTE` | `DISPUTED` | 買家 via `after-sales`（`FR-017`） | 須 `receivedAt < confirm_deadline`；暫停自動完成 |
 | `DISPUTED` | `ADJUDICATE_BUYER_FAVORED` | `CANCELLED` | 管理員 via `after-sales`（`FR-018`, `BR-008`） | 刊登轉 `INACTIVE`（`BR-013`） |
 | `DISPUTED` | `ADJUDICATE_SELLER_FAVORED` | `COMPLETED` | 管理員 via `after-sales`（`FR-018`, `BR-008`） | 刊登轉 `SOLD`、快照 `review_deadline` |
 | `COMPLETED` / `CANCELLED` | （任何事件） | —（終態拒絕） | — | 終態不可逆轉；僅 `COMPLETED` 可於 `review_deadline` 前互評（`BR-009`） |
@@ -638,6 +643,22 @@ export interface ShipmentDto {
   pickedUpAt: string | null
 }
 
+export interface OrderSummaryDto {
+  id: string
+  listingId: string
+  buyerId: string
+  sellerId: string
+  closingPrice: number
+  bookSnapshot: BookSnapshotDto
+  status: OrderStatus
+  deliveryType: DeliveryType
+  createdAt: string
+  updatedAt: string
+  shipDeadline: string
+  confirmDeadline: string | null
+  reviewDeadline: string | null
+}
+
 export interface OrderDetailDto {
   id: string
   listingId: string
@@ -719,7 +740,7 @@ export interface IOrderService {
 }
 ```
 
-管理員列表由 User Client 及既有 ADMIN RLS 讀取，沿用 [Admin §4.2](../admin/SDS_admin.md#42-adminservice-公開方法與回應型別) 的 `AdminOrderSummary`。普通詳情沿用安全欄位投影，顯式查閱依 §3.4。用於判斷交易身分的查詢上下文限伺服器使用。
+管理員列表與普通詳情由 Nitro Route Handler 依請求建立之 `User Client`（`SupabaseClientProvider.getUserClient(event)`）及既有 `orders_participant_or_admin_select` RLS 讀取，沿用 [Admin §4.2](../admin/SDS_admin.md#42-adminservice-公開方法與回應型別) 的 `AdminOrderSummary`。普通詳情固定遮罩，顯式查閱依 §3.4。用於判斷交易身分的查詢上下文限伺服器使用；`hasOpenOrdersForUser` 供 UI 預檢等非關鍵路徑使用，帳號刪除交易內之最終檢核仍由 Account `delete_user_account_data` RPC 原子執行。
 
 #### Order Repository 履約與後台讀取介面
 
@@ -732,7 +753,9 @@ interface OrderRepository {
     receivedAt: Date
   }): Promise<FulfilledOrderDetail>
   markPickedUpAtomic(actor: AuthContext, orderId: string): Promise<FulfilledOrderDetail>
+  findOrdersForAdmin(actor: AuthContext, page: PageQuery): Promise<Page<AdminOrderSummary>>
   findMaskedOrderForAdmin(actor: AuthContext, orderId: string): Promise<MaskedOrderDetail | null>
+  findRecipientPiiByOrderId(orderId: string): Promise<RecipientPiiDto | null>
   findRecipientPiiForAdmin(actor: AuthContext, orderId: string): Promise<RecipientPiiDto>
 }
 ```
@@ -762,9 +785,9 @@ interface OrderRepository {
 
 | 存取情境 | 使用 Client | 受 RLS 約束 | 安全設計與防繞過保護 |
 | :--- | :--- | :---: | :--- |
-| **買賣雙方查詢訂單列表與非個資基本欄位** | `User Client`（`getUserClient(event)`） | **是** | 帶入使用者 JWT，由 `orders_participant_select` RLS 確保僅能讀取 `buyer_id = auth.uid()` 或 `seller_id = auth.uid()`；同時透過欄層 `REVOKE SELECT` 使 `User Client` 無法直接讀出收件個資欄位 |
+| **買賣雙方查詢訂單列表與非個資基本欄位、管理員查詢普通訂單列表與遮罩詳情** | `User Client`（`getUserClient(event)`） | **是** | 帶入使用者 JWT，由 `orders_participant_or_admin_select` RLS 確保一般會員僅能讀取 `buyer_id = auth.uid()` 或 `seller_id = auth.uid()`、有效管理員僅讀取非個資投影；同時透過欄層 `REVOKE SELECT` 使 `User Client` 無法直接讀出收件個資欄位 |
 | **寫入型原子交易 RPC**（下單、出貨、取貨、確認、取消） | `Service Role Client`（`getServiceRoleClient()`） | 否（繞過 RLS） | 呼叫前強制通過 Nitro `ServerGuards`；顯式傳入已驗證之 `actorId` 至 RPC 內部複驗買／賣家身分、前置狀態與 `p_received_at < deadline`；且所有 RPC 對 `PUBLIC, anon, authenticated` 撤銷執行權 |
-| **受 Policy 核准之收件個資讀取／管理員查閱／跨模組唯讀** | `Service Role Client`（`getServiceRoleClient()`） | 否（繞過 RLS） | 嚴格受限於：(1) `OrderPolicy.canViewRecipientPii` 回傳 `true`；(2) 顯式查閱通過 `requireAdmin`、目標情境及查詢內角色重驗，且同步呼叫 `AuditLogService.record('RECIPIENT_PII_VIEW')`；(3) `after-sales`／`account` 僅取得最小上下文欄位（不含個資） |
+| **受 Policy 核准之買賣雙方收件個資補充讀取／管理員顯式個資查閱／跨模組唯讀上下文** | `Service Role Client`（`getServiceRoleClient()`） | 否（繞過 RLS） | 嚴格受限於：(1) `OrderPolicy.canViewRecipientPii` 回傳 `true`（`findRecipientPiiByOrderId`）；(2) 顯式查閱通過 `requireAdmin`、目標情境及查詢內角色重驗，且同步呼叫 `AuditLogService.record('RECIPIENT_PII_VIEW')`（`findRecipientPiiForAdmin`）；(3) `after-sales`／`account` 僅取得最小上下文欄位（不含個資） |
 
 ### 5.2 角色權限隔離與操作守衛矩陣
 
@@ -1002,8 +1025,8 @@ BEGIN
    ORDER BY id
    FOR SHARE;
 
-  -- 交易內再次確認買家狀態（防同時停用或未驗證）
-  SELECT id, is_active, is_email_verified
+  -- 交易內再次確認買家狀態（防同時停用、未驗證或已刪帳）
+  SELECT id, is_active, is_email_verified, deleted_at
     INTO v_buyer
     FROM public.users
    WHERE id = p_buyer_id;
@@ -1011,7 +1034,7 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'UNAUTHORIZED:BUYER_NOT_FOUND';
   END IF;
-  IF NOT v_buyer.is_active THEN
+  IF NOT v_buyer.is_active OR v_buyer.deleted_at IS NOT NULL THEN
     RAISE EXCEPTION 'ACCOUNT_SUSPENDED:BUYER_SUSPENDED';
   END IF;
   IF NOT v_buyer.is_email_verified THEN
@@ -1056,7 +1079,7 @@ BEGIN
 
   UPDATE public.listings
      SET status = 'LOCKED',
-         updated_at = NOW()
+         updated_at = v_stage_started_at
    WHERE id = v_listing.id;
 
   INSERT INTO public.orders (
@@ -1071,7 +1094,7 @@ BEGIN
   VALUES (
     v_listing.id, p_buyer_id, v_listing.seller_id, v_listing.price,
     v_book.title, v_book.author, v_book.isbn,
-    v_book.publisher, v_book.edition, v_book.category,
+    v_book.publisher, v_book.edition, v_book.category::text,
     v_book.cover_url, v_listing.condition_description, 'PENDING_SHIPMENT',
     p_delivery_type, btrim(p_recipient_name), btrim(p_recipient_phone),
     NULLIF(btrim(p_recipient_address), ''),
@@ -1405,7 +1428,7 @@ GRANT EXECUTE ON FUNCTION public.cancel_order_atomic(uuid, uuid, timestamptz, te
 
 [DR-02／DR-09 設計與驗證紀錄](../../appendix/ai_design_review_order_admin.md)
 
-所有測試置於 `tests/unit/order/*.spec.ts`，以 Vitest 搭配純函式直測及 Fake `OrderRepository`／Fake `DeadlineClock`／Fake `AuditLogService` 執行，無須連線真實資料庫（直接銜接 HW5 Part B）：
+所有測試置於 `tests/unit/order/*.spec.ts`，以 Vitest 搭配純函式直測及 Fake `OrderRepository`／Fake `DeadlineClock`／Fake `AuditLogService` 執行，無須連線真實資料庫（作為 `#35` STS 與正式實作階段之自動化測試基線）：
 
 | 測試編號 | 目標元件 | 測試情境 | 預期結果 |
 | :--- | :--- | :--- | :--- |

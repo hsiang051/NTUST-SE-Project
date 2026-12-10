@@ -38,6 +38,7 @@ classDiagram
     class AccountService
     class ListingService
     class OrderService {
+        +listOrdersForAdmin(actor, page) Page~AdminOrderSummary~
         +getOrderDetailForAdmin(actor, orderId) MaskedOrderDetail
         +getRecipientPiiForAdmin(actor, orderId, verifiedContext) RecipientPiiDto
     }

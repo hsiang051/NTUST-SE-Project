@@ -49,10 +49,12 @@ flowchart TB
     M_AfterSales -.->|"公開 Service 介面"| M_Order
     M_Admin -.->|"公開 Service 介面"| M_Account
     M_Admin -.->|"公開 Service 介面"| M_Listing
+    M_Admin -.->|"公開 Service 介面"| M_Order
     M_Admin -.->|"公開 Service 介面"| M_AfterSales
 
     M_Account --> Infra_DB
     M_Account --> Infra_Mail
+    M_Account --> Infra_Clock
     M_Listing --> Infra_DB
     M_Listing --> Infra_Img
     M_Listing --> Infra_Book
@@ -61,8 +63,10 @@ flowchart TB
     M_Browse -->|"完整 ISBN 查詢"| Isbn
     M_Order --> Infra_DB
     M_Order --> Infra_Clock
+    M_Order --> Infra_Audit
     M_AfterSales --> Infra_DB
     M_AfterSales --> Infra_Img
+    M_AfterSales --> Infra_Clock
     M_Admin --> Infra_DB
     M_Admin --> Infra_Audit
 
