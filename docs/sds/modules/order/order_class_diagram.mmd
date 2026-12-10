@@ -111,7 +111,7 @@ classDiagram
         +findOrdersByParticipant(client, userId, query) Page~OrderSummaryDto~
         +findOrdersForAdmin(actor, page) Page~AdminOrderSummary~
         +findMaskedOrderForAdmin(actor, orderId) MaskedOrderDetail
-        +findRecipientPiiByOrderId(orderId) RecipientPiiDto?
+        +findRecipientPiiByOrderId(actor, orderId) RecipientPiiDto?
         +findRecipientPiiForAdmin(actor, orderId) RecipientPiiDto
         +hasOpenOrdersForUser(userId) Boolean
     }
@@ -127,7 +127,7 @@ classDiagram
         +findOrdersByParticipant(client, userId, query) Page~OrderSummaryDto~
         +findOrdersForAdmin(actor, page) Page~AdminOrderSummary~
         +findMaskedOrderForAdmin(actor, orderId) MaskedOrderDetail
-        +findRecipientPiiByOrderId(orderId) RecipientPiiDto?
+        +findRecipientPiiByOrderId(actor, orderId) RecipientPiiDto?
         +findRecipientPiiForAdmin(actor, orderId) RecipientPiiDto
         +hasOpenOrdersForUser(userId) Boolean
     }

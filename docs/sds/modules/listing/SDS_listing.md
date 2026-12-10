@@ -495,7 +495,7 @@ GRANT EXECUTE ON FUNCTION public.listing_force_delist(uuid, uuid) TO service_rol
 | `BR-001` | `CreateListingSchema`、`listings.price`、`listing_create` | UT-LST-05、08；價格邊界，每次合法建立僅新增一筆刊登 |
 | `BR-010` | `books`／`listings` FK、`books_isbn_uq`、`listing_create` | UT-LST-03、10；資料庫整合驗證同 ISBN 並行只有一筆書目，各刊登均連至該筆書目 |
 | `BR-013` | `ListingPolicy`、`POST /api/listings/:id/relist`、`listing_relist` | UT-LST-01、09；跨模組驗證三種取消均轉 `INACTIVE`、舊訂單與快照保留、新訂單沿用防重複鎖定 |
-| `FR-021` | `AdminService` 委派 `listListingsForAdmin`、`getListingForAdmin`、`forceDelistForAdmin`、`listing_force_delist` | 由 [Admin §8](../admin/SDS_admin.md#8-單元測試規劃unit-test-plan) `UT-ADM-04`、`INT-ADM-03` 驗證強制下架與權限隔離 |
+| `FR-021` | `AdminService` 委派 `listListingsForAdmin`、`getListingForAdmin`、`forceDelistForAdmin`、`listing_force_delist` | 由 [Admin §8](../admin/SDS_admin.md#8-單元測試規劃unit-test-plan) `UT-ADM-05`、`INT-ADM-03` 驗證強制下架與權限隔離 |
 | `NFR-007` | `POST /api/uploads/images`、`ImageUploadService` | UT-LST-07 驗證拒絕未驗證引用；JPEG／PNG／WebP、5 MB 邊界、偽造格式與損壞檔案由 Shared Infra 測試 |
 
 ## 8. 單元測試規劃（Unit Test Plan）
