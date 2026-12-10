@@ -9,7 +9,7 @@ classDiagram
         -EmailGateway emailGateway
         -DeadlineClock clock
         +register(input) UserProfileDto
-        +login(event, input) LoginResultDto
+        +login(event, input) UserProfileDto
         +logout(event) void
         +verifyEmail(rawToken) void
         +resendVerification(actor) void
@@ -33,7 +33,6 @@ classDiagram
         +normalizeEmail(rawEmail) String
         +validatePasswordStrength(password) Boolean
         +validateNickname(rawNickname) String
-        +canDeleteAccount(unfinishedOrderCount, pendingDisputeCount) Boolean
         +toPublicProfileDto(userRow) PublicUserProfileDto
         +toPrivateProfileDto(userRow, listingCount) UserProfileDto
     }
@@ -109,7 +108,7 @@ classDiagram
         +String nickname
         +SystemRole role
         +Boolean isEmailVerified
-        +Float averageRating
+        +Float? averageRating
         +Integer listingCount
         +String registeredAt
     }
@@ -117,7 +116,7 @@ classDiagram
     class PublicUserProfileDto {
         +UUID id
         +String nickname
-        +Float averageRating
+        +Float? averageRating
     }
 
     AccountRepository <|.. SupabaseAccountRepository

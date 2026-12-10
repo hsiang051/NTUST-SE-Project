@@ -21,7 +21,7 @@ classDiagram
     }
 
     class ServerGuards {
-        +resolveAuthContext(event) AuthContext
+        +resolveAuthContext(event) AuthContext?
         +requireAuth(event) AuthContext
         +requireVerifiedUser(event) AuthContext
         +requireAdmin(event) AuthContext
@@ -32,6 +32,10 @@ classDiagram
         +Integer httpStatus
         +String message
         +Object details
+    }
+
+    class HttpErrorMapper {
+        <<server/utils/http-error.ts>>
         +toHttpError(err, requestId) HttpErrorResponse
     }
 
@@ -48,7 +52,7 @@ classDiagram
 
     class StorageGateway {
         <<interface>>
-        +uploadObject(bucket, path, buffer, contentType) StorageUploadResult
+        +uploadObject(params) StorageUploadResult
         +exists(bucket, path) Boolean
         +createSignedUrl(bucket, path, expiresInSec) SignedUrlResult
         +deleteObject(bucket, path) void
@@ -56,7 +60,7 @@ classDiagram
 
     class SupabaseStorageAdapter {
         -SupabaseClientProvider clientProvider
-        +uploadObject(bucket, path, buffer, contentType) StorageUploadResult
+        +uploadObject(params) StorageUploadResult
         +exists(bucket, path) Boolean
         +createSignedUrl(bucket, path, expiresInSec) SignedUrlResult
         +deleteObject(bucket, path) void
@@ -72,7 +76,7 @@ classDiagram
         -ImageValidator validator
         -StorageGateway storage
         +uploadImage(actorId, purpose, file) UploadedImageDto
-        +verifyOwnedImages(actorId, purpose, paths) VerifiedImageRef[]
+        +verifyOwnedImages(params) VerifiedImageRef[]
     }
 
     class EmailGateway {
@@ -144,6 +148,7 @@ classDiagram
     ServerGuards ..> SupabaseClientProvider : uses
     ServerGuards ..> AuthContext : returns
     ServerGuards ..> AppError : throws
+    HttpErrorMapper ..> AppError : converts
 
     ImageValidator <|.. SharpImageValidator
     StorageGateway <|.. SupabaseStorageAdapter

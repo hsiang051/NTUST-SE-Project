@@ -4,7 +4,7 @@
 | :--- | :--- |
 | 文件編號 | `SDS-MOD-03` |
 | 所屬模組 | 瀏覽與搜尋模組（`browse`） |
-| 文件版本與狀態 | `v1.0`（2026-12-07，HW5 Part A 細部設計，待團隊審查） |
+| 文件版本與狀態 | `v1.1`（2026-12-10，實作前設計基線候選；依 #34 最終整合檢查更新） |
 | 負責組員 | `hsiang051`（[Issue #9](https://github.com/hsiang051/NTUST-SE-Project/issues/9)） |
 | 對應程式碼目錄 | `app/pages/index.vue`、`app/pages/books/`、`app/components/browse/`、`server/api/books/`、`server/modules/browse/`、`tests/unit/browse/` |
 | 參考文件 | [SDS 總覽](../../README.md) ｜ [系統架構總覽](../../architecture/02_architecture_overview.md) ｜ [程式模組組織](../../architecture/04_module_organization.md) ｜ [SRS v1.0](../../../SRS.md) ｜ [UML v1.2](../../../uml/UML_DIAGRAMS.md) |
@@ -320,7 +320,7 @@ interface BookDetailDto {
 | 來源及主責 | 使用欄位與約束 |
 | :--- | :--- |
 | `public.books`（Listing） | 核准讀取 `id uuid`、`title`、`author`、`category book_category` 與可空的 `isbn`、`publisher`、`edition`、`cover_url`。必填性、字數與 ISBN 唯一規則由 Listing 管理。 |
-| `public.browse_active_listings`（Listing） | 以現有 `listings` 的 `id`、`book_id`、`seller_id`（在售時必填 UUID）、`price`、`condition_description` 及 `listing_photos` 的 `storage_path`、`position` 投影。只含 `ACTIVE`，每筆刊登一列，照片依 1～5 的順序組成陣列。 |
+| `public.browse_active_listings`（Listing） | 以現有 `listings` 的 `id`、`book_id`、`seller_id`（必填 UUID）、`price`、`condition_description` 及 `listing_photos` 的 `storage_path`、`position` 投影。只含 `ACTIVE`，每筆刊登一列，照片依 1～5 的順序組成陣列。 |
 | `public.public_user_profiles`（Account） | `id uuid`、`nickname text NOT NULL`、可空的 `average_rating numeric(2,1)`。只經此公開檢視關聯，沿用 Account 的 SELECT 授權及公開欄位。 |
 
 Listing §6.2 定義投影、依序聚合照片與底層欄位授權。PostgREST 以投影保留的 `book_id` 推導關聯。於實作階段驗證關聯探索、匿名與各種 JWT 的可見性。
@@ -329,7 +329,7 @@ Listing §6.2 定義投影、依序聚合照片與底層欄位授權。PostgREST
 ### 6.2 RLS 與索引
 
 - `books`、`listings` 及 `listing_photos` 沿用 Listing §6.2 的 RLS。Listing 投影以查詢者權限執行，所需底層 SELECT 授權及 RLS 由 Listing 明確提供，投影另外固定限制 `ACTIVE`。搜尋、詳情都對 Listing 投影檢查存在性。Account 的公開檢視依其既有設計公開有限欄位，基礎 `public.users` 的本人／管理員讀取規則仍由 Account 保護。參見 [Supabase View 權限](https://supabase.com/docs/guides/database/views)。
-- 採用 Listing 已提案的 `listings (book_id, price) WHERE status = 'ACTIVE'` 部分索引、`listing_photos (listing_id, position)` 主鍵索引，以及書目與帳號的既有 UUID 主鍵。ISBN 唯一索引維護書目識別，可供完整 ISBN 等值查詢使用。
+- 採用 [SDS_listing.md §6.1](../listing/SDS_listing.md#61-postgresql-schema約束與索引supabasemigrations0005_listingsql) 定義的 `listings (book_id, price) WHERE status = 'ACTIVE'` 部分索引、`listing_photos (listing_id, position)` 主鍵索引，以及書目與帳號的既有 UUID 主鍵。ISBN 唯一索引維護書目識別，可供完整 ISBN 等值查詢使用。
 - 以展示用資料及 `EXPLAIN` 驗證查詢後再評估新增索引。若字面包含搜尋是瓶頸，由 Listing 評估各搜尋欄位的 `pg_trgm` 索引，並驗證短關鍵字；一般 B-tree 不能取代包含比對。分類與分批詳情索引也依實測決定。參見 [PostgreSQL pg_trgm](https://www.postgresql.org/docs/16/pgtrgm.html)。
 
 ### 6.3 核心寫入與特權 RPC

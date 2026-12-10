@@ -3,9 +3,9 @@
 | 項目 | 內容 |
 | :--- | :--- |
 | 文件編號 | `SDS-MOD-06` |
-| 版本與狀態 | `v1.0`（2026-12-07，HW5 Part A，待團隊審查） |
+| 版本與狀態 | `v1.1`（2026-12-10，實作前設計基線候選；依 #34 最終整合檢查更新） |
 | 負責組員 | `@hsiang051`（[Issue #12](https://github.com/hsiang051/NTUST-SE-Project/issues/12)） |
-| 設計基線 | `origin/main` 的 `a37c3d24bf1f5958b505e9da105f59df1d1c567c`，含 PR #13～#17 |
+| 設計基線 | `v1.0` + AI Design Review 修訂（PR #33、#38～#40） |
 | 對應程式碼目錄 | `app/pages/admin/`、`app/components/admin/`、`server/api/admin/`、`server/modules/admin/`、`shared/schemas/admin.schema.ts`、`tests/unit/admin/` |
 | 同資料夾圖檔 | [類別圖](./admin_class_diagram.mmd) ｜ [稽核循序圖](./admin_audit_sequence.mmd) |
 | 參考文件 | [SRS v1.0](../../../SRS.md) ｜ [UML v1.2](../../../uml/UML_DIAGRAMS.md) ｜ [SDS 總覽](../../README.md) ｜ [架構總覽](../../architecture/02_architecture_overview.md) ｜ [設計決策](../../architecture/03_design_decisions.md) ｜ [程式模組組織](../../architecture/04_module_organization.md) |
@@ -95,6 +95,7 @@ classDiagram
     class AccountService
     class ListingService
     class OrderService {
+        +listOrdersForAdmin(actor, page) Page~AdminOrderSummary~
         +getOrderDetailForAdmin(actor, orderId) MaskedOrderDetail
         +getRecipientPiiForAdmin(actor, orderId, verifiedContext) RecipientPiiDto
     }
@@ -301,7 +302,7 @@ interface AdminService {
 | `AdminOrderSummary` | `id`、`listingId`、`buyerId`、`sellerId`、`status`、`closingPrice`、`createdAt`。 |
 | `MaskedOrderDetail`、`RecipientPiiDto` | 沿用 Order §4.3。普通詳情的收件資訊一律遮罩。 |
 | `AdminDisputeSummary` | `id`、`orderId`、`ruling`（`PENDING` 或 `Ruling`）、`createdAt`。 |
-| `AdminDisputeDetail` | 列表欄位加 `reason`（書況不符）、`buyerEvidence`、`sellerEvidence`（尚未回應可為 `null`），各含文字與照片路徑陣列。另有 `adjudicatorId`、`adjudicatedAt`（未裁決時均可空）。 |
+| `AdminDisputeDetail` | 沿用 [After-Sales §4.3](../after-sales/SDS_after_sales.md#43-公開-service-介面與-dto-契約) 之 `DisputeDetailDto` 單一型別定義（`id`、`orderId`、`initiatorId`、`reason`、`buyerDescription`、`buyerEvidence: EvidenceAssetDto[]`、`sellerResponse`、`sellerEvidence: EvidenceAssetDto[]`、`ruling`、`ruledByAdminId`、`ruledAt`、`createdAt`、`updatedAt`）。 |
 | `AuditLogDto` | `id`、`createdAt`、`operatorId`、`actionType`、`targetEntity`、`targetId`、`previousState`、`newState`、`note`。後三欄可空。 |
 
 ### 4.3 Zod 驗證及錯誤碼
@@ -350,8 +351,8 @@ Admin 使用下列公開介面。列表與詳情由資料主責模組提供 §4.
 | 邊界 | 控制 |
 | :--- | :--- |
 | 後台路由 | 所有 `/api/admin/*` 先執行 `requireAdmin`，再驗證輸入、組裝 Service 及執行資料操作。前端守衛只負責導覽。 |
-| User Client | `serverSupabaseClient(event)` 搭配 RLS 讀取期限設定及主責模組允許的普通投影。由資料擁有模組提供跨模組查詢。 |
-| Service Role Client | 僅於有效管理員守衛通過後使用 `serverSupabaseServiceRole(event)`，供受控管理作業、交易 RPC 與 Order 顯式查閱。RPC 重驗 session 衍生的 `actorId` 目前仍為有效管理員，再依目標與狀態執行。 |
+| User Client | `SupabaseClientProvider.getUserClient(event)`（內部封裝 `serverSupabaseClient(event)`）搭配 RLS 讀取期限設定及主責模組允許的普通投影。由資料擁有模組提供跨模組查詢。 |
+| Service Role Client | 僅於有效管理員守衛通過後使用 `SupabaseClientProvider.getServiceRoleClient()`（透過請求範圍 Adapter 封裝 `serverSupabaseServiceRole(event)`），供受控管理作業、交易 RPC 與 Order 顯式查閱。RPC 重驗 session 衍生的 `actorId` 目前仍為有效管理員，再依目標與狀態執行。 |
 | 收件資訊 | Order 保有欄層 SELECT 撤銷與角色限制。列表、一般詳情及爭議投影一律遮罩或排除該欄位，專用 POST 驗證訂單或爭議情境，稽核成功後才交付 DTO。前端於關閉或離開詳情時清除顯示資料；資訊不寫入瀏覽器持久儲存、稽核、伺服器 Log 或錯誤回應。 |
 | 爭議證據 | After-Sales 統一驗證身分、案件關聯及路徑白名單後，委派 Shared Infra 簽發私有桶的短效網址。Admin 只使用主責模組回傳的證據引用。簽章網址只用於當次呈現。 |
 | 永久稽核 | Shared Infra 管理 `audit_logs`、後台受限讀取 RPC 與不可變 Trigger。管理端只提供查詢。快照使用必要狀態欄位白名單，排除帳號秘密、收件欄位、證據內容與網址。備註由系統依操作形成。 |

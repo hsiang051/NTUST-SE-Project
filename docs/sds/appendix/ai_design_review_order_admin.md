@@ -1,6 +1,6 @@
 # AI Design Review 設計修訂｜Order 與 Admin
 
-修訂日期為 2026-12-10（Asia/Taipei），共同基準為 `634e10f84bf77caca699343134af6eabf0c5ade9`。OpenAI Codex 核對 GitHub 人工決策及 SRS、修改 SQL 與 TypeScript 設計片段、同步圖檔、執行檢查並準備 PR。團隊的人工決策見下表，此次文件修改等待隊友人工審查。
+修訂日期為 2026-12-10（Asia/Taipei），共同基準為 `634e10f84bf77caca699343134af6eabf0c5ade9`。OpenAI Codex 核對 GitHub 人工決策及 SRS、修改 SQL 與 TypeScript 設計片段、同步圖檔、執行檢查並準備 PR。團隊的人工決策見下表，本組修訂已於 PR #39 完成審查並合併至 `main`。
 
 | 項目 | 人工決策與修訂 |
 | :--- | :--- |

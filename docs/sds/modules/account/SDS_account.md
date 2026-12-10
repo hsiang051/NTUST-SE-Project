@@ -3,10 +3,10 @@
 | 項目 | 內容 |
 | :--- | :--- |
 | 文件編號 | `SDS-MOD-01` |
-| 文件版本 | `v1.0` |
+| 文件版本 | `v1.1` |
 | 所屬模組 | 帳號與驗證模組（`account`） |
-| 制定日期 | 2026-12-07 |
-| 文件狀態 | **Part A 已整合（待團隊 PR 審查）** |
+| 制定日期 | 2026-12-10 |
+| 文件狀態 | **實作前設計基線候選（v1.1，依 #34 最終整合檢查更新）** |
 | 負責組員 | `Achang0611` |
 | 對應程式碼目錄 | `app/pages/auth/`, `app/pages/profile/`, `app/components/account/`, `server/api/auth/`, `server/api/users/`, `server/modules/account/`, `shared/schemas/account.schema.ts`, `tests/unit/account/` |
 | 同資料夾圖檔清單 | [account_class_diagram.mmd](./account_class_diagram.mmd)、[account_verification_sequence.mmd](./account_verification_sequence.mmd)、[account_deletion_sequence.mmd](./account_deletion_sequence.mmd) |
@@ -53,7 +53,7 @@
 | 元件／介面名稱 | 檔案路徑 | 職責說明 | 依賴介面／SOUP |
 | :--- | :--- | :--- | :--- |
 | **`AccountService`** | `server/modules/account/account.service.ts` | 本模組唯一對外公開入口；編排註冊補償回滾、登入、驗證 Token 核發／重寄／消費、個人檔案讀寫、修改密碼、安全刪帳與帳號停用／恢復 | `AccountPolicy`, `AccountRepository`, `ListingService`, `AuthAdminAdapter`, `EmailGateway`, `DeadlineClock` |
-| **`AccountPolicy`** | `server/modules/account/account.policy.ts` | 零外部依賴純函式：Email 正規化、密碼強度驗證、暱稱修剪驗證、刪帳資格判斷、公開／私人檔案 DTO 投影 | 僅 `shared/types`, `shared/constants` |
+| **`AccountPolicy`** | `server/modules/account/account.policy.ts` | 零外部依賴純函式：Email 正規化、密碼強度驗證、暱稱修剪驗證、公開／私人檔案 DTO 投影（刪帳前置檢核由 `delete_user_account_data` RPC 原子執行） | 僅 `shared/types`, `shared/constants` |
 | **`AccountRepository` / `SupabaseAccountRepository`** | `server/modules/account/account.repository.ts` | 封裝 `public.users`、`public.email_verification_tokens` 查詢與 `service_role` 原子 RPC（驗證 Token 消耗與重寄換發、刪帳去識別化、後台帳號管理）；一般讀取走 `User Client` + RLS | `SupabaseClientProvider` |
 | **`AuthAdminAdapter` / `SupabaseAuthAdminAdapter`** | `server/modules/account/auth-admin.adapter.ts` | 以 DIP 封裝 Supabase Auth（GoTrue）操作：`createUser(email_confirm: true)`、`deleteUser`、`signInWithPassword`、`signOut`、`verifyCurrentPassword`、`updateUserById`（僅改密碼） | `SupabaseClientProvider` |
 
@@ -73,7 +73,7 @@ classDiagram
         -EmailGateway emailGateway
         -DeadlineClock clock
         +register(input) UserProfileDto
-        +login(event, input) LoginResultDto
+        +login(event, input) UserProfileDto
         +logout(event) void
         +verifyEmail(rawToken) void
         +resendVerification(actor) void
@@ -97,7 +97,6 @@ classDiagram
         +normalizeEmail(rawEmail) String
         +validatePasswordStrength(password) Boolean
         +validateNickname(rawNickname) String
-        +canDeleteAccount(unfinishedOrderCount, pendingDisputeCount) Boolean
         +toPublicProfileDto(userRow) PublicUserProfileDto
         +toPrivateProfileDto(userRow, listingCount) UserProfileDto
     }
@@ -173,7 +172,7 @@ classDiagram
         +String nickname
         +SystemRole role
         +Boolean isEmailVerified
-        +Float averageRating
+        +Float? averageRating
         +Integer listingCount
         +String registeredAt
     }
@@ -181,7 +180,7 @@ classDiagram
     class PublicUserProfileDto {
         +UUID id
         +String nickname
-        +Float averageRating
+        +Float? averageRating
     }
 
     AccountRepository <|.. SupabaseAccountRepository
@@ -390,7 +389,7 @@ sequenceDiagram
 | **`GET`** | `/api/auth/me` | `requireAuth` | — | `200 OK`: `UserProfileDto`（含 `email`, `registeredAt`, `listingCount`） | `FR-004`, `NFR-005` |
 | **`PATCH`** | `/api/auth/profile` | `requireAuth` | `UpdateProfileSchema`（僅允許 `nickname`） | `200 OK`: `UserProfileDto`；`400`, `401`, `403` | `FR-004` |
 | **`PUT`** | `/api/auth/password` | `requireAuth` | `ChangePasswordSchema` | `200 OK`: `{ updated: true }`；`400`, `401`, `403` | `FR-004`, `NFR-004` |
-| **`POST`** | `/api/auth/account/delete` | `requireAuth` | `DeleteAccountSchema`（含 `currentPassword`） | `200 OK`: `{ deleted: true }`；`400`, `401`, `409` | `FR-024`, `Q-017` |
+| **`POST`** | `/api/auth/account/delete` | `requireAuth` | `DeleteAccountSchema`（含 `currentPassword`） | `200 OK`: `{ deleted: true }`；`400`, `401`, `403`, `409`, `500` | `FR-024`, `Q-017` |
 | **`GET`** | `/api/users/:id/public` | Public | `UuidParamSchema` | `200 OK`: `PublicUserProfileDto`（僅 `id`, `nickname`, `averageRating`）；`404` | `FR-004` |
 
 > **設計註記**：刪除帳號端點採 `POST /api/auth/account/delete` 而非 `DELETE /api/auth/account`，因刪帳需於 Request Body 攜帶 `currentPassword` 進行二次密碼驗證，採 `POST` 可避免部分 HTTP 代理或瀏覽器中介層剝除 `DELETE` 請求主體。
@@ -517,7 +516,7 @@ export interface UserProfileDto extends PublicUserProfileDto {
 
 > **Migration 執行順序相依性說明**：
 > 1. `public.users` 與 `public.email_verification_tokens` 建表 Migration 須先於 `shared-infra` 之 `0002_audit_logs.sql`（因 `audit_logs.operator_id` 外鍵參照 `public.users(id)`）及各業務模組資料表執行。
-> 2. `public.users` 的本人／管理員 SELECT policy 於 `public.is_admin()` 建立後套用。刪帳及後台管理 RPC 置於 `0010_account_lifecycle.sql`，於 Listing、Order、After-Sales 建表及共用稽核入口就緒後執行。完整順序見 [架構 §4.6](../../architecture/04_module_organization.md#46-migration-相依順序)。
+> 2. `public.users` 的本人／管理員 SELECT policy（`users_select_own_or_admin`）須於 `0001_baseline_security.sql` 建立 `public.is_admin()` 後立即套用。所有帳號生命週期 RPC（`consume_email_verification_token`、`rotate_email_verification_token`、`delete_user_account_data`、`set_user_active_status`、`grant_user_admin`）皆置於 `0010_account_lifecycle.sql`，於 Listing、Order、After-Sales 建表及共用稽核入口就緒後執行。完整順序見 [架構 §4.6](../../architecture/04_module_organization.md#46-migration-相依順序)。
 
 ### 6.1 核心資料表與 RLS（`supabase/migrations/0000_account_schema.sql`）
 
@@ -817,7 +816,7 @@ GRANT EXECUTE ON FUNCTION public.delete_user_account_data(uuid) TO service_role;
 
 | 公開 Service | 資料庫契約 |
 | :--- | :--- |
-| `listUsersForAdmin(actor, page)`、`getUserForAdmin(actor, id)` | 有效管理員經 User Client 與既有 RLS 取得 [Admin §4.2](../admin/SDS_admin.md#42-adminservice-公開方法與回應型別) 白名單欄位。歷史使用者的 `email` 為 `null`。 |
+| `listUsersForAdmin(actor, page)`、`getUserForAdmin(actor, id)` | 有效管理員經 Nitro Route Handler 依請求組裝之 `User Client`（`SupabaseClientProvider.getUserClient(event)`）與既有 RLS 取得 [Admin §4.2](../admin/SDS_admin.md#42-adminservice-公開方法與回應型別) 白名單欄位。歷史使用者的 `email` 為 `null`；`getUserForAdmin`（與 `login`、`updateNickname`）另透過 `ListingService.countListingsBySeller` 取得 `listingCount`。 |
 | `setUserActiveStatus(operatorId, targetUserId, isActive): Promise<UserProfileDto>` | 呼叫 `set_user_active_status(uuid, uuid, boolean)`。授權、同值重送與是否可停用依 Admin §3.1。停用、在售下架及 `USER_SUSPEND` 同交易，恢復只更新活躍旗標並記 `USER_RESTORE`。 |
 | `grantAdmin(actor, id): Promise<void>` | 呼叫 `grant_user_admin(uuid, uuid)`。目標須為有效會員，已具有效管理員角色時同值回成功。首次指定同交易記 `USER_ADMIN_GRANT`。 |
 
