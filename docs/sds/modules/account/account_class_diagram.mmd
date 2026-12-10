@@ -33,7 +33,6 @@ classDiagram
         +normalizeEmail(rawEmail) String
         +validatePasswordStrength(password) Boolean
         +validateNickname(rawNickname) String
-        +canResendVerification(lastSentAt, now, cooldownSec) Boolean
         +canDeleteAccount(unfinishedOrderCount, pendingDisputeCount) Boolean
         +toPublicProfileDto(userRow) PublicUserProfileDto
         +toPrivateProfileDto(userRow, listingCount) UserProfileDto
@@ -44,8 +43,7 @@ classDiagram
         +createUserWithToken(params) UserRow
         +findById(event, userId) UserRow
         +findPublicById(event, userId) PublicUserRow
-        +findLatestTokenCreatedAt(userId) Date
-        +replaceVerificationToken(userId, tokenHash, expiresAt) void
+        +rotateVerificationTokenRpc(userId, tokenHash) VerificationMailTarget
         +consumeVerificationTokenRpc(tokenHash) UUID
         +updateNickname(userId, nickname) UserRow
         +setUserActiveStatusRpc(operatorId, targetUserId, isActive) UserRow
@@ -58,8 +56,7 @@ classDiagram
         +createUserWithToken(params) UserRow
         +findById(event, userId) UserRow
         +findPublicById(event, userId) PublicUserRow
-        +findLatestTokenCreatedAt(userId) Date
-        +replaceVerificationToken(userId, tokenHash, expiresAt) void
+        +rotateVerificationTokenRpc(userId, tokenHash) VerificationMailTarget
         +consumeVerificationTokenRpc(tokenHash) UUID
         +updateNickname(userId, nickname) UserRow
         +setUserActiveStatusRpc(operatorId, targetUserId, isActive) UserRow

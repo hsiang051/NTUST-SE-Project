@@ -71,7 +71,8 @@
   3. `FR-004` / `Q-010` 要求 Email 於註冊後不可修改，但 Supabase Auth（GoTrue）本身提供 `PUT /auth/v1/user` 更新 Email 端點且無內建停用開關；若僅在 Nitro 不提供端點，持有 JWT 的使用者仍可能繞過 Nitro 直接呼叫 Supabase Auth API。
 - **決策內容**：
   1. **混合式驗證與 Email 不可修改硬防護**：由 Supabase Auth 專責密碼 bcrypt（cost=10）雜湊與 Session JWT 核發並關閉登入前強制確認；應用層另維護 `users.is_email_verified` 與單次驗證 Token，經 `EmailGateway` 寄送驗證連結，並由 `requireVerifiedUser` Guard 嚴格封鎖未驗證使用者執行刊登與下單。同時於 PostgreSQL `auth.users` 建立 **`BEFORE UPDATE` Trigger**，偵測到 `email` 或 `email_change` 異動即 `RAISE EXCEPTION` 中止交易，從資料庫層阻斷繞過 Nitro 直呼 `PUT /auth/v1/user` 修改 Email。
-  2. **雙重時間邊界**：訂單進入各階段時即快照寫入截止時間（`BR-012`）；受期限約束的操作由 Nitro 在收到請求時擷取 `receivedAt`，API 與 RPC 均以 `receivedAt < deadline` 判定；同時由 Supabase `pg_cron` 每 30 秒執行原子 PostgreSQL Function 完成逾期自動取消或自動完成。
+  2. **驗證信重寄**：`rotate_email_verification_token` 依序鎖帳號、檢查有效性／驗證旗標／冷卻、作廢舊 Token 並寫入新雜湊。寄信僅在提交後執行。見 [Account §6.3](../modules/account/SDS_account.md#63-原子-rpc-函式service_role-專用revoke-execute-封鎖前端直呼)。
+  3. **雙重時間邊界**：訂單進入各階段時即快照寫入截止時間（`BR-012`）；受期限約束的操作由 Nitro 在收到請求時擷取 `receivedAt`，API 與 RPC 均以 `receivedAt < deadline` 判定；同時由 Supabase `pg_cron` 每 30 秒執行原子 PostgreSQL Function 完成逾期自動取消或自動完成。
 - **Ch.5 原則**：
   - **Single Responsibility Principle (SRP)**：將「身分認證（Authentication）」與「業務操作授權（Email Verified Authorization）」拆責；將「即時正確性防線（API Guard）」與「最終狀態收斂（`pg_cron`）」拆責。
   - **Separation of Concerns（關注點分離）**：期限規則與時間比較抽離為純函式 `DeadlineClock`／`OrderStateMachine`，便於針對邊界時間點（`now === deadline`、`now < deadline`）撰寫精準單元測試。

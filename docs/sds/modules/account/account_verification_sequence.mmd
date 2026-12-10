@@ -49,3 +49,25 @@ sequenceDiagram
         Svc-->>API: verified=true
         API-->>User: 200 OK (解鎖建立刊登與下單權限)
     end
+
+    Note over User,Mail: 【階段三：重寄驗證信（FR-003）】
+    User->>API: POST /api/auth/verification/resend
+    API->>Svc: resendVerification(actor)
+    Svc->>Svc: 產生 rawToken 並計算 SHA-256 tokenHash
+    Svc->>Repo: rotateVerificationTokenRpc(actor.userId, tokenHash)
+    Repo->>Repo: 鎖帳號後重驗有效性、驗證旗標與 60 秒冷卻
+    alt 帳號無效、已驗證或冷卻中
+        Repo-->>Svc: 403 或 409
+        Svc-->>API: AppError
+        API-->>User: 403 或 409
+    else 作廢舊 Token 並以鎖後時間核發新 Token
+        Repo-->>Svc: 提交成功，VerificationMailTarget
+        Svc->>Mail: sendVerificationEmail(新連結、RPC 回傳效期)
+        alt 寄送成功
+            Svc-->>API: sent=true
+            API-->>User: 200 OK
+        else 寄送失敗
+            Svc-->>API: EXTERNAL_SERVICE_UNAVAILABLE
+            API-->>User: 503，依原 60 秒冷卻重試
+        end
+    end

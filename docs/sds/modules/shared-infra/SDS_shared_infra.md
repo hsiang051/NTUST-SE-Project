@@ -167,24 +167,25 @@ classDiagram
 
     class ExternalBookClient {
         <<interface>>
-        +lookupByIsbn(isbn) ExternalBookMetadata
+        +lookupByIsbn(isbn13) ExternalBookMetadata
     }
+    note for ExternalBookClient "Receives validated ISBN-13 from Listing"
 
     class GoogleBooksAdapter {
         -String apiKey
         -Integer timeoutMs
-        +lookupByIsbn(isbn) ExternalBookMetadata
+        +lookupByIsbn(isbn13) ExternalBookMetadata
     }
 
     class OpenLibraryAdapter {
         -Integer timeoutMs
-        +lookupByIsbn(isbn) ExternalBookMetadata
+        +lookupByIsbn(isbn13) ExternalBookMetadata
     }
 
     class FallbackBookClient {
         -ExternalBookClient primary
         -ExternalBookClient fallback
-        +lookupByIsbn(isbn) ExternalBookMetadata
+        +lookupByIsbn(isbn13) ExternalBookMetadata
     }
 
     class AuditLogService {
@@ -362,11 +363,11 @@ sequenceDiagram
 
 ---
 
-### 3.3 外部 ISBN 書目查詢、正規化與降級演算法（`FR-006`）
+### 3.3 外部 ISBN 書目查詢與降級演算法（`FR-006`）
 
-1. **輸入正規化**：移除連字號與空白（`isbn.replace(/[-\s]/g, '').toUpperCase()`），依 ISBN-10（含末碼 `X`）或 ISBN-13 校驗碼公式檢核；格式不合法直接拋出 `400 VALIDATION_ERROR`，不消耗外部 API 配額。
-2. **主供應商查詢（Google Books API）**：`GoogleBooksAdapter` 呼叫 `volumes?q=isbn:<normalized>`，設定 `timeout = 4000ms`；若成功取得 `volumeInfo` 且至少含書名，正規化欄位（`title`、`author`、`publisher` 各 trim 並截斷至 ≤ 200 字對齊 SRS 6.1）後回傳 `ExternalBookMetadata`（`source: 'GOOGLE_BOOKS'`）。
-3. **自動降級（Open Library API）**：若 Google Books 回傳空結果、HTTP 429／5xx 或逾時，`FallbackBookClient` 自動改呼叫 `OpenLibraryAdapter`（`timeout = 4000ms`），成功則回傳 `source: 'OPEN_LIBRARY'`。
+1. **輸入契約**。Listing 的 `IsbnLookupSchema` 以共用 `normalizeIsbn` 驗證完整 ISBN，錯誤時由 Nitro 回 `400 VALIDATION_ERROR`。`ExternalBookClient` 接收已驗證的 13 位 ISBN 字串，各 Adapter 僅依供應商契約組裝及編碼查詢參數。
+2. **主供應商查詢（Google Books API）**。`GoogleBooksAdapter` 使用 `volumes` 的 `q=isbn:<isbn13>`，設定 `timeout = 4000ms`。若成功取得 `volumeInfo` 且至少含書名，正規化欄位（`title`、`author`、`publisher` 各 trim 並截斷至 ≤ 200 字對齊 SRS 6.1）後回傳 `ExternalBookMetadata`（`source: 'GOOGLE_BOOKS'`）。[Google Books API 查詢格式](https://developers.google.com/books/docs/v1/using#PerformingSearch)
+3. **自動降級（Open Library API）**。若 Google Books 回傳空結果、HTTP 429／5xx 或逾時，`FallbackBookClient` 將同一 ISBN-13 交給 `OpenLibraryAdapter`（`timeout = 4000ms`）。Adapter 使用 `/api/books` 的 `bibkeys=ISBN:<isbn13>`、`format=json`、`jscmd=data` 取得書目欄位，成功則回傳 `source: 'OPEN_LIBRARY'`。[Open Library Books API 查詢格式](https://openlibrary.org/dev/docs/api/books)
 4. **查無資料處理**：若兩者皆查無資料或外部網路暫時異常，`lookupByIsbn()` 一律回傳 `null`（不回 500 阻斷上架），由 `listing` 模組回應前端顯示「查無資料，請手動填寫」。
 
 ---
@@ -522,8 +523,8 @@ export interface ExternalBookMetadata {
 }
 
 export interface ExternalBookClient {
-  /** 依 ISBN 查詢書目；查無資料或外部服務失敗時回傳 null，由呼叫端提示手動填寫 */
-  lookupByIsbn(isbn: string): Promise<ExternalBookMetadata | null>
+  /** 接收 Listing 已驗證並正規化的 ISBN-13。查無資料或外部服務失敗時回傳 null。 */
+  lookupByIsbn(isbn13: string): Promise<ExternalBookMetadata | null>
 }
 
 // server/modules/shared-infra/audit-log.service.ts

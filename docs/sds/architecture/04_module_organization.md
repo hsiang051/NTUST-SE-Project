@@ -37,6 +37,7 @@
 ├── shared/                                # 前後端共用契約（零框架／零 DB 依賴）
 │   ├── types/                             # 核心領域型別與枚舉（對齊 UML 02_class_diagram.mmd）
 │   ├── schemas/                           # Zod 輸入與回應 DTO 驗證 Schema（依模組拆檔）
+│   ├── utils/                             # 共用純函式（例如 ISBN 正規化）
 │   └── constants/                         # 12 大書目分類、狀態枚舉、價格/字數/期限常數、錯誤碼
 │
 ├── server/                                # Nuxt 4 Nitro 伺服器端（Trusted BFF）
@@ -98,6 +99,7 @@ flowchart LR
     subgraph SharedDir["shared/（前後端共用契約層）"]
         SharedTypes["types/ (領域實體與枚舉)"]
         SharedSchemas["schemas/ (Zod DTO 驗證)"]
+        SharedIsbn["utils/isbn.ts (ISBN 正規化)"]
         SharedConst["constants/ (12 分類 / 狀態 / 錯誤碼)"]
     end
 
@@ -130,6 +132,8 @@ flowchart LR
     ServerAPI --> ServerMW
     ServerMW -->|"僅呼叫公開 Service"| ServerMods
     ServerDir --> SharedDir
+    SharedSchemas -->|"Listing ISBN 欄位"| SharedIsbn
+    ModBrowse -->|"完整 ISBN 查詢"| SharedIsbn
     ModAcc --> ModInfra
     ModList --> ModInfra
     ModBrowse --> ModInfra
@@ -152,12 +156,12 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | **`*.service.ts`** | 應用流程編排、權限上下文驗證與交易呼叫；**對外唯一公開入口** | 同模組 `policy` / `repository` 介面、他模組公開 `Service`、`shared-infra` 介面、`shared/` | 他模組 `repository` 或 `policy`。使用 `H3Event` 的既有讀取簽章僅將它傳遞給 User Client 或請求範圍的 Adapter |
 | **`*.policy.ts` / `*.state-machine.ts`** | 純函式業務規則（如狀態轉移矩陣、期限邊界 `now < deadline`、收件個資可見性判定、刪帳條件） | 僅 `shared/types`、`shared/constants` | Supabase SDK、Nuxt/Nitro Runtime、檔案系統、網路請求 |
-| **`*.repository.ts`** | 定義 `*Repository` 介面與對應之 Supabase PostgreSQL / RPC 實作 | `shared-infra` DB Client、`shared/types` | 商業規則判斷、其他模組 Service |
+| **`*.repository.ts`** | 定義 `*Repository` 介面與對應之 Supabase PostgreSQL / RPC 實作 | `shared-infra` DB Client、`shared/types`、查詢值轉換所需的 `shared/utils` 純函式 | 商業規則判斷、其他模組 Service |
 | **`*.adapter.ts`** | （按需）封裝外部第三方服務（Google Books / Open Library、Resend / Nodemailer、`sharp`） | 對應外部 SDK、`shared/types` | 業務模組 Service |
 
 ### 嚴格依賴規則矩陣（防止循環依賴與耦合腐化）
 
-1. **`app/` 禁止 `import` 任何 `server/` 檔案**：前端僅透過 HTTP 呼叫 `/api/*`，並僅共用 `shared/` 內的純型別、常數與 Zod Schema。
+1. **`app/` 禁止 `import` 任何 `server/` 檔案**：前端僅透過 HTTP 呼叫 `/api/*`，可共用 `shared/` 內的純型別、常數、Zod Schema 與純函式。
 2. **`server/api/` 禁止直接呼叫 `*.repository.ts` 或直接執行 SQL**：Route Handler 僅負責驗證 Zod DTO、執行守衛（`requireAuth` / `requireVerifiedUser` / `requireAdmin`）、呼叫對應 `Service` 並轉換 HTTP 狀態碼。
 3. **跨模組遵循 Law of Demeter**：模組可使用他模組公開 Service、具明確欄位授權的唯讀投影及 Shared Infra 介面。跨模組 Repository 和內部 Policy 維持封裝。共同業務交易僅由主責 RPC 協調相關資料表。
 4. **跨實體強一致性統一收斂至 PostgreSQL RPC**：如「下單鎖定刊登（`order` + `listing`）」或「爭議裁決更新訂單與刊登（`after-sales` + `order` + `listing`）」，由主責模組 Repository 透過單一 RPC Transaction 原子執行。
@@ -184,7 +188,8 @@ flowchart LR
 [02_class_diagram.mmd](../../uml/02_class_diagram.mmd) 中的概念類別（如 `User`、`Order`、`Listing`）同時描繪了屬性與概念方法。在 TypeScript + Nuxt 4 全端架構落地時，避免將資料庫查詢、權限驗證與業務規則全部塞進單一 Active Record 類別（會違反 SRP 與造成高耦合），統一採以下拆分映射：
 
 - **資料結構與枚舉** → `shared/types/*.ts`（例如 `Order`, `OrderStatus`, `DeliveryType`, `BookSnapshot`）
-- **輸入格式驗證** → `shared/schemas/*.schema.ts`（Zod 驗證價格 NT$1～100,000、ISBN 格式、物流自由文字 1～50 字、單號 1～100 字元、評價 1～5 星與 ≤500 字、期限 1～720 整數小時）
+- **輸入格式驗證** → `shared/schemas/*.schema.ts`（Zod 驗證價格 NT$1～100,000、物流自由文字 1～50 字、單號 1～100 字元、評價 1～5 星與 ≤500 字、期限 1～720 整數小時）
+- **跨模組純函式** → `shared/utils/isbn.ts` 提供完整 ISBN 正規化與校驗。Listing Schema 使用其結果作為書目儲存鍵及外部查詢輸入，Browse Repository 使用同一結果擴充完整 ISBN 查詢，並保留 Browse 的片段與字面比對。[DR-10 人工決議](https://github.com/hsiang051/NTUST-SE-Project/issues/31#issuecomment-7490362351)
 - **純業務規則與狀態機** → `server/modules/<mod>/*.policy.ts` / `*.state-machine.ts`（例如 `canTransitionOrder()`, `canViewRecipientPii()`, `isBeforeDeadline()`）
 - **使用案例編排** → `server/modules/<mod>/*.service.ts`（對應 UML 類別上的操作，如 `OrderService.createOrder()`, `OrderService.markShipped()`）
 - **資料庫存取與原子交易** → `server/modules/<mod>/*.repository.ts` + `supabase/migrations/*.sql`
@@ -215,7 +220,7 @@ flowchart LR
 | `0005_listing.sql` | Listing 建立書目、刊登、照片、公開投影及寫入 RPC。 |
 | `0006_orders_and_shipments.sql` → `0007_order_rpcs.sql` | Order 建表後部署履約 RPC，讀取既有 Listing 和期限設定。 |
 | `0008_disputes_and_reviews.sql` → `0009_after_sales_rpcs.sql` | After-Sales 建表及公開評價投影，之後部署依賴 Order、Listing、Account、設定及稽核的 RPC。 |
-| `0010_account_lifecycle.sql` | Account 部署使用者生命週期 RPC，包括驗證 Token 消耗、刪帳及後台帳號管理。 |
+| `0010_account_lifecycle.sql` | Account 部署使用者生命週期 RPC，包括驗證 Token 消耗與重寄換發、刪帳及後台帳號管理。自助刪帳、停用／恢復與指定管理員沿用 Admin §6.3 的同一集合鎖。 |
 | `0011_cron_expiry.sql` | Shared Infra 在刊登、訂單與期限設定就緒後部署並啟用排程。 |
 
 全系統寫入 RPC 對每個實際簽章明確撤銷瀏覽器角色權限。共用期限列缺失視為初始化失敗。

@@ -10,12 +10,16 @@ sequenceDiagram
 
     opt 建立時以 ISBN 帶入書目
         Seller->>API: GET /api/books/isbn?isbn=...
-        API->>API: requireVerifiedUser 與 IsbnLookupSchema
-        API->>Service: lookupBookByIsbn(actor, isbn)
-        Service->>Shared: ExternalBookClient.lookupByIsbn(isbn)
-        Shared-->>Service: 書目候選或 null
-        Service-->>API: IsbnLookupDto
-        API-->>Seller: 帶入欄位或提示「查無資料，請手動填寫」
+        API->>API: requireVerifiedUser 與 IsbnLookupSchema 使用 normalizeIsbn
+        alt 守衛與 ISBN 驗證通過
+            API->>Service: lookupBookByIsbn(actor, isbn13)
+            Service->>Shared: ExternalBookClient.lookupByIsbn(isbn13)
+            Shared-->>Service: 書目候選或 null
+            Service-->>API: IsbnLookupDto
+            API-->>Seller: 帶入欄位或提示「查無資料，請手動填寫」
+        else 守衛或 ISBN 驗證失敗
+            API-->>Seller: 4xx，未呼叫外部查詢
+        end
     end
 
     opt 上傳新實拍照片
@@ -30,6 +34,7 @@ sequenceDiagram
 
     Seller->>API: POST /api/listings 或 POST /api/listings/{id}/relist
     API->>API: requireVerifiedUser 與 Zod 檢核
+    Note over API: 建立時 BookInputSchema 以 normalizeIsbn 處理有填的 ISBN
     alt 守衛或欄位檢核失敗
         API-->>Seller: 4xx，無刊登異動
     else 通過

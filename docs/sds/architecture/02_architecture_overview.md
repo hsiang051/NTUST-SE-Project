@@ -6,7 +6,7 @@
 
 ## 2.1 架構風格與執行環境（Architecture Style & Operating Environment）
 
-本系統採用 **Modular Monolith（模組化單體架構）＋ Nuxt 4 全端 BFF ＋ Supabase BaaS**。所有前端頁面、Nitro 伺服器 API 與 7 大業務／共用模組共存於同一份 TypeScript 專案中，共用 `shared/` 型別與 Zod 驗證規則；資料持久化、密碼雜湊認證、物件儲存與到期排程則由 Supabase 託管服務支撐。
+本系統採用 **Modular Monolith（模組化單體架構）＋ Nuxt 4 全端 BFF ＋ Supabase BaaS**。所有前端頁面、Nitro 伺服器 API 與 7 大業務／共用模組共存於同一份 TypeScript 專案中，可重用 `shared/` 的型別、Zod 驗證規則與純函式。資料持久化、密碼雜湊認證、物件儲存與到期排程由 Supabase 託管服務支撐。
 
 | 層級／元件 | 運行環境與技術棧 | 說明與需求對應 |
 | :--- | :--- | :--- |
@@ -130,6 +130,7 @@ flowchart TB
     subgraph SharedKernel["Shared Contracts（shared/）"]
         Types["Domain Types & Enums (shared/types)"]
         Schemas["Zod Schemas (shared/schemas)"]
+        Isbn["ISBN 正規化 (shared/utils/isbn.ts)"]
         Constants["Categories / Error Codes / Constants"]
     end
 
@@ -153,6 +154,8 @@ flowchart TB
     M_Listing --> Infra_Img
     M_Listing --> Infra_Book
     M_Browse --> Infra_DB
+    Schemas -->|"Listing ISBN 欄位"| Isbn
+    M_Browse -->|"完整 ISBN 查詢"| Isbn
     M_Order --> Infra_DB
     M_Order --> Infra_Clock
     M_AfterSales --> Infra_DB

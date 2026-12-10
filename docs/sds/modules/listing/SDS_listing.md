@@ -38,6 +38,7 @@
 
 | 元件名稱 | 檔案路徑 | 職責說明 | 依賴介面 |
 | :--- | :--- | :--- | :--- |
+| `IsbnLookupSchema`、`BookInputSchema` | `shared/schemas/listing.schema.ts` | 驗證輸入，將有效的完整 ISBN 轉為相同的 ISBN-13。 | `shared/utils/isbn.ts` |
 | `ListingService` | `server/modules/listing/listing.service.ts` | 模組唯一公開入口。編排 ISBN 查詢、本人刊登查詢及寫入，將資料組為 DTO。 | `ListingPolicy`、`ListingRepository`、`ExternalBookClient`、`ImageUploadService` |
 | `ListingPolicy` | `server/modules/listing/listing.policy.ts` | 以純函式檢查擁有權、操作與狀態、價格、書況、照片數量與實拍聲明。 | `shared/types`、`shared/constants` |
 | `ListingRepository` | `server/modules/listing/listing.repository.ts` | 定義資料存取介面並封裝 Supabase 實作。一般讀取走 User Client，寫入呼叫特定 PostgreSQL RPC。 | `SupabaseClientProvider`、`shared/types` |
@@ -52,8 +53,23 @@
 classDiagram
     direction TB
 
+    class ListingApi {
+        <<Nitro>>
+    }
+
+    class ListingSchemas {
+        <<Zod>>
+        +IsbnLookupSchema
+        +BookInputSchema
+    }
+
+    class IsbnUtils {
+        <<shared/utils/isbn.ts>>
+        +normalizeIsbn(input) string?
+    }
+
     class ListingService {
-        +lookupBookByIsbn(actor, isbn) IsbnLookupDto
+        +lookupBookByIsbn(actor, isbn13) IsbnLookupDto
         +listMyListings(actor) ListingDtoArray
         +getMyListing(actor, listingId) ListingDto
         +createListing(actor, input) ListingDto
@@ -80,7 +96,7 @@ classDiagram
 
     class ExternalBookClient {
         <<interface>>
-        +lookupByIsbn(isbn) ExternalBookMetadata
+        +lookupByIsbn(isbn13) ExternalBookMetadata
     }
 
     class ImageUploadService {
@@ -141,6 +157,9 @@ classDiagram
         OTHER
     }
 
+    ListingApi ..> ListingSchemas : validate
+    ListingApi ..> ListingService : delegate
+    ListingSchemas ..> IsbnUtils : normalize full ISBN
     ListingService --> ListingPolicy
     ListingService --> ListingRepository
     ListingService --> ExternalBookClient : shared-infra
@@ -156,13 +175,14 @@ classDiagram
 
 ### 3.1 ISBN 自動帶入與手動填寫（UC08～UC09，FR-006、FR-007）
 
-1. Nitro 驗證賣家及 ISBN 格式，將 ISBN 正規化後交給 `ListingService.lookupBookByIsbn`。Service 透過 `ExternalBookClient.lookupByIsbn` 取得書名、作者、出版社與封面候選。分類與版次由賣家填寫。
+1. Nitro 驗證賣家，由 `IsbnLookupSchema` 呼叫共用 `normalizeIsbn` 取得 ISBN-13，再交給 `ListingService.lookupBookByIsbn`。Service 把正規化的 ISBN-13 傳給 `ExternalBookClient.lookupByIsbn` 取得書名、作者、出版社與封面候選。分類與版次由賣家填寫。
 2. 找到可用候選時僅帶入表單。賣家可修正欄位，送出時仍適用完整 `BookInputSchema`。外部候選超出欄位限制時由表單提示修正，保留其他已填資料。
 3. 查無資料或共用查詢完成降級後仍無結果，回傳 `found: false` 及「查無資料，請手動填寫」。賣家可保留其合法 ISBN，手動填寫書目。非法 ISBN 在呼叫外部服務前回 `400`。查詢流程只回傳表單候選。
 
 ### 3.2 書目識別與去重（FR-007、BR-010）
 
-1. ISBN 輸入可含連字號與空白。去除分隔符並轉大寫，驗證 ISBN-10（含末碼 `X`）或 ISBN-13 的格式與校驗碼。有效 ISBN-10 轉為等價的 `978` ISBN-13 並重算校驗碼。ISBN-13 採 `978`／`979`，以 13 位字串保存。選填 ISBN 留空時存 `NULL`。
+1. `shared/utils/isbn.ts` 的純函式 `normalizeIsbn(input: string): string | null` 是完整 ISBN 格式、校驗碼及轉換的單一來源。`compactIsbn` 去除 ASCII 連字號與空白字元並轉大寫。ISBN-10 前九碼為數字，末碼可為數字或 `X`（代表 10），加權總和（權重 10 至 1）須可被 11 整除。有效 ISBN-10 取前九碼加上 `978` 前綴，重算 ISBN-13 校驗碼。ISBN-13 須為以 `978`／`979` 開頭的 13 位數字，校驗碼依前十二碼的 1、3 交替加權總和補至 10 的倍數。成功回傳 13 位 ISBN 字串，格式或校驗碼錯誤回傳 `null`。
+   `IsbnLookupSchema` 與 `BookInputSchema.isbn` 均呼叫此函式。查詢 ISBN 必填。建檔時缺省、空白或明確空值存為 `NULL`，其餘輸入必須通過校驗，並以正規化結果作為書目儲存鍵。
 2. 建立交易內，無 ISBN 時直接插入新 `Book`，即使書名、作者與版次相同也各自保留。有 ISBN 時以唯一索引與 `INSERT … ON CONFLICT … DO NOTHING` 仲裁同時建立，再於同交易以第二個查詢取回既有 `Book`（採 PostgreSQL `READ COMMITTED`，見第 6.3 節）。
 3. 同一正規化 ISBN 的既有書目須先取得列鎖，再核對版次。輸入留空或與既有版次相符時沿用原書目。既有版次為 `NULL` 且本次有填時，只補上版次欄位，與新刊登一併提交。兩側都有值且不同時回 `409 CONFLICT`，提示「請確認 ISBN 與版次」。若確認既有資料填錯，由團隊核對實際 ISBN 和版次後更正共用書目。不同版次採各自正確的 ISBN，確無 ISBN 時另建書目。建立回應採實際關聯的書目。既有訂單保留成立時的快照。
 
@@ -206,12 +226,16 @@ sequenceDiagram
 
     opt 建立時以 ISBN 帶入書目
         Seller->>API: GET /api/books/isbn?isbn=...
-        API->>API: requireVerifiedUser 與 IsbnLookupSchema
-        API->>Service: lookupBookByIsbn(actor, isbn)
-        Service->>Shared: ExternalBookClient.lookupByIsbn(isbn)
-        Shared-->>Service: 書目候選或 null
-        Service-->>API: IsbnLookupDto
-        API-->>Seller: 帶入欄位或提示「查無資料，請手動填寫」
+        API->>API: requireVerifiedUser 與 IsbnLookupSchema 使用 normalizeIsbn
+        alt 守衛與 ISBN 驗證通過
+            API->>Service: lookupBookByIsbn(actor, isbn13)
+            Service->>Shared: ExternalBookClient.lookupByIsbn(isbn13)
+            Shared-->>Service: 書目候選或 null
+            Service-->>API: IsbnLookupDto
+            API-->>Seller: 帶入欄位或提示「查無資料，請手動填寫」
+        else 守衛或 ISBN 驗證失敗
+            API-->>Seller: 4xx，未呼叫外部查詢
+        end
     end
 
     opt 上傳新實拍照片
@@ -226,6 +250,7 @@ sequenceDiagram
 
     Seller->>API: POST /api/listings 或 POST /api/listings/{id}/relist
     API->>API: requireVerifiedUser 與 Zod 檢核
+    Note over API: 建立時 BookInputSchema 以 normalizeIsbn 處理有填的 ISBN
     alt 守衛或欄位檢核失敗
         API-->>Seller: 4xx，無刊登異動
     else 通過
@@ -288,7 +313,7 @@ sequenceDiagram
 type ListingActor = { userId: string; isActive: boolean; isEmailVerified: boolean }
 
 interface ListingService {
-  lookupBookByIsbn(actor: ListingActor, isbn: string): Promise<IsbnLookupDto>
+  lookupBookByIsbn(actor: ListingActor, isbn13: string): Promise<IsbnLookupDto>
   listMyListings(actor: ListingActor): Promise<ListingDto[]>
   getMyListing(actor: ListingActor, listingId: string): Promise<ListingDto>
   createListing(actor: ListingActor, input: CreateListingInput): Promise<ListingDto>
@@ -330,10 +355,10 @@ interface ListingService {
 | Schema／欄位 | 規則 |
 | :--- | :--- |
 | `ListingIdSchema` | path param `id` 為 UUID。 |
-| `IsbnLookupSchema` | query `isbn` 必填且有效，依 §3.2 輸出正規化 ISBN。 |
+| `IsbnLookupSchema` | query `isbn` 必填，使用 §3.2 的共用 `normalizeIsbn` 輸出有效 ISBN-13。 |
 | `BookInputSchema.title`、`author` | 必填文字，修剪後 1～200 字。 |
 | `BookInputSchema.publisher`、`edition` | 選填文字，修剪後最多 200 字。缺省、空白或明確傳入空值均轉 `null`。 |
-| `BookInputSchema.isbn` | 選填，缺省、空白或明確傳入空值均轉 `null`，有效格式及正規化依 §3.2。 |
+| `BookInputSchema.isbn` | 選填，缺省、空白或明確傳入空值均轉 `null`，其餘輸入使用 §3.2 的共用 `normalizeIsbn` 驗證並輸出 ISBN-13。 |
 | `BookInputSchema.category` | 必填 `BookCategory`，採下表 12 項。 |
 | `BookInputSchema.coverUrl` | 選填，缺省、空白或明確傳入空值均轉 `null`，有值須為 HTTP(S) URL。由瀏覽器顯示書目封面，Nitro 不代抓使用者提供的 URL。 |
 | `CreateListingSchema` | 必填 `book`（`BookInputSchema`）、`conditionDescription`、`price`、`photoPaths`、`photoDeclaration`。 |

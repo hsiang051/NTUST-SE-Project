@@ -33,6 +33,7 @@ flowchart TB
     subgraph SharedKernel["Shared Contracts（shared/）"]
         Types["Domain Types & Enums (shared/types)"]
         Schemas["Zod Schemas (shared/schemas)"]
+        Isbn["ISBN 正規化 (shared/utils/isbn.ts)"]
         Constants["Categories / Error Codes / Constants"]
     end
 
@@ -56,6 +57,8 @@ flowchart TB
     M_Listing --> Infra_Img
     M_Listing --> Infra_Book
     M_Browse --> Infra_DB
+    Schemas -->|"Listing ISBN 欄位"| Isbn
+    M_Browse -->|"完整 ISBN 查詢"| Isbn
     M_Order --> Infra_DB
     M_Order --> Infra_Clock
     M_AfterSales --> Infra_DB
