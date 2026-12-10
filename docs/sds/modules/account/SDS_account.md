@@ -38,9 +38,9 @@
 
 ### 1.2 資料表擁有權與跨模組互動
 
-- **本模組擁有之資料庫資產**：`public.users`、`public.email_verification_tokens`、`auth.users` `BEFORE UPDATE` Trigger（封鎖 Email 變更）、`public.consume_email_verification_token` RPC、`public.delete_user_account_data` RPC。
+- **本模組擁有之資料庫資產**：`public.users`、`public.email_verification_tokens`、`auth.users` `BEFORE UPDATE` Trigger（封鎖 Email 變更）、`public.consume_email_verification_token`、`public.rotate_email_verification_token` RPC、`public.delete_user_account_data` RPC。
 - **跨模組介面**：
-  - 依賴 `shared-infra`：`EmailGateway`（寄送驗證信）、`DeadlineClock`（24h Token 效期與 60s 重寄冷卻）、`SupabaseClientProvider`（雙 Client 分流）、`ServerGuards`、`AppError`。
+  - 依賴 `shared-infra`：`EmailGateway`（寄送驗證信）、`DeadlineClock`（初次核發 Token 的 24h 效期）、`SupabaseClientProvider`（雙 Client 分流）、`ServerGuards`、`AppError`。
   - 對 Admin 公開 `setUserActiveStatus(operatorId, targetUserId, isActive)`、`grantAdmin(actor, id)`、`listUsersForAdmin(actor, page)` 和 `getUserForAdmin(actor, id)`。回應型別沿用 [Admin §4.2、§4.4](../admin/SDS_admin.md)，交易見 §6.4。
   - 刊登數透過 Listing 的 `countListingsBySeller(actor, sellerId)` 讀取。刪帳與停用透過本模組的原子 RPC 協調 Listing、Order 與 After-Sales 的資料表。
 
@@ -53,8 +53,8 @@
 | 元件／介面名稱 | 檔案路徑 | 職責說明 | 依賴介面／SOUP |
 | :--- | :--- | :--- | :--- |
 | **`AccountService`** | `server/modules/account/account.service.ts` | 本模組唯一對外公開入口；編排註冊補償回滾、登入、驗證 Token 核發／重寄／消費、個人檔案讀寫、修改密碼、安全刪帳與帳號停用／恢復 | `AccountPolicy`, `AccountRepository`, `ListingService`, `AuthAdminAdapter`, `EmailGateway`, `DeadlineClock` |
-| **`AccountPolicy`** | `server/modules/account/account.policy.ts` | 零外部依賴純函式：Email 正規化、密碼強度驗證、暱稱修剪驗證、60 秒重寄冷卻判斷、刪帳資格判斷、公開／私人檔案 DTO 投影 | 僅 `shared/types`, `shared/constants` |
-| **`AccountRepository` / `SupabaseAccountRepository`** | `server/modules/account/account.repository.ts` | 封裝 `public.users`、`public.email_verification_tokens` 查詢與 `service_role` 原子 RPC（驗證 Token 消耗、刪帳去識別化、後台帳號管理）；一般讀取走 `User Client` + RLS | `SupabaseClientProvider` |
+| **`AccountPolicy`** | `server/modules/account/account.policy.ts` | 零外部依賴純函式：Email 正規化、密碼強度驗證、暱稱修剪驗證、刪帳資格判斷、公開／私人檔案 DTO 投影 | 僅 `shared/types`, `shared/constants` |
+| **`AccountRepository` / `SupabaseAccountRepository`** | `server/modules/account/account.repository.ts` | 封裝 `public.users`、`public.email_verification_tokens` 查詢與 `service_role` 原子 RPC（驗證 Token 消耗與重寄換發、刪帳去識別化、後台帳號管理）；一般讀取走 `User Client` + RLS | `SupabaseClientProvider` |
 | **`AuthAdminAdapter` / `SupabaseAuthAdminAdapter`** | `server/modules/account/auth-admin.adapter.ts` | 以 DIP 封裝 Supabase Auth（GoTrue）操作：`createUser(email_confirm: true)`、`deleteUser`、`signInWithPassword`、`signOut`、`verifyCurrentPassword`、`updateUserById`（僅改密碼） | `SupabaseClientProvider` |
 
 ### 2.2 模組類別與介面結構圖
@@ -97,7 +97,6 @@ classDiagram
         +normalizeEmail(rawEmail) String
         +validatePasswordStrength(password) Boolean
         +validateNickname(rawNickname) String
-        +canResendVerification(lastSentAt, now, cooldownSec) Boolean
         +canDeleteAccount(unfinishedOrderCount, pendingDisputeCount) Boolean
         +toPublicProfileDto(userRow) PublicUserProfileDto
         +toPrivateProfileDto(userRow, listingCount) UserProfileDto
@@ -108,8 +107,7 @@ classDiagram
         +createUserWithToken(params) UserRow
         +findById(event, userId) UserRow
         +findPublicById(event, userId) PublicUserRow
-        +findLatestTokenCreatedAt(userId) Date
-        +replaceVerificationToken(userId, tokenHash, expiresAt) void
+        +rotateVerificationTokenRpc(userId, tokenHash) VerificationMailTarget
         +consumeVerificationTokenRpc(tokenHash) UUID
         +updateNickname(userId, nickname) UserRow
         +setUserActiveStatusRpc(operatorId, targetUserId, isActive) UserRow
@@ -122,8 +120,7 @@ classDiagram
         +createUserWithToken(params) UserRow
         +findById(event, userId) UserRow
         +findPublicById(event, userId) PublicUserRow
-        +findLatestTokenCreatedAt(userId) Date
-        +replaceVerificationToken(userId, tokenHash, expiresAt) void
+        +rotateVerificationTokenRpc(userId, tokenHash) VerificationMailTarget
         +consumeVerificationTokenRpc(tokenHash) UUID
         +updateNickname(userId, nickname) UserRow
         +setUserActiveStatusRpc(operatorId, targetUserId, isActive) UserRow
@@ -263,15 +260,37 @@ sequenceDiagram
         Svc-->>API: verified=true
         API-->>User: 200 OK (解鎖建立刊登與下單權限)
     end
+
+    Note over User,Mail: 【階段三：重寄驗證信（FR-003）】
+    User->>API: POST /api/auth/verification/resend
+    API->>Svc: resendVerification(actor)
+    Svc->>Svc: 產生 rawToken 並計算 SHA-256 tokenHash
+    Svc->>Repo: rotateVerificationTokenRpc(actor.userId, tokenHash)
+    Repo->>Repo: 鎖帳號後重驗有效性、驗證旗標與 60 秒冷卻
+    alt 帳號無效、已驗證或冷卻中
+        Repo-->>Svc: 403 或 409
+        Svc-->>API: AppError
+        API-->>User: 403 或 409
+    else 作廢舊 Token 並以鎖後時間核發新 Token
+        Repo-->>Svc: 提交成功，VerificationMailTarget
+        Svc->>Mail: sendVerificationEmail(新連結、RPC 回傳效期)
+        alt 寄送成功
+            Svc-->>API: sent=true
+            API-->>User: 200 OK
+        else 寄送失敗
+            Svc-->>API: EXTERNAL_SERVICE_UNAVAILABLE
+            API-->>User: 503，依原 60 秒冷卻重試
+        end
+    end
 ```
 
 #### 驗證 Token 核發與重寄演算法
-1. **高熵 Token 與單向雜湊**：以 `crypto.randomBytes(32).toString('hex')` 產生 64 字元十六進位 `rawToken`，寫入資料庫前以 `SHA-256` 雜湊為 `tokenHash`，確保資料庫外洩時無法偽造驗證連結；有效期限設為 `clock.addHours(now, 24)`。
+1. **高熵 Token 與單向雜湊**：以 `crypto.randomBytes(32).toString('hex')` 產生 64 字元十六進位 `rawToken`，寫入資料庫前以 `SHA-256` 雜湊為 `tokenHash`，確保資料庫外洩時無法偽造驗證連結；註冊時有效期限設為 `clock.addHours(now, 24)`；重寄效期由交易決定。
 2. **防預載消費**：驗證信連結指向前端頁面 `/auth/verify?token=<rawToken>`，由頁面掛載後發送 `POST /api/auth/verify-email`，避免企業郵件掃描器對 `GET` 連結預載時提前消耗單次 Token。
 3. **重寄驗證信冷卻（`POST /api/auth/verification/resend`）**：
-   - 若 `actor.isEmailVerified === true`，拒絕並回 `409 CONFLICT`（「此帳號已完成 Email 驗證」）。
-   - 查詢該使用者最近一筆驗證 Token 建立時間，若 `now - lastSentAt < 60 秒` 則拒絕並回 `409 CONFLICT`。
-   - 通過冷卻檢查後，於單一交易將該使用者先前未使用的舊 Token 全數標記失效、寫入新 `tokenHash`（24h 效期），再呼叫 `EmailGateway.sendVerificationEmail()`。
+   - Service 以伺服器驗證的 `actor.userId` 與新雜湊呼叫 `rotateVerificationTokenRpc`。RPC 先鎖帳號，在鎖內重驗未刪除、有效且尚未驗證，並以鎖後的 `clock_timestamp()` 和最近一次 Token 核發時間判斷 60 秒冷卻。滿 60 秒即可換發。
+   - 用同一核發時間作廢所有未使用舊 Token，寫入新雜湊與 24 小時效期。Repository 將 RPC 回傳的收信地址、暱稱及新效期映射為 `VerificationMailTarget`。Service 等交易提交成功後才呼叫 `EmailGateway.sendVerificationEmail()`。
+   - 換發遭拒時不寄信。寄信失敗回 `503 EXTERNAL_SERVICE_UNAVAILABLE`，已提交的 Token 保留，依同一冷卻規則再重寄。
 
 ---
 
@@ -320,32 +339,38 @@ sequenceDiagram
     else 密碼確認通過
         Svc->>PG: SELECT public.delete_user_account_data(actorId) (service_role)
         PG->>PG: BEGIN TRANSACTION
-        PG->>PG: 1. SELECT ... FROM public.users WHERE id = actorId FOR UPDATE
-        PG->>PG: 2. 鎖定並將本人剩餘 ACTIVE 刊登更新為 INACTIVE（阻斷並發下單競態）
-        PG->>PG: 3. 檢查是否存在未結束訂單（非 COMPLETED/CANCELLED）或 PENDING 爭議
-        alt 存在未結束訂單或未結爭議
-            PG->>PG: RAISE EXCEPTION (自動 ROLLBACK 步驟 2 之下架異動)
-            PG-->>API: 409 CONFLICT (尚有未結束訂單或爭議，無法刪除帳號)
-            API-->>User: 409 CONFLICT
-        else 符合刪帳條件（FR-024, Q-017）
-            PG->>PG: 4. 刪除 email_verification_tokens
-            PG->>PG: 5. 去識別化 public.users (email=NULL, nickname='已刪除使用者', is_active=false, deleted_at=NOW())
-            PG->>PG: COMMIT（既有刊登、訂單、爭議、評價與稽核關聯保留）
-            PG-->>Svc: 資料庫去識別化完成
-            Svc->>Auth: deleteAuthUser(actorId)（永久刪除 auth.users 登入憑證）
-            alt Auth 憑證刪除成功
-                Svc->>Auth: signOut(event)（清除瀏覽器 Session Cookie）
-                Svc-->>API: deleted=true
-                API-->>User: 200 OK (帳號已刪除，既有評價顯示「已刪除使用者」)
-            else Auth 憑證刪除失敗
-                Svc-->>API: 500 INTERNAL_ERROR（維持停用，由受控維運重試）
+        PG->>PG: 先取有效管理員集合交易鎖，再鎖帳號列並檢查剩餘有效管理員
+        alt 刪除會使有效管理員歸零
+            PG-->>Svc: LAST_ACTIVE_ADMIN
+            Svc-->>API: 409 CONFLICT
+            API-->>User: 409 CONFLICT（須先指定另一位有效管理員）
+        else 通過有效管理員檢核
+            PG->>PG: 2. 鎖定並將本人剩餘 ACTIVE 刊登更新為 INACTIVE（阻斷並發下單競態）
+            PG->>PG: 3. 檢查是否存在未結束訂單（非 COMPLETED/CANCELLED）或 PENDING 爭議
+            alt 存在未結束訂單或未結爭議
+                PG->>PG: RAISE EXCEPTION (自動 ROLLBACK 步驟 2 之下架異動)
+                PG-->>API: 409 CONFLICT (尚有未結束訂單或爭議，無法刪除帳號)
+                API-->>User: 409 CONFLICT
+            else 符合刪帳條件（FR-024, Q-017）
+                PG->>PG: 4. 刪除 email_verification_tokens
+                PG->>PG: 5. 去識別化 public.users (email=NULL, nickname='已刪除使用者', is_active=false, deleted_at=NOW())
+                PG->>PG: COMMIT（既有刊登、訂單、爭議、評價與稽核關聯保留）
+                PG-->>Svc: 資料庫去識別化完成
+                Svc->>Auth: deleteAuthUser(actorId)（永久刪除 auth.users 登入憑證）
+                alt Auth 憑證刪除成功
+                    Svc->>Auth: signOut(event)（清除瀏覽器 Session Cookie）
+                    Svc-->>API: deleted=true
+                    API-->>User: 200 OK (帳號已刪除，既有評價顯示「已刪除使用者」)
+                else Auth 憑證刪除失敗
+                    Svc-->>API: 500 INTERNAL_ERROR（維持停用，由受控維運重試）
+                end
             end
         end
     end
 ```
 
 #### 防競態鎖定順序與外鍵完整性設計說明
-- **交易順序**。刪帳鎖定 `public.users` 帳號列，再鎖定在售刊登並下架，然後檢核訂單與爭議。下單先依 UUID 順序鎖定買賣雙方帳號，再鎖定刊登。若下單先提交，刪帳會查到未結訂單並回滾。若刪帳先提交，下單會查到帳號不可用或刊登已下架。刪帳者作為買家或賣家均適用。
+- **交易順序**。刪帳先取得 [Admin §6.3](../admin/SDS_admin.md#63-跨模組寫入與稽核交易契約) 的有效管理員集合交易鎖，再鎖定 `public.users` 帳號列；若這是最後一位有效管理員，在下架、刪除 Token、去識別化或呼叫 Auth 前回 `409 CONFLICT`。通過後才鎖定在售刊登並下架，然後檢核訂單與爭議。下單先依 UUID 順序鎖定買賣雙方帳號，再鎖定刊登。若下單先提交，刪帳會查到未結訂單並回滾。若刪帳先提交，下單會查到帳號不可用或刊登已下架。刪帳者作為買家或賣家均適用。
 - **歷史資料**。`auth.users` 的登入憑證在去識別化交易完成後刪除。`public.users` 保留主鍵、清除 `email`、將 `nickname` 改為「已刪除使用者」並標記停用、已刪除。刊登的 `seller_id` 和訂單、爭議、評價及稽核關聯均保留。歷史核對可關聯同一已刪除帳號，評價署名及後台賣家顯示採去識別化暱稱。
 - **跨服務失敗**。僅在 Auth 憑證刪除成功後回報刪帳成功。若 Auth 刪除失敗，應用層維持已停用的去識別化狀態並回 `500 INTERNAL_ERROR`，以 UUID 交由受控維運重試 Auth 刪除。此情境列入實作驗證。
 
@@ -361,7 +386,7 @@ sequenceDiagram
 | **`POST`** | `/api/auth/login` | Public | `LoginSchema` | `200 OK`: `UserProfileDto`（設定 Session Cookie）；`400`, `401`, `403` | `FR-002`, `FR-003` |
 | **`POST`** | `/api/auth/logout` | `requireAuth` | — | `204 No Content`（清除 Session Cookie） | `FR-002` |
 | **`POST`** | `/api/auth/verify-email` | Public（憑單次 Token） | `VerifyEmailSchema` | `200 OK`: `{ verified: true }`；`400`, `409` | `FR-003` |
-| **`POST`** | `/api/auth/verification/resend` | `requireAuth` | — | `200 OK`: `{ sent: true }`；`409`（已驗證或 60s 冷卻中）、`503` | `FR-003` |
+| **`POST`** | `/api/auth/verification/resend` | `requireAuth` | — | `200 OK`: `{ sent: true }`；`401`、`403`、`409`（已驗證或 60s 冷卻中）、`503` | `FR-003` |
 | **`GET`** | `/api/auth/me` | `requireAuth` | — | `200 OK`: `UserProfileDto`（含 `email`, `registeredAt`, `listingCount`） | `FR-004`, `NFR-005` |
 | **`PATCH`** | `/api/auth/profile` | `requireAuth` | `UpdateProfileSchema`（僅允許 `nickname`） | `200 OK`: `UserProfileDto`；`400`, `401`, `403` | `FR-004` |
 | **`PUT`** | `/api/auth/password` | `requireAuth` | `ChangePasswordSchema` | `200 OK`: `{ updated: true }`；`400`, `401`, `403` | `FR-004`, `NFR-004` |
@@ -444,12 +469,14 @@ export interface UserProfileDto extends PublicUserProfileDto {
 | :--- | :---: | :--- | :--- |
 | `VALIDATION_ERROR` | `400` | 依 Zod 欄位錯誤提示 | Email 格式不符、密碼不足 8 碼或未含英數、暱稱為空、帶入禁止欄位（如 `email`） |
 | `UNAUTHORIZED` | `401` | `Email 或密碼不正確` | 登入時帳號不存在、已刪帳或密碼錯誤（統一訊息防枚舉）；改密碼／刪帳時目前密碼錯誤 |
-| `ACCOUNT_SUSPENDED` | `403` | `此帳號已被停用，無法登入` | 帳密正確但 `public.users.is_active === false` |
+| `ACCOUNT_SUSPENDED` | `403` | 共用帳號停用訊息（登入時為「此帳號已被停用，無法登入」） | 登入遇停用帳號，或重寄 RPC 發現帳號已停用／不存在／已刪除 |
 | `NOT_FOUND` | `404` | `查無此使用者` | `GET /api/users/:id/public` 指定不存在之 UUID |
 | `CONFLICT` | `409` | `此 Email 已被註冊` | 註冊時 Email 與既有未刪除帳號重複（不分大小寫） |
 | `CONFLICT` | `409` | `驗證連結無效或已過期，請重新寄送驗證信` | Token 不存在、超過 24 小時效期或已被使用 |
 | `CONFLICT` | `409` | `此帳號已完成 Email 驗證` / `請於 60 秒後再重新寄送驗證信` | 重複驗證或重寄冷卻尚未屆滿 |
 | `CONFLICT` | `409` | `尚有未結束訂單或爭議，請處理完成後再申請刪除帳號` | 刪帳檢核發現存在進行中訂單或未裁決爭議（`FR-024`） |
+| `CONFLICT` | `409` | `請先指定另一位有效管理員，再申請刪除帳號` | 刪帳 RPC 回報 `LAST_ACTIVE_ADMIN`。 |
+| `EXTERNAL_SERVICE_UNAVAILABLE` | `503` | `寄信服務暫時無法使用，請稍後再試` | 換發成功後寄送失敗，冷卻從已提交的核發時間起算。 |
 
 ---
 
@@ -462,7 +489,7 @@ export interface UserProfileDto extends PublicUserProfileDto {
 ### 5.2 Email 驗證 Token 安全設計（`FR-003`）
 - **不可預測性**：以 `crypto.randomBytes(32)` 產生 256-bit 隨機 Token。
 - **資料庫雜湊儲存**：`public.email_verification_tokens` 僅保存 `SHA-256(rawToken)`，避免唯讀資料庫外洩時直接暴露有效連結。
-- **單次消耗與時效限制**：24 小時效期，於 PostgreSQL 原子 RPC `consume_email_verification_token` 內一次性檢核並標記 `used_at = NOW()`，防止重放攻擊（Replay）與並發重複驗證。
+- **單次消耗與時效限制**：24 小時效期，於 PostgreSQL 原子 RPC `consume_email_verification_token` 內一次性檢核並以取得帳號鎖後的時間標記 `used_at`，防止重放攻擊（Replay）與並發重複驗證。
 - **防郵件掃描器預載與濫寄**：驗證以 `POST /api/auth/verify-email` 執行；重寄驗證信強制 60 秒冷卻並立即作廢前次未用 Token。
 
 ### 5.3 Email 註冊後不可修改雙層防繞過（`FR-004`, `Q-010`, PR #5 Review）
@@ -589,12 +616,13 @@ AS $$
 DECLARE
   v_token_id uuid;
   v_user_id  uuid;
+  v_checked_at timestamptz;
 BEGIN
   SELECT user_id INTO v_user_id
   FROM public.email_verification_tokens
   WHERE token_hash = p_token_hash;
 
-  -- 與刪帳共用帳號先於 Token 的鎖定順序
+  -- 與重寄、刪帳共用帳號先於 Token 的鎖定順序
   PERFORM 1 FROM public.users
   WHERE id = v_user_id AND deleted_at IS NULL AND is_active
   FOR UPDATE;
@@ -602,12 +630,13 @@ BEGIN
     RAISE EXCEPTION 'INVALID_OR_EXPIRED_VERIFICATION_TOKEN';
   END IF;
 
+  v_checked_at := clock_timestamp();
   SELECT id INTO v_token_id
   FROM public.email_verification_tokens
   WHERE token_hash = p_token_hash
     AND user_id = v_user_id
     AND used_at IS NULL
-    AND expires_at > NOW()
+    AND expires_at > v_checked_at
   FOR UPDATE;
 
   IF v_token_id IS NULL THEN
@@ -615,12 +644,12 @@ BEGIN
   END IF;
 
   UPDATE public.email_verification_tokens
-  SET used_at = NOW()
+  SET used_at = v_checked_at
   WHERE id = v_token_id;
 
   UPDATE public.users
   SET is_email_verified = true,
-      updated_at = NOW()
+      updated_at = v_checked_at
   WHERE id = v_user_id
     AND deleted_at IS NULL;
 
@@ -632,7 +661,77 @@ REVOKE EXECUTE ON FUNCTION public.consume_email_verification_token(text) FROM PU
 GRANT EXECUTE ON FUNCTION public.consume_email_verification_token(text) TO service_role;
 ```
 
-#### (2) 防競態刪帳與去識別化（`public.delete_user_account_data`）
+#### (2) 重寄冷卻與 Token 原子換發（`public.rotate_email_verification_token`）
+
+Repository 介面片段（`expiresAtIso` 為 UTC ISO-8601）：
+
+```ts
+interface VerificationMailTarget {
+  toEmail: string
+  nickname: string
+  expiresAtIso: string
+}
+
+interface AccountRepository {
+  rotateVerificationTokenRpc(userId: string, tokenHash: string): Promise<VerificationMailTarget>
+}
+```
+
+RPC 回傳一列 `email`、`nickname`、`expires_at`。Repository 將 `ACCOUNT_SUSPENDED` 映射為 `403`，`EMAIL_ALREADY_VERIFIED` 與 `VERIFICATION_RESEND_COOLDOWN` 依 §4.3 映射為 `409 CONFLICT`。`used_at` 同時表示已消耗或已作廢的 Token，保留 `created_at` 計算最近一次核發。
+
+```sql
+CREATE OR REPLACE FUNCTION public.rotate_email_verification_token(
+  p_user_id uuid,
+  p_token_hash text
+)
+RETURNS TABLE (email text, nickname text, expires_at timestamptz)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_user public.users;
+  v_issued_at timestamptz;
+  v_expires_at timestamptz;
+  v_latest_at timestamptz;
+BEGIN
+  SELECT u.* INTO v_user FROM public.users u
+  WHERE u.id = p_user_id
+  FOR UPDATE;
+
+  IF NOT FOUND OR NOT v_user.is_active OR v_user.deleted_at IS NOT NULL THEN
+    RAISE EXCEPTION 'ACCOUNT_SUSPENDED';
+  END IF;
+  IF v_user.is_email_verified THEN
+    RAISE EXCEPTION 'EMAIL_ALREADY_VERIFIED';
+  END IF;
+
+  SELECT max(t.created_at) INTO v_latest_at
+  FROM public.email_verification_tokens t
+  WHERE t.user_id = p_user_id;
+
+  v_issued_at := clock_timestamp();
+  IF v_latest_at IS NOT NULL AND v_issued_at < v_latest_at + interval '60 seconds' THEN
+    RAISE EXCEPTION 'VERIFICATION_RESEND_COOLDOWN';
+  END IF;
+  v_expires_at := v_issued_at + interval '24 hours';
+
+  UPDATE public.email_verification_tokens
+  SET used_at = v_issued_at
+  WHERE user_id = p_user_id AND used_at IS NULL;
+
+  INSERT INTO public.email_verification_tokens (user_id, token_hash, created_at, expires_at)
+  VALUES (p_user_id, p_token_hash, v_issued_at, v_expires_at);
+
+  RETURN QUERY SELECT v_user.email, v_user.nickname, v_expires_at;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.rotate_email_verification_token(uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.rotate_email_verification_token(uuid, text) TO service_role;
+```
+
+#### (3) 防競態刪帳與去識別化（`public.delete_user_account_data`）
 
 ```sql
 CREATE OR REPLACE FUNCTION public.delete_user_account_data(p_user_id uuid)
@@ -642,11 +741,13 @@ SECURITY DEFINER
 SET search_path = ''
 AS $$
 DECLARE
+  v_is_active_admin boolean;
   v_has_unfinished_orders boolean;
   v_has_pending_disputes  boolean;
 BEGIN
-  -- 1. 鎖定使用者列，避免同時重複刪帳
-  PERFORM 1
+  -- 1. 沿用 Admin §6.3 的有效管理員集合鎖，再鎖使用者列
+  PERFORM pg_catalog.pg_advisory_xact_lock(2026, 1);
+  SELECT role = 'ADMIN' AND is_active INTO v_is_active_admin
   FROM public.users
   WHERE id = p_user_id
     AND deleted_at IS NULL
@@ -654,6 +755,13 @@ BEGIN
 
   IF NOT FOUND THEN
     RAISE EXCEPTION 'USER_NOT_FOUND';
+  END IF;
+
+  IF v_is_active_admin AND NOT EXISTS (
+    SELECT 1 FROM public.users
+    WHERE id <> p_user_id AND role = 'ADMIN' AND is_active AND deleted_at IS NULL
+  ) THEN
+    RAISE EXCEPTION 'LAST_ACTIVE_ADMIN';
   END IF;
 
   -- 2. 依刊登 ID 固定順序鎖定並下架，保留 seller_id
@@ -713,7 +821,7 @@ GRANT EXECUTE ON FUNCTION public.delete_user_account_data(uuid) TO service_role;
 | `setUserActiveStatus(operatorId, targetUserId, isActive): Promise<UserProfileDto>` | 呼叫 `set_user_active_status(uuid, uuid, boolean)`。授權、同值重送與是否可停用依 Admin §3.1。停用、在售下架及 `USER_SUSPEND` 同交易，恢復只更新活躍旗標並記 `USER_RESTORE`。 |
 | `grantAdmin(actor, id): Promise<void>` | 呼叫 `grant_user_admin(uuid, uuid)`。目標須為有效會員，已具有效管理員角色時同值回成功。首次指定同交易記 `USER_ADMIN_GRANT`。 |
 
-兩支管理寫入 RPC 依 [Admin §6.3](../admin/SDS_admin.md#63-跨模組寫入與稽核交易契約) 共用有效管理員集合交易鎖，依 UUID 排序鎖住操作者與目標，再依刊登 ID 鎖定待下架列。交易內透過 Shared Infra 的 `append_audit_log` 寫入，異常一併回滾。撤銷 `PUBLIC, anon, authenticated` 的執行權，僅授予 `service_role`。最後一位有效管理員的後台停用保護依 Admin §3.1，自助刪帳保護列入 Part B。
+兩支管理寫入 RPC 依 [Admin §6.3](../admin/SDS_admin.md#63-跨模組寫入與稽核交易契約) 共用有效管理員集合交易鎖，依 UUID 排序鎖住操作者與目標，再依刊登 ID 鎖定待下架列。交易內透過 Shared Infra 的 `append_audit_log` 寫入，異常一併回滾。撤銷 `PUBLIC, anon, authenticated` 的執行權，僅授予 `service_role`。指定、停用、恢復與 §6.3 自助刪帳使用同一交易鎖及有效管理員定義。
 
 ---
 
@@ -723,9 +831,10 @@ GRANT EXECUTE ON FUNCTION public.delete_user_account_data(uuid) TO service_role;
 | :--- | :--- | :--- |
 | **`FR-001`** | `POST /api/auth/register`, `RegisterSchema`, `AccountPolicy`, `AccountService.register`, `uq_users_email_active` | `UT-ACC-01`～`UT-ACC-04` |
 | **`FR-002`** | `POST /api/auth/login`, `AccountService.login`, `SupabaseAuthAdminAdapter.signInWithPassword` | `UT-ACC-07`, `UT-ACC-08` |
-| **`FR-003`** | `POST /api/auth/verify-email`, `POST /api/auth/verification/resend`, `consume_email_verification_token` RPC, `EmailGateway` | `UT-ACC-05`, `UT-ACC-06`, `UT-ACC-08` |
+| **`FR-003`** | `POST /api/auth/verify-email`, `POST /api/auth/verification/resend`, `consume_email_verification_token`、`rotate_email_verification_token` RPC, `EmailGateway` | `UT-ACC-05`, `UT-ACC-06`, `UT-ACC-08`, `INT-ACC-01` |
 | **`FR-004`** | `GET /api/auth/me`, `GET /api/users/:id/public`, `PATCH /api/auth/profile`, `PUT /api/auth/password`, `trg_auth_users_immutable_email` | `UT-ACC-09`～`UT-ACC-11`＋直呼 `PUT /auth/v1/user` 整合測試 |
-| **`FR-024`** | `POST /api/auth/account/delete`, `AccountService.requestAccountDeletion`, `delete_user_account_data` RPC, `AuthAdminAdapter.deleteAuthUser` | `UT-ACC-12`～`UT-ACC-14` |
+| **`FR-024`** | `POST /api/auth/account/delete`, `AccountService.requestAccountDeletion`, `delete_user_account_data` RPC, `AuthAdminAdapter.deleteAuthUser` | `UT-ACC-12`～`UT-ACC-15`、`INT-ACC-02` |
+| **`FR-020`** | [Admin §6.3](../admin/SDS_admin.md#63-跨模組寫入與稽核交易契約) 的共用交易鎖 | `INT-ACC-02` |
 | **`NFR-004`** | `SupabaseAuthAdminAdapter`（GoTrue bcrypt cost = 10） | `UT-ACC-02`, `UT-ACC-11`＋抽查 `auth.users.encrypted_password` |
 | **`NFR-005`** | `users_select_own_or_admin` RLS, `public_user_profiles` View, `AccountPolicy.toPublicProfileDto` | `UT-ACC-09`＋越權查詢他人檔案 RLS 測試 |
 | **`NFR-008`** | `RegisterSchema`, `public.users` 最小欄位集（不含身分證字號／生日）、刪帳清除 `email` | `UT-ACC-01`, `UT-ACC-14` |
@@ -734,7 +843,9 @@ GRANT EXECUTE ON FUNCTION public.delete_user_account_data(uuid) TO service_role;
 
 ## 8. 單元測試規劃（Unit Test Plan）
 
-所有測試置於 `tests/unit/account/`，透過 Vitest（`pnpm test`）搭配 Fake `AccountRepository`、`AuthAdminAdapter`、`EmailGateway` 與 `DeadlineClock` 執行（另附 1 項託管整合測試確認 Trigger 生效）：
+[DR-01／DR-05 設計與驗證紀錄](../../appendix/ai_design_review_account.md)
+
+所有測試置於 `tests/unit/account/`，透過 Vitest（`pnpm test`）搭配 Fake `AccountRepository`、`AuthAdminAdapter`、`EmailGateway` 與 `DeadlineClock` 執行（資料庫併發及託管 Trigger 驗證另列）：
 
 | 測試編號 | 目標元件 | 測試情境 | 預期結果 |
 | :--- | :--- | :--- | :--- |
@@ -743,7 +854,7 @@ GRANT EXECUTE ON FUNCTION public.delete_user_account_data(uuid) TO service_role;
 | **`UT-ACC-03`** | `AccountService` | 註冊新帳號成功（含驗證 Email 重複回 409） | 建立 GoTrue 帳號、儲存 SHA-256 `tokenHash`、寄驗證信並回傳 `isEmailVerified: false`；重複 Email 拋出 `409 CONFLICT` |
 | **`UT-ACC-04`** | `AccountService` | 註冊時 GoTrue 成功但 `AccountRepository.createUserWithToken` 失敗 | 自動觸發補償呼叫 `authAdapter.deleteAuthUser(authUserId)` 並拋出 `500 INTERNAL_ERROR` |
 | **`UT-ACC-05`** | `AccountService` | 以有效 `rawToken` 呼叫 `verifyEmail`；以及以過期或已使用 Token 呼叫 | 有效 Token 轉 SHA-256 呼叫 RPC 成功；無效／過期／重複使用拋出 `409 CONFLICT` |
-| **`UT-ACC-06`** | `AccountService` | 未驗證使用者於 60 秒內重寄驗證信 vs 超過 60 秒後重寄 vs 已驗證帳號重寄 | 60 秒內與已驗證者拋出 `409 CONFLICT`；超過 60 秒作廢舊 Token 並寄新驗證信 |
+| **`UT-ACC-06`** | `AccountService` | 同帳號並行兩次重寄，Fake Repository 分別模擬提交成功與冷卻拒絕；另模擬已驗證、停用、寄信失敗 | 僅成功換發的請求寄信，且使用 RPC 回傳的效期；冷卻、已驗證回 `409`，停用回 `403`；寄信失敗回 `503`，不做 Token 補償 |
 | **`UT-ACC-07`** | `AccountService` | 登入時密碼錯誤或帳號不存在 | 兩者皆統一拋出 `401 UNAUTHORIZED`（「Email 或密碼不正確」），不外洩帳號存在性 |
 | **`UT-ACC-08`** | `AccountService` | 未驗證帳號登入 vs 已停用帳號（`isActive: false`）登入 | 未驗證帳號登入成功（`200 OK`, `isEmailVerified: false`）；已停用帳號立即 `signOut` 並拋出 `403 ACCOUNT_SUSPENDED` |
 | **`UT-ACC-09`** | `AccountPolicy` | `toPublicProfileDto` 與 `toPrivateProfileDto` 欄位投影 | 公開 DTO 嚴格僅含 `{ id, nickname, averageRating }`，絕不含 `email`、`registeredAt` 或 `role` |
@@ -751,6 +862,14 @@ GRANT EXECUTE ON FUNCTION public.delete_user_account_data(uuid) TO service_role;
 | **`UT-ACC-11`** | `AccountService` | `changePassword` 傳入錯誤舊密碼 vs 正確舊密碼＋合法新密碼 | 錯誤舊密碼拋 `401 UNAUTHORIZED`；正確時呼叫 `authAdapter.updatePassword` |
 | **`UT-ACC-12`** | `AccountService` | `requestAccountDeletion` 傳入錯誤 `currentPassword` | 拋 `401 UNAUTHORIZED`，不進入刪帳 RPC |
 | **`UT-ACC-13`** | `AccountService` | 有未結束訂單或未結爭議時申請刪帳（RPC 拋 `ACCOUNT_HAS_ACTIVE_TRANSACTIONS`） | 拋 `409 CONFLICT`，不呼叫 `authAdapter.deleteAuthUser`，原刊登狀態不受影響 |
-| **`UT-ACC-14`** | `AccountService` | 無未結束訂單與爭議時申請刪帳成功 | 呼叫 `deleteAccountDataRpc` 去識別化（署名「已刪除使用者」）、呼叫 `deleteAuthUser` 刪除憑證並清除 Session |
+| **`UT-ACC-14`** | `AccountService` | 無未結交易且通過有效管理員檢核時，申請刪帳成功 | 呼叫 `deleteAccountDataRpc` 去識別化（署名「已刪除使用者」）、呼叫 `deleteAuthUser` 刪除憑證並清除 Session |
+| **`UT-ACC-15`** | `AccountService` | Fake Repository 回報 `LAST_ACTIVE_ADMIN` | 回 `409 CONFLICT`，不呼叫 `deleteAuthUser` 或 `signOut`，不回刪帳成功。 |
+
+以下 PostgreSQL 案例納入 #35 STS，使用 #36 的獨立本地／CI 環境。
+
+| 測試編號 | 場景 | 預期 |
+| :--- | :--- | :--- |
+| `INT-ACC-01` | 以不同連線競爭同帳號重寄，以及重寄對舊 Token 驗證，控制取得帳號鎖的先後；測試冷卻滿 60 秒及等待帳號鎖後才跨過界線。 | 並行重寄只核發一筆；驗證先提交時重寄回 `409`，重寄先提交時舊 Token 驗證回 `409`。以鎖後時間判定冷卻並保存核發時間與 24h 效期。 |
+| `INT-ACC-02` | 僅兩位有效管理員 A、B，使 A 同時自助刪帳及從後台停用 B；以不同連線覆蓋兩種取得集合鎖的順序。另測單一有效管理員，並放入已停用或已刪除的管理員。 | 若刪帳先提交，停用因操作者不再有效而拒絕；若停用先提交，刪帳回 `409`。提交後至少有一位有效管理員；拒絕刪帳時刊登、Token、帳號、Auth 憑證均保留。 |
 
 > **整合測試必驗項目（對應 PR #5 Review）**：於託管 Supabase 環境以有效使用者 JWT 繞過 Nitro 直接發送 `PUT https://<project>.supabase.co/auth/v1/user`（`{ "email": "new@example.com" }`），確認遭 `trg_auth_users_immutable_email` 拒絕且 `auth.users.email` 維持不變。

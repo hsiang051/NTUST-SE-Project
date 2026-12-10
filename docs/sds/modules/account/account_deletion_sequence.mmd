@@ -19,25 +19,31 @@ sequenceDiagram
     else 密碼確認通過
         Svc->>PG: SELECT public.delete_user_account_data(actorId) (service_role)
         PG->>PG: BEGIN TRANSACTION
-        PG->>PG: 1. SELECT ... FROM public.users WHERE id = actorId FOR UPDATE
-        PG->>PG: 2. 鎖定並將本人剩餘 ACTIVE 刊登更新為 INACTIVE（阻斷並發下單競態）
-        PG->>PG: 3. 檢查是否存在未結束訂單（非 COMPLETED/CANCELLED）或 PENDING 爭議
-        alt 存在未結束訂單或未結爭議
-            PG->>PG: RAISE EXCEPTION (自動 ROLLBACK 步驟 2 之下架異動)
-            PG-->>API: 409 CONFLICT (尚有未結束訂單或爭議，無法刪除帳號)
-            API-->>User: 409 CONFLICT
-        else 符合刪帳條件（FR-024, Q-017）
-            PG->>PG: 4. 刪除 email_verification_tokens
-            PG->>PG: 5. 去識別化 public.users (email=NULL, nickname='已刪除使用者', is_active=false, deleted_at=NOW())
-            PG->>PG: COMMIT（既有刊登、訂單、爭議、評價與稽核關聯保留）
-            PG-->>Svc: 資料庫去識別化完成
-            Svc->>Auth: deleteAuthUser(actorId)（永久刪除 auth.users 登入憑證）
-            alt Auth 憑證刪除成功
-                Svc->>Auth: signOut(event)（清除瀏覽器 Session Cookie）
-                Svc-->>API: deleted=true
-                API-->>User: 200 OK (帳號已刪除，既有評價顯示「已刪除使用者」)
-            else Auth 憑證刪除失敗
-                Svc-->>API: 500 INTERNAL_ERROR（維持停用，由受控維運重試）
+        PG->>PG: 先取有效管理員集合交易鎖，再鎖帳號列並檢查剩餘有效管理員
+        alt 刪除會使有效管理員歸零
+            PG-->>Svc: LAST_ACTIVE_ADMIN
+            Svc-->>API: 409 CONFLICT
+            API-->>User: 409 CONFLICT（須先指定另一位有效管理員）
+        else 通過有效管理員檢核
+            PG->>PG: 2. 鎖定並將本人剩餘 ACTIVE 刊登更新為 INACTIVE（阻斷並發下單競態）
+            PG->>PG: 3. 檢查是否存在未結束訂單（非 COMPLETED/CANCELLED）或 PENDING 爭議
+            alt 存在未結束訂單或未結爭議
+                PG->>PG: RAISE EXCEPTION (自動 ROLLBACK 步驟 2 之下架異動)
+                PG-->>API: 409 CONFLICT (尚有未結束訂單或爭議，無法刪除帳號)
+                API-->>User: 409 CONFLICT
+            else 符合刪帳條件（FR-024, Q-017）
+                PG->>PG: 4. 刪除 email_verification_tokens
+                PG->>PG: 5. 去識別化 public.users (email=NULL, nickname='已刪除使用者', is_active=false, deleted_at=NOW())
+                PG->>PG: COMMIT（既有刊登、訂單、爭議、評價與稽核關聯保留）
+                PG-->>Svc: 資料庫去識別化完成
+                Svc->>Auth: deleteAuthUser(actorId)（永久刪除 auth.users 登入憑證）
+                alt Auth 憑證刪除成功
+                    Svc->>Auth: signOut(event)（清除瀏覽器 Session Cookie）
+                    Svc-->>API: deleted=true
+                    API-->>User: 200 OK (帳號已刪除，既有評價顯示「已刪除使用者」)
+                else Auth 憑證刪除失敗
+                    Svc-->>API: 500 INTERNAL_ERROR（維持停用，由受控維運重試）
+                end
             end
         end
     end
