@@ -69,16 +69,21 @@ pnpm test:mutation
 
 ```bash
 # 1. 比較 Coverage（以 shared/utils/isbn.ts 為例）
-pnpm test:coverage:human -- tests/unit/shared-infra/isbn.human.spec.ts
-pnpm test:coverage:ai -- tests/unit/shared-infra/isbn.ai.spec.ts
+pnpm test:coverage:human tests/unit/shared-infra/isbn.human.spec.ts
+pnpm test:coverage:ai tests/unit/shared-infra/isbn.ai.spec.ts
 
-# 2. 比較 Mutation Score（透過 --mutate 指定相同目標檔，--vitest.related=false 或分別指定測試檔）
-pnpm test:mutation -- --mutate shared/utils/isbn.ts
+# 2. 比較 Mutation Score（透過 --mutate 指定相同目標檔）
+pnpm test:mutation --mutate shared/utils/isbn.ts
 ```
 
-## StrykerJS 與 Vitest 相容性說明
+## StrykerJS 與 Vitest 相容性說明（Issue #36 實測紀錄）
 
-- 本專案將 StrykerJS 指向純 Node 的 `vitest.unit.config.ts`（而非啟動完整 Nuxt 環境的 `vitest.config.ts`），確保核心領域規則（`shared/utils/`、`*.policy.ts`、`*.state-machine.ts`、`*.service.ts`）的變異測試快速且穩定。
+- **已驗證組合**：`@stryker-mutator/core@10.1.1` + `@stryker-mutator/vitest-runner@10.1.1` + `vitest@5.1.2`（`coverageAnalysis: 'perTest'`）。
+- **實測結果**：於 `shared/utils/isbn.ts` 執行 `pnpm test:mutation`，共產生 55 個 Mutants，擊殺 52 個、存活 3 個、0 Timeout、0 Error，**Mutation Score 94.55%**（耗時 2 秒），並成功輸出 `reports/mutation/index.html` 與 `reports/mutation/mutation.json`。
+- **關鍵設定**：
+  1. `stryker.config.mjs` 指向純 Node 的 `vitest.unit.config.ts`（避免於變異測試中反覆啟動 Nuxt SSR）。
+  2. 因 `pnpm` 採嚴格依賴隔離，須於 `stryker.config.mjs` 顯式設定 `plugins: ['@stryker-mutator/vitest-runner']`。
+  3. 透過 `ignorePatterns: ['!.nuxt/tsconfig.*.json', ...]` 保留 Nuxt 產生的 tsconfig 參照檔於沙盒中，同時略過 `validation/`、`docs/`、`supabase/` 等非測試目錄。
 - **替代／降級方案**：若未來升級 Vitest 導致 `@stryker-mutator/vitest-runner` 出現 `testNamePattern` 匹配失敗或 `testsCompleted: 0`（如歷史 Issue #6210）：
   1. 先於 `stryker.config.mjs` 將 `coverageAnalysis` 切換為 `'off'` 驗證是否為 perTest 追蹤問題；
   2. 若仍無法解決，將 `vitest` 與 `@vitest/coverage-v8` 鎖定至經相容驗證之次版（例如 `vitest@4.1.12`，仍滿足 `@nuxt/test-utils@4.5.0` 的 `^4.0.2 || ^5.0.0` 範圍）並記錄於 PR。

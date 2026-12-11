@@ -10,25 +10,38 @@
 
 ### 5.1 選定之核心與周邊 Library 清冊
 
-| SOUP 名稱 | 目標版本範圍 | 官方來源／下載網址 | 授權條款 | 用途與所屬層級 | 對應 SRS 需求追溯 |
+| SOUP 名稱 | 目標版本範圍（#36 鎖定版本） | 官方來源／下載網址 | 授權條款 | 用途與所屬層級 | 對應 SRS 需求追溯 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`nuxt`** | `^4.x` | https://nuxt.com | MIT | 核心全端 Web 框架（`app/`、`server/` Nitro、`shared/`） | `NFR-010`, `NFR-001` |
-| **`vue`** | `^3.5.x` | https://vuejs.org | MIT | 響應式前端元件引擎（由 Nuxt 4 內建） | `NFR-001`, `NFR-010` |
-| **`typescript`** | `^5.x` | https://www.typescriptlang.org | Apache-2.0 | 靜態型別語言與前後端契約檢查 | `NFR-010` |
-| **`@nuxt/ui`** | `^4.x` | https://ui.nuxt.com | MIT | Nuxt 官方開源 UI 元件庫（含 RWD 表格、表單、Modal、無障礙元件） | `NFR-001`, `FR-020`～`FR-023` |
-| **`tailwindcss`** | `^4.x` | https://tailwindcss.com | MIT | Utility-first CSS 樣式系統（搭配 `@nuxt/ui` v4） | `NFR-001` |
-| **`zod`** | `4.x` | https://zod.dev | MIT | 前後端共用輸入檢核與型別推導（`shared/schemas/`） | `FR-001`, `FR-007`, `FR-012`, `FR-013`, `FR-019`, `FR-028`, `NFR-008` |
-| **`pinia` / `@pinia/nuxt`** | `^2.x` / `^3.x` | https://pinia.vuejs.org | MIT | 前端跨頁面狀態管理（登入使用者狀態、瀏覽篩選條件） | `FR-002`, `FR-009`, `FR-010` |
-| **`@nuxtjs/supabase`** | `^2.1.x` | https://supabase.nuxtjs.org | MIT | Nuxt 4 官方 Supabase 整合模組（SSR Cookie 與 Server Client） | `NFR-010`, `NFR-005` |
-| **`@supabase/supabase-js`** | `^2.x` | https://supabase.com/docs/reference/javascript | MIT | Supabase PostgreSQL / Auth / Storage / RPC 客戶端 SDK | `NFR-010`, `NFR-002`, `NFR-003` |
-| **Supabase Platform**（PostgreSQL 15+ / GoTrue Auth / Storage / `pg_cron`） | Managed Cloud | https://supabase.com | PostgreSQL / MIT / Apache-2.0 | 託管資料庫、bcrypt(cost=10) 密碼認證、圖片儲存與每 30 秒到期排程 | `NFR-002`, `NFR-003`, `NFR-004`, `NFR-006`, `NFR-010`, `BR-003`, `BR-005` |
-| **`sharp`** | `^0.33.x` / `^0.34.x` | https://sharp.pixelplumbing.com | Apache-2.0 | 伺服器端圖片實際解碼驗證（檢查可解讀性與 JPEG/PNG/WebP 真實格式） | `NFR-007`, `FR-008`, `FR-017`, `FR-018` |
-| **`resend`**（主選）／**`nodemailer`**（備選） | `^4.x` / `^6.x` | https://resend.com / https://nodemailer.com | MIT / MIT-0 | 註冊 Email 驗證信寄送 Adapter（封裝於 `EmailGateway` 介面之後） | `FR-003` |
-| **`vitest`** | `^2.x` / `^3.x` | https://vitest.dev | MIT | 單元測試與回歸測試執行框架（支援 HW5 Part B） | 品質驗證、HW5 Part B |
-| **`@nuxt/test-utils`** | `^3.x` / `^4.x` | https://nuxt.com/docs/getting-started/testing | MIT | Nuxt 元件與 Nitro API 整合測試工具 | 品質驗證、HW5 Part B |
-| **`@nuxt/eslint`** | `^1.x` | https://eslint.nuxt.com | MIT | TypeScript 與 Nuxt 程式碼風格與靜態檢查 | 程式碼品質與維護性 |
+| **`nuxt`** | `^4.7.1`（`4.7.1`） | https://nuxt.com | MIT | 核心全端 Web 框架（`app/`、`server/` Nitro、`shared/`） | `NFR-010`, `NFR-001` |
+| **`vue`** | `^3.5.46`（`3.5.47`） | https://vuejs.org | MIT | 響應式前端元件引擎（搭配 `vue-router@^5.5.3`） | `NFR-001`, `NFR-010` |
+| **`typescript`** | `~5.9.3`（`5.9.3`） | https://www.typescriptlang.org | Apache-2.0 | 靜態型別語言與前後端契約檢查（鎖定 `5.9.x` 以相容 `@typescript-eslint/parser`） | `NFR-010` |
+| **`@nuxt/ui`** | `^4.13.2`（`4.13.2`） | https://ui.nuxt.com | MIT | Nuxt 官方開源 UI 元件庫（含 RWD 表格、表單、Modal、無障礙元件） | `NFR-001`, `FR-020`～`FR-023` |
+| **`tailwindcss`** | `^4.3.5`（`4.3.5`） | https://tailwindcss.com | MIT | Utility-first CSS 樣式系統（搭配 `@nuxt/ui` v4） | `NFR-001` |
+| **`zod`** | `^4.6.7`（`4.6.7`） | https://zod.dev | MIT | 前後端共用輸入檢核與型別推導（`shared/schemas/`，DR-03 核准） | `FR-001`, `FR-007`, `FR-012`, `FR-013`, `FR-019`, `FR-028`, `NFR-008` |
+| **`pinia` / `@pinia/nuxt`** | `^4.1.0` / `^1.0.3`（`4.1.0` / `1.0.3`） | https://pinia.vuejs.org | MIT | 前端跨頁面狀態管理（對齊 Nuxt 4.7 與 `@nuxt/kit ^4.6.0`） | `FR-002`, `FR-009`, `FR-010` |
+| **`@nuxtjs/supabase`** | `^2.1.0`（`2.1.0`） | https://supabase.nuxtjs.org | MIT | Nuxt 4 官方 Supabase 整合模組（SSR Cookie 與 Server Client） | `NFR-010`, `NFR-005` |
+| **`@supabase/supabase-js`** | `^2.120.0`（`2.120.0`） | https://supabase.com/docs/reference/javascript | MIT | Supabase PostgreSQL / Auth / Storage / RPC 客戶端 SDK | `NFR-010`, `NFR-002`, `NFR-003` |
+| **Supabase Platform**（PostgreSQL 15+ / GoTrue Auth / Storage / `pg_cron`） | Managed Cloud / Local PG 17 | https://supabase.com | PostgreSQL / MIT / Apache-2.0 | 託管與本地資料庫、bcrypt(cost=10) 密碼認證、圖片儲存與每 30 秒到期排程 | `NFR-002`, `NFR-003`, `NFR-004`, `NFR-006`, `NFR-010`, `BR-003`, `BR-005` |
+| **`sharp`** | `^0.35.6`（`0.35.6`） | https://sharp.pixelplumbing.com | Apache-2.0 | 伺服器端圖片實際解碼驗證（檢查可解讀性與 JPEG/PNG/WebP 真實格式） | `NFR-007`, `FR-008`, `FR-017`, `FR-018` |
+| **`resend`**（主選）／**`nodemailer`**（備選） | `^6.43.2` / `^10.6.6`（`6.43.2` / `10.6.6`） | https://resend.com / https://nodemailer.com | MIT / MIT-0 | 註冊 Email 驗證信寄送 Adapter（封裝於 `EmailGateway` 介面之後） | `FR-003` |
+| **`vitest`** | `^5.1.2`（`5.1.2`） | https://vitest.dev | MIT | 單元測試與回歸測試執行框架（與 `validation/design-review` 一致） | 品質驗證、Issue #36 |
+| **`@nuxt/test-utils`** | `^4.5.0`（`4.5.0`） | https://nuxt.com/docs/getting-started/testing | MIT | Nuxt 元件與 Nitro API 整合測試工具 | 品質驗證、Issue #36 |
+| **`@nuxt/eslint`** | `^1.17.0`（`1.17.0`） | https://eslint.nuxt.com | MIT | TypeScript 與 Nuxt 程式碼風格與靜態檢查 | 程式碼品質與維護性 |
 
-> #36 初始化正式專案時確認 Zod 4 與 Nuxt／表單相關依賴相容，並以 lockfile 固定實際解析版本。前後端及 CI 使用相同鎖定版本。
+> **Issue #36 相容性驗證結果**：已透過 `pnpm-lock.yaml` 鎖定實際解析版本，並完成實機與建置驗證：(1) `zod@4.6.7` 與 `@nuxt/ui@4.13.2`（`UForm` Standard Schema）相容；(2) `typescript@5.9.3` 滿足 `@nuxt/eslint@1.17.0`（`@typescript-eslint/parser@8.66.0` 要求 `<6.1.0`）與 `vue-tsc@3.4.1`；(3) `vitest@5.1.2` 與 `@nuxt/test-utils@4.5.0`、`@stryker-mutator/vitest-runner@10.1.1` 相容並通過變異測試實測。前後端及 CI 統一使用相同 `pnpm-lock.yaml`。
+
+#### 5.1.1 開發與驗證工具直接依賴（Issue #36 人類確認核准）
+
+為落實 Issue #36 之靜態檢查、型別檢查、整合測試、Coverage、Mutation Testing 與本地 Supabase 開發環境，依 [AGENTS.md](../../../AGENTS.md) 第 1 節經人類確認新增以下 `devDependencies`：
+
+| 套件名稱 | 鎖定版本 | 授權條款 | 用途說明 | 對應依據 |
+| :--- | :--- | :--- | :--- | :--- |
+| **`eslint`** | `10.16.0` | MIT | `@nuxt/eslint` 必要 Peer Dependency | Issue #36（CI Lint） |
+| **`vue-tsc`** | `3.4.1` | MIT | `nuxt typecheck` 必要 TypeScript／Vue 型別檢查工具 | Issue #36（CI Typecheck） |
+| **`@vue/test-utils`** / **`happy-dom`** | `2.6.0` / `21.0.4` | MIT | `@nuxt/test-utils` Nuxt 整合測試環境必要 Peer Dependencies | Issue #36（整合測試） |
+| **`@vitest/coverage-v8`** | `5.1.2` | MIT | Vitest v8 程式碼覆蓋率報告工具 | Issue #36、`AGENTS.md` §5 |
+| **`@stryker-mutator/core`** / **`@stryker-mutator/vitest-runner`** | `10.1.1` | Apache-2.0 | Mutation Testing 框架與 Vitest Runner（比較人工／AI 測試品質） | Issue #36、`AGENTS.md` §5 |
+| **`supabase`** | `3.6.0` | MIT | 本地 Supabase 啟動、Migration 管理與型別產生 CLI | Issue #36（本地 DB 環境） |
 
 ### 5.2 SOUP 風險控管與相依治理
 
