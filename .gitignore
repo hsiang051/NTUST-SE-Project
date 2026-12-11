@@ -4,6 +4,7 @@ node_modules/
 
 # Nuxt / Nitro build & cache outputs
 .nuxt/
+.nuxtrc
 .output/
 .nitro/
 .cache/
