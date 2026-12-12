@@ -60,6 +60,7 @@
 - **Trade-off 與緩解措施**：
   - *Trade-off*：專案初期會多出介面定義檔與依賴組裝（wiring）程式碼，檔案數量略增。
   - *緩解措施*：僅在跨越信任邊界（外部 API、寄信、檔案系統／影像解碼、資料庫）處建立介面，不對單純純函式工具過度抽象；此投資能讓 Vitest 單元測試完全脫離網路與真實資料庫在毫秒內執行完畢。
+- **實作落地補充（Issue #36 / [ADR-0001](../../decisions/0001-pragmatic-hexagonal-vsa.md)）**：保留上述 DIP 設計理由與多實作邊界介面藍圖；正式實作採「寬鬆 Hexagonal（Rule of Two）」落地原則——存在多個實作（如 `EmailGateway`、`ExternalBookClient`）或跨外部 I/O／非決定性邊界且單元測試須抽換 Fake（如 `*Repository`、`StorageGateway`〔前段概念名 `StorageAdapter`〕、`AuditLogService`、`DeadlineClock`）維持介面／結構型別隔離；僅有單一實作且無抽換需求之元件（如單一影像解碼實作、單一工具函式）不強制多包一層介面，待出現第二個實作時再抽出抽象。
 
 ---
 
