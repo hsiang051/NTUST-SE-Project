@@ -11,7 +11,7 @@ type RegisterInput = z.input<typeof RegisterSchema>
 
 export interface RegistrationDependencies {
   auth: AuthAdminAdapter
-  repo: AccountRepository
+  repo: Pick<AccountRepository, 'createUserWithToken'>
   appBaseUrl: string
   // Account only needs this subset of the Shared Infra SDS §4.2 contracts.
   clock: {
@@ -36,8 +36,16 @@ function registrationError(error?: unknown) {
   return Object.assign(new Error('註冊失敗，請稍後再試'), { code: ERROR_CODES.INTERNAL_ERROR, httpStatus: 500 })
 }
 
-export class AccountService {
-  constructor(private readonly deps: RegistrationDependencies) {}
+export class AccountService<Repo extends RegistrationDependencies['repo'] = AccountRepository> {
+  constructor(private readonly deps: RegistrationDependencies & { repo: Repo }) {}
+
+  async verifyEmail(this: AccountService, _rawToken: string): Promise<{ verified: true }> {
+    throw new Error('AccountService.verifyEmail pending implementation')
+  }
+
+  async resendVerification(this: AccountService, _actor: { userId: string }): Promise<{ sent: true }> {
+    throw new Error('AccountService.resendVerification pending implementation')
+  }
 
   async register(input: RegisterInput): Promise<UserProfileDto> {
     const result = RegisterSchema.safeParse(input)
