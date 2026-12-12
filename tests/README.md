@@ -39,6 +39,12 @@ describe('[NFR-002][UT-ORD-02] OrderStateMachine', () => {
 
 `tests/integration/<module>/` 內的 INT、UI 與 E2E 測試均由 `nuxt` 環境搭配 `happy-dom` 載入。跨角色流程用 `@nuxt/test-utils` 隔離 Session 與 Cookie，檢查路由、頁面狀態及資料庫結果。手機與電腦實機驗收另行記錄。
 
+## Account 資料庫整合測試
+
+`pnpm test`、`pnpm test:ai` 與 `pnpm test:integration` 包含 [0000 整合測試](./integration/account/account-schema.ai.spec.ts)，須先啟動 Docker。首次執行會下載 Supabase PostgreSQL 17 映像。測試使用無對外網路的獨立容器，結束後移除，不需開啟本機 Supabase 或提供憑證。
+
+單獨執行可用 `pnpm test:integration tests/integration/account/account-schema.ai.spec.ts`。這批測試只套用 `0000`，驗證 `INT-ACC-04`、`INT-ACC-05`、`INT-INF-04` 的資料庫部分。完整流程仍需後續遷移和 API 測試。
+
 ## 常用測試指令
 
 ```bash

@@ -21,7 +21,9 @@ pnpm db:reset
 pnpm db:types
 ```
 
-> **型別啟用提醒**：在尚未建立任何業務資料表前，[nuxt.config.ts](../../nuxt.config.ts) 暫時將 `supabase.types` 設為 `false`。待第一筆建表 Migration 完成並執行 `pnpm db:types` 產生 `shared/types/database.types.ts` 後，請將 `nuxt.config.ts` 的 `supabase.types` 更新為 `'~~/shared/types/database.types.ts'`（或於 Client 顯式傳入 `<Database>` 泛型）以啟用完整資料庫型別檢查。
+[Nuxt](../../nuxt.config.ts) 已使用 [資料庫型別](../../shared/types/database.types.ts)。變更 Schema 後，先在本地套用遷移，再執行 `pnpm db:types` 並一併提交產生的型別。
+
+`0000` 啟用兩表的 RLS。此時 `authenticated` 可查詢 `users`，但尚無可見列。`0001` 建立 `is_admin()` 後再加入本人與管理員的讀取政策。公開檔案透過唯讀的 `public_user_profiles` 取得，僅含 `id`、`nickname` 與 `average_rating`。
 
 ## Migration 相依順序（對齊 SDS §4.6）
 

@@ -19,9 +19,7 @@ export default defineNuxtConfig({
   // Disable global auth redirect so guests can browse public pages (FR-009, FR-010).
   supabase: {
     redirect: false,
-    // Keep false while no tables exist; switch to '~~/shared/types/database.types.ts'
-    // after the first migration generates shared/types/database.types.ts via `pnpm db:types`.
-    types: false,
+    types: '~~/shared/types/database.types.ts',
     url: '',
     key: '',
     secretKey: '',
