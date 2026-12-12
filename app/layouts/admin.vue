@@ -1,17 +1,21 @@
 <template>
-  <div class="min-h-screen flex flex-col bg-default text-default">
-    <header class="border-b border-default">
-      <UContainer class="py-4 flex items-center justify-between">
-        <span class="font-semibold text-lg">管理後台</span>
-        <NuxtLink to="/" class="text-sm text-primary hover:underline">
+  <div class="min-h-dvh flex flex-col bg-default text-default">
+    <UHeader :toggle="false">
+      <template #left>
+        <span class="text-lg font-semibold text-highlighted">管理後台</span>
+      </template>
+      <template #right>
+        <UButton to="/" color="neutral" variant="outline">
           返回前台
-        </NuxtLink>
-      </UContainer>
-    </header>
+        </UButton>
+      </template>
+    </UHeader>
 
-    <main class="flex-1 overflow-x-auto">
-      <UContainer class="py-8">
-        <slot />
+    <main class="min-w-0 flex-1">
+      <UContainer class="py-6 sm:py-8">
+        <div class="max-w-full overflow-x-auto" role="region" aria-label="後台內容" tabindex="0">
+          <slot />
+        </div>
       </UContainer>
     </main>
   </div>
