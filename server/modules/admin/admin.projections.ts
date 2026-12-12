@@ -1,4 +1,7 @@
-import type { AdminListingDetail, AdminListingSummary, AdminUserDetail, AdminUserSummary, Page } from '#shared/types/admin'
+import type {
+  AdminDisputeDetail, AdminDisputeSummary, AdminListingDetail, AdminListingSummary,
+  AdminOrderSummary, AdminUserDetail, AdminUserSummary, MaskedOrderDetail, Page, RecipientPiiDto,
+} from '#shared/types/admin'
 
 // Compile-time DTOs do not remove extra columns from an object at runtime.
 function pick<T, K extends keyof T>(row: T, ...keys: K[]): Pick<T, K> {
@@ -26,7 +29,7 @@ export function listingSummary(row: AdminListingSummary): AdminListingSummary {
   return pick(row, 'id', 'bookId', 'title', 'sellerId', 'price', 'status', 'createdAt')
 }
 
-function bookFields(book: AdminListingDetail['book']) {
+function bookFields(book: MaskedOrderDetail['bookSnapshot']) {
   return pick(book, 'title', 'author', 'isbn', 'publisher', 'edition', 'category', 'coverUrl')
 }
 
@@ -35,5 +38,44 @@ export function listingDetail(row: AdminListingDetail): AdminListingDetail {
     ...listingSummary(row),
     ...pick(row, 'conditionDescription', 'photoDeclaration', 'photoUrls', 'updatedAt'),
     book: { id: row.book.id, ...bookFields(row.book) },
+  }
+}
+
+export function orderSummary(row: AdminOrderSummary): AdminOrderSummary {
+  return pick(row, 'id', 'listingId', 'buyerId', 'sellerId', 'status', 'closingPrice', 'createdAt')
+}
+
+export function maskedOrder(row: MaskedOrderDetail): MaskedOrderDetail {
+  return {
+    ...orderSummary(row),
+    ...pick(row, 'snapshotCondition', 'deliveryType', 'cancelledBy', 'cancelReason', 'updatedAt',
+      'shipDeadline', 'confirmDeadline', 'reviewDeadline'),
+    bookSnapshot: bookFields(row.bookSnapshot),
+    shipment: row.shipment && pick(row.shipment, 'id', 'orderId', 'shippingMethod', 'trackingNumber',
+      'status', 'shippedAt', 'pickedUpAt'),
+    recipientPii: null,
+    isRecipientPiiMasked: true,
+  }
+}
+
+export function recipientFields(row: RecipientPiiDto): RecipientPiiDto {
+  return {
+    ...pick(row, 'deliveryType', 'recipientName', 'recipientPhone'),
+    recipientAddress: row.deliveryType === 'HOME_DELIVERY' ? row.recipientAddress : null,
+    storeChain: row.deliveryType === 'CONVENIENCE_STORE' ? row.storeChain : null,
+    storeName: row.deliveryType === 'CONVENIENCE_STORE' ? row.storeName : null,
+  }
+}
+
+export function disputeSummary(row: AdminDisputeSummary): AdminDisputeSummary {
+  return pick(row, 'id', 'orderId', 'ruling', 'createdAt')
+}
+
+export function disputeDetail(row: AdminDisputeDetail): AdminDisputeDetail {
+  return {
+    ...disputeSummary(row),
+    ...pick(row, 'initiatorId', 'reason', 'buyerDescription', 'sellerResponse', 'ruledByAdminId', 'ruledAt', 'updatedAt'),
+    buyerEvidence: row.buyerEvidence.map(({ path }) => ({ path })),
+    sellerEvidence: row.sellerEvidence.map(({ path }) => ({ path })),
   }
 }

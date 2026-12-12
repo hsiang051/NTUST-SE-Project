@@ -1,5 +1,8 @@
-import { assertActiveAdmin } from './admin.policy'
-import { listingDetail, listingSummary, projectPage, userDetail, userSummary } from './admin.projections'
+import { assertActiveAdmin, assertDisputeOrder } from './admin.policy'
+import {
+  disputeDetail, disputeSummary, listingDetail, listingSummary, maskedOrder,
+  orderSummary, projectPage, recipientFields, userDetail, userSummary,
+} from './admin.projections'
 import type { AdminActor, AdminDependencies, AdminService } from './admin.contracts'
 
 function adminOnly<Args extends unknown[], Result>(
@@ -11,7 +14,7 @@ function adminOnly<Args extends unknown[], Result>(
   }
 }
 
-export function createAdminService({ account, listing }: AdminDependencies): AdminService {
+export function createAdminService({ account, listing, order, disputes }: AdminDependencies): AdminService {
   const pending = async (): Promise<never> => {
     throw new Error('Not implemented: AdminService')
   }
@@ -27,12 +30,25 @@ export function createAdminService({ account, listing }: AdminDependencies): Adm
     getListing: adminOnly(async (actor, id) => listingDetail(await listing.getListingForAdmin(actor, id))),
     forceDelistListing: adminOnly((actor, id) => listing.forceDelistForAdmin(actor, id)),
 
-    listOrders: pending,
-    getOrder: pending,
-    viewRecipientPii: pending,
-    listDisputes: pending,
-    getDispute: pending,
-    adjudicateDispute: pending,
+    listOrders: adminOnly(async (actor, page) => projectPage(await order.listOrdersForAdmin(actor, page), orderSummary)),
+    getOrder: adminOnly(async (actor, id) => maskedOrder(await order.getOrderDetailForAdmin(actor, id))),
+    viewRecipientPii: adminOnly(async (actor, orderId, context) => {
+      if (context.context === 'DISPUTE') {
+        const dispute = await disputes.getDisputeForAdmin(actor, context.disputeId)
+        assertDisputeOrder(dispute.orderId, orderId)
+        return recipientFields(await order.getRecipientPiiForAdmin(actor, orderId, {
+          context: 'DISPUTE', orderId: dispute.orderId, disputeId: dispute.id,
+        }))
+      }
+      return recipientFields(await order.getRecipientPiiForAdmin(actor, orderId, { context: 'ORDER', orderId }))
+    }),
+
+    listDisputes: adminOnly(async (actor, page) => projectPage(await disputes.listDisputesForAdmin(actor, page), disputeSummary)),
+    getDispute: adminOnly(async (actor, id) => disputeDetail(await disputes.getDisputeForAdmin(actor, id))),
+    adjudicateDispute: adminOnly(async (actor, id, ruling) => {
+      await disputes.adjudicateDispute(actor, id, { ruling })
+    }),
+
     getDeadlineSettings: adminOnly(async () => pending()),
     setDeadlineHours: pending,
     listAuditLogs: pending,
