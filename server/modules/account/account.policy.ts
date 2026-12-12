@@ -26,7 +26,7 @@ export const AccountPolicy = {
 
   validateNickname(rawNickname: string): string {
     const nickname = rawNickname.trim()
-    if (!nickname || nickname.length > NICKNAME_MAX_LENGTH) {
+    if (!nickname || Array.from(nickname).length > NICKNAME_MAX_LENGTH) {
       const message = nickname ? `暱稱不可超過 ${NICKNAME_MAX_LENGTH} 字` : '暱稱不可為空'
       throw Object.assign(new Error(message), { code: ERROR_CODES.VALIDATION_ERROR })
     }
@@ -34,8 +34,9 @@ export const AccountPolicy = {
   },
 
   validatePasswordStrength(password: string): boolean {
-    return password.length >= PASSWORD_MIN_LENGTH
-      && password.length <= PASSWORD_MAX_LENGTH
+    const length = Array.from(password).length
+    return length >= PASSWORD_MIN_LENGTH
+      && length <= PASSWORD_MAX_LENGTH
       && PASSWORD_LETTER.test(password)
       && PASSWORD_DIGIT.test(password)
   },
