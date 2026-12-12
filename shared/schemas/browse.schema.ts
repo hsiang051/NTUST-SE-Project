@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { BROWSE_MAX_PAGE } from '../constants/browse'
 import { BOOK_CATEGORIES, LISTING_PRICE_MAX, LISTING_PRICE_MIN } from '../constants/listing'
 import type { BrowseSearchQuery } from '../types/browse'
 
@@ -26,7 +27,7 @@ const PriceSchema = BlankOptionalQueryString.pipe(
 const PageSchema = z.string()
   .regex(/^\d+$/, '頁碼須為十進位正整數')
   .transform(Number)
-  .pipe(z.number().int().min(1).max(89_478_485))
+  .pipe(z.number().int().min(1).max(BROWSE_MAX_PAGE))
   .default(1)
 
 export const BrowseSearchQuerySchema = z.strictObject({

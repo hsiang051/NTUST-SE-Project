@@ -1,9 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ActiveListingDto, BookCardDto, BookDetailDto, BrowseSearchDto, BrowseSearchQuery } from '#shared/types/browse'
+import { BROWSE_PAGE_SIZE } from '#shared/constants/browse'
 import { AppError } from '#shared/constants/error-codes'
 import { compactIsbn, normalizeIsbn } from '#shared/utils/isbn'
 
-const PAGE_SIZE = 24
 const DETAIL_BATCH_SIZE = 100
 const BOOK_CARD_COLUMNS = 'id, title, author, category, cover_url'
 const ACTIVE_OFFER = 'offer:browse_active_listings()'
@@ -71,13 +71,13 @@ export class SupabaseBrowseRepository implements BrowseRepository {
   constructor(private readonly client: SupabaseClient) {}
 
   async searchBooks({ q, category, minPrice, maxPrice, page }: BrowseSearchQuery): Promise<BrowseSearchDto> {
-    const offset = (page - 1) * PAGE_SIZE
+    const offset = (page - 1) * BROWSE_PAGE_SIZE
     const query = this.client.from('books')
       .select(`${BOOK_CARD_COLUMNS}, ${ACTIVE_OFFER}`)
       .not('offer', 'is', null)
       .order('title', { ascending: true })
       .order('id', { ascending: true })
-      .range(offset, offset + PAGE_SIZE)
+      .range(offset, offset + BROWSE_PAGE_SIZE)
 
     if (q !== undefined) query.or(keywordFilter(q))
     if (category !== undefined) query.eq('category', category)
@@ -88,9 +88,9 @@ export class SupabaseBrowseRepository implements BrowseRepository {
     if (error) throw new AppError('INTERNAL_ERROR')
 
     return {
-      books: data.slice(0, PAGE_SIZE).map(toBookCard),
+      books: data.slice(0, BROWSE_PAGE_SIZE).map(toBookCard),
       page,
-      hasNext: data.length > PAGE_SIZE,
+      hasNext: data.length > BROWSE_PAGE_SIZE,
     }
   }
 
