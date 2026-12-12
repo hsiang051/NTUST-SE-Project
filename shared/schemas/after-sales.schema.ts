@@ -25,3 +25,7 @@ export const SellerDisputeResponseSchema = z.object({
     .refine(hasUniquePaths, { error: duplicatePathError })
     .default([]),
 }).strict()
+
+export const AdjudicateDisputeSchema = z.unknown().transform<{ ruling: 'BUYER_FAVORED' | 'SELLER_FAVORED' }>(() => {
+  throw new Error('AdjudicateDisputeSchema is not implemented')
+})

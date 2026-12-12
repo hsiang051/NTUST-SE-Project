@@ -1,8 +1,13 @@
+import type { H3Event } from 'h3'
 import type { z } from 'zod'
+import type { AdjudicateDisputeSchema, SellerDisputeResponseSchema } from '#shared/schemas/after-sales.schema'
+import type { AdminDisputeDetail, AdminDisputeSummary, Page, PageQuery } from '#shared/types/admin'
 import type { DisputeDetailDto } from '#shared/types/after-sales'
 import type { AuthContext } from '#shared/types/auth'
+import type { SignedUrlResult } from '#shared/types/upload'
 import type { DeadlineClock } from '../shared-infra/deadline-clock'
 import type { ImageUploadService } from '../shared-infra/image-upload.service'
+import type { StorageGateway } from '../shared-infra/storage.adapter'
 import type { AfterSalesRepository, DisputeRow } from './after-sales.repository'
 import { AppError } from '#shared/constants/error-codes'
 import { CreateDisputeSchema } from '#shared/schemas/after-sales.schema'
@@ -19,13 +24,18 @@ export interface OrderAfterSalesContext {
   reviewDeadline: string | null
 }
 
-interface DisputeServiceDependencies {
+interface RaiseDisputeDependencies {
   repo: Pick<AfterSalesRepository, 'createDisputeAtomic'>
   orderService: {
     getOrderContextForAfterSales(orderId: string): Promise<OrderAfterSalesContext | null>
   }
   imageUploadService: Pick<ImageUploadService, 'verifyOwnedImages'>
   clock: DeadlineClock
+}
+
+interface DisputeServiceDependencies extends RaiseDisputeDependencies {
+  repo: AfterSalesRepository
+  storage: Pick<StorageGateway, 'createSignedUrl'>
 }
 
 function toDisputeDetail(row: DisputeRow): DisputeDetailDto {
@@ -46,8 +56,8 @@ function toDisputeDetail(row: DisputeRow): DisputeDetailDto {
   }
 }
 
-export class DisputeService {
-  constructor(private readonly deps: DisputeServiceDependencies) {}
+export class DisputeService<Dependencies extends RaiseDisputeDependencies = DisputeServiceDependencies> {
+  constructor(private readonly deps: Dependencies) {}
 
   async raiseDispute(
     actor: AuthContext,
@@ -74,5 +84,57 @@ export class DisputeService {
       receivedAt,
     })
     return toDisputeDetail(row)
+  }
+
+  submitSellerResponse(
+    this: DisputeService,
+    _actor: AuthContext,
+    _disputeId: string,
+    _input: z.infer<typeof SellerDisputeResponseSchema>,
+  ): Promise<DisputeDetailDto> {
+    return Promise.reject(new AppError('INTERNAL_ERROR'))
+  }
+
+  getDisputeById(
+    this: DisputeService,
+    _actor: AuthContext,
+    _event: H3Event,
+    _disputeId: string,
+  ): Promise<DisputeDetailDto> {
+    return Promise.reject(new AppError('INTERNAL_ERROR'))
+  }
+
+  getDisputeByOrderId(
+    this: DisputeService,
+    _actor: AuthContext,
+    _event: H3Event,
+    _orderId: string,
+  ): Promise<DisputeDetailDto> {
+    return Promise.reject(new AppError('INTERNAL_ERROR'))
+  }
+
+  listDisputesForAdmin(this: DisputeService, _actor: AuthContext, _page: PageQuery): Promise<Page<AdminDisputeSummary>> {
+    return Promise.reject(new AppError('INTERNAL_ERROR'))
+  }
+
+  getDisputeForAdmin(this: DisputeService, _actor: AuthContext, _id: string): Promise<AdminDisputeDetail> {
+    return Promise.reject(new AppError('INTERNAL_ERROR'))
+  }
+
+  adjudicateDispute(
+    this: DisputeService,
+    _actor: AuthContext,
+    _disputeId: string,
+    _input: z.infer<typeof AdjudicateDisputeSchema>,
+  ): Promise<DisputeDetailDto> {
+    return Promise.reject(new AppError('INTERNAL_ERROR'))
+  }
+
+  getEvidenceSignedUrl(this: DisputeService, _actor: AuthContext, _disputeId: string, _path: string): Promise<SignedUrlResult> {
+    return Promise.reject(new AppError('INTERNAL_ERROR'))
+  }
+
+  hasOpenDisputesForUser(this: DisputeService, _userId: string): Promise<boolean> {
+    return Promise.reject(new AppError('INTERNAL_ERROR'))
   }
 }
