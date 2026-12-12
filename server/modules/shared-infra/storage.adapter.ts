@@ -1,6 +1,8 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
 import type { SignedUrlResult, StorageBucket } from '#shared/types/upload'
 import type { DeadlineClock } from './deadline-clock'
 import type { SupabaseClientProvider } from './supabase.client'
+import { AppError } from '#shared/constants/error-codes'
 
 export type { SignedUrlResult, StorageBucket } from '#shared/types/upload'
 
@@ -24,19 +26,54 @@ export class SupabaseStorageAdapter implements StorageGateway {
     private readonly clock: Pick<DeadlineClock, 'nowUtc'>,
   ) {}
 
-  async uploadObject(_params: UploadObject): Promise<{ path: string, publicUrl: string | null }> {
-    throw new Error('Not implemented: uploadObject')
+  private async withBucket<T>(
+    bucket: StorageBucket,
+    operation: (objects: ReturnType<SupabaseClient['storage']['from']>) => Promise<T>,
+  ): Promise<T> {
+    try {
+      const objects = this.clients.getServiceRoleClient().storage.from(bucket)
+      return await operation(objects)
+    }
+    catch {
+      throw new AppError('EXTERNAL_SERVICE_UNAVAILABLE')
+    }
   }
 
-  async exists(_bucket: StorageBucket, _path: string): Promise<boolean> {
-    throw new Error('Not implemented: exists')
+  uploadObject({ bucket, path, buffer, contentType }: UploadObject) {
+    return this.withBucket(bucket, async (objects) => {
+      const { error } = await objects.upload(path, buffer, { contentType, upsert: false })
+      if (error) throw error
+      const publicUrl = bucket === 'listing-photos' ? objects.getPublicUrl(path).data.publicUrl : null
+      return { path, publicUrl }
+    })
   }
 
-  async createSignedUrl(_bucket: StorageBucket, _path: string, _expiresInSec: number): Promise<SignedUrlResult> {
-    throw new Error('Not implemented: createSignedUrl')
+  exists(bucket: StorageBucket, path: string): Promise<boolean> {
+    return this.withBucket(bucket, async (objects) => {
+      const { data, error } = await objects.exists(path)
+      // The SDK returns both false and the Storage error for a missing object.
+      if (error) {
+        const code = 'code' in error ? error.code : undefined
+        if (code === 'NoSuchKey' || (!code && error.status === 404)) return false
+        throw error
+      }
+      return data
+    })
   }
 
-  async deleteObject(_bucket: StorageBucket, _path: string): Promise<void> {
-    throw new Error('Not implemented: deleteObject')
+  createSignedUrl(bucket: StorageBucket, path: string, expiresInSec: number): Promise<SignedUrlResult> {
+    return this.withBucket(bucket, async (objects) => {
+      const start = this.clock.nowUtc().getTime()
+      const { data, error } = await objects.createSignedUrl(path, expiresInSec)
+      if (error || !data?.signedUrl) throw new AppError('EXTERNAL_SERVICE_UNAVAILABLE')
+      return { signedUrl: data.signedUrl, expiresAt: new Date(start + expiresInSec * 1000).toISOString() }
+    })
+  }
+
+  deleteObject(bucket: StorageBucket, path: string): Promise<void> {
+    return this.withBucket(bucket, async (objects) => {
+      const { error } = await objects.remove([path])
+      if (error) throw error
+    })
   }
 }

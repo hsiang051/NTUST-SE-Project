@@ -1,4 +1,9 @@
 import type { ImageMimeType } from '#shared/types/upload'
+import sharp from 'sharp'
+import { AppError } from '#shared/constants/error-codes'
+
+const maxBytes = 5 * 1024 * 1024
+const decodeOptions = { failOn: 'error', limitInputPixels: 268_402_689 } as const
 
 export type AllowedImageFormat = 'jpeg' | 'png' | 'webp'
 
@@ -16,7 +21,25 @@ export interface ImageValidator {
 }
 
 export class SharpImageValidator implements ImageValidator {
-  async validateAndDecode(_buffer: Buffer, _declaredMime?: string): Promise<ValidatedImage> {
-    throw new Error('Not implemented: validateAndDecode')
+  async validateAndDecode(buffer: Buffer, _declaredMime?: string): Promise<ValidatedImage> {
+    const sizeBytes = buffer.byteLength
+    if (!sizeBytes) throw new AppError('VALIDATION_ERROR', '圖片內容不可為空')
+    if (sizeBytes > maxBytes) throw new AppError('IMAGE_TOO_LARGE')
+
+    const { format, width, height } = await sharp(buffer, decodeOptions).metadata().catch(() => {
+      throw new AppError('IMAGE_UNSUPPORTED_FORMAT')
+    })
+    if (format !== 'jpeg' && format !== 'png' && format !== 'webp') {
+      throw new AppError('IMAGE_UNSUPPORTED_FORMAT')
+    }
+
+    // Metadata can survive truncation. Decode all pixels, including every frame of a WebP.
+    try {
+      await sharp(buffer, { ...decodeOptions, animated: true }).stats()
+    }
+    catch {
+      throw new AppError('IMAGE_CORRUPTED')
+    }
+    return { format, mimeType: `image/${format}`, width, height, sizeBytes, buffer }
   }
 }

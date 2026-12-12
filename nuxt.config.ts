@@ -13,6 +13,12 @@ export default defineNuxtConfig({
 
   css: ['~/assets/css/main.css'],
 
+  // Server handlers use Nitro's H3 helpers. Vue's setResponseStatus has the
+  // same name but is a no-op in a client context.
+  imports: {
+    transform: { exclude: [/[\\/]server[\\/](?:api|middleware|modules|utils)[\\/]/] },
+  },
+
   // Keep empty string defaults so Nitro preserves these runtimeConfig keys in Docker builds
   // without build-time env vars; override at runtime via NUXT_PUBLIC_SUPABASE_URL,
   // NUXT_PUBLIC_SUPABASE_KEY, and NUXT_SUPABASE_SECRET_KEY (aligned with SDS_shared_infra.md §5.1).
