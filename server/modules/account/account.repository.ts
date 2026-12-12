@@ -1,4 +1,5 @@
 import type { H3Event } from 'h3'
+import type { SupabaseClientProvider } from '../shared-infra/supabase.client'
 import type { PublicUserProfileDto, UserProfileDto } from '#shared/types/account'
 
 export interface AccountRow extends Omit<UserProfileDto, 'listingCount'> {
@@ -33,4 +34,20 @@ export interface AccountRepository {
 
   /** Resolve only after committing the replacement and its cooldown. */
   rotateVerificationTokenRpc(userId: string, tokenHash: string): Promise<VerificationMailTarget>
+}
+
+export class SupabaseAccountRepository implements Pick<AccountRepository, 'findById' | 'findPublicById' | 'updateNickname'> {
+  constructor(private readonly clients: SupabaseClientProvider) {}
+
+  async findById(_event: H3Event, _userId: string): Promise<AccountRow | null> {
+    throw new Error('SupabaseAccountRepository.findById pending implementation')
+  }
+
+  async findPublicById(_event: H3Event, _userId: string): Promise<PublicUserProfileDto | null> {
+    throw new Error('SupabaseAccountRepository.findPublicById pending implementation')
+  }
+
+  async updateNickname(_userId: string, _nickname: string): Promise<AccountRow> {
+    throw new Error('SupabaseAccountRepository.updateNickname pending implementation')
+  }
 }
