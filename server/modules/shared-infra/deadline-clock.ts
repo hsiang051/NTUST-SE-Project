@@ -1,3 +1,5 @@
+import { formatTaipeiDateTime } from '#shared/utils/date'
+
 export interface DeadlineClock {
   nowUtc(): Date
   addHours(base: Date, hours: number): Date
@@ -7,18 +9,18 @@ export interface DeadlineClock {
 
 export class SystemDeadlineClock implements DeadlineClock {
   nowUtc(): Date {
-    throw new Error('Not implemented: nowUtc')
+    return new Date()
   }
 
-  addHours(_base: Date, _hours: number): Date {
-    throw new Error('Not implemented: addHours')
+  addHours(base: Date, hours: number): Date {
+    return new Date(base.getTime() + hours * 3_600_000)
   }
 
-  isBeforeDeadline(_now: Date, _deadline: Date): boolean {
-    throw new Error('Not implemented: isBeforeDeadline')
+  isBeforeDeadline(now: Date, deadline: Date): boolean {
+    return now.getTime() < deadline.getTime()
   }
 
-  formatTaipei(_utcDate: Date): string {
-    throw new Error('Not implemented: formatTaipei')
+  formatTaipei(utcDate: Date): string {
+    return formatTaipeiDateTime(utcDate)
   }
 }
