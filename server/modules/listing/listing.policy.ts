@@ -15,7 +15,6 @@ export interface PublishRequirementsInput {
   price: number
   photoPaths: string[]
   photoDeclaration: boolean
-  inStockConfirmed?: boolean
 }
 
 const ALLOWED_SELLER_ACTIONS: Record<ListingStatus, ReadonlySet<ListingAction>> = {
@@ -96,14 +95,6 @@ export const ListingPolicy = {
         400,
         ERROR_CODES.VALIDATION_ERROR,
         '須聲明照片為待售實體書實拍',
-      )
-    }
-
-    if (input.inStockConfirmed !== undefined && input.inStockConfirmed !== true) {
-      throw createListingError(
-        400,
-        ERROR_CODES.VALIDATION_ERROR,
-        '須確認仍持有該實體書',
       )
     }
   },

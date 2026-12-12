@@ -160,12 +160,19 @@ export class ListingService {
     const existing = await this.requireOwnedListing(actor.userId, listingId)
     ListingPolicy.assertAllowedAction('RELIST', existing.status)
 
+    if (input.inStockConfirmed !== true) {
+      throw createListingError(
+        400,
+        ERROR_CODES.VALIDATION_ERROR,
+        '須確認仍持有該實體書',
+      )
+    }
+
     ListingPolicy.assertPublishRequirements({
       conditionDescription: input.conditionDescription,
       price: input.price,
       photoPaths: input.photoPaths,
       photoDeclaration: input.photoDeclaration,
-      inStockConfirmed: input.inStockConfirmed,
     })
 
     const { verifiedPaths, verifiedUrls } = await this.verifyListingPhotos(
