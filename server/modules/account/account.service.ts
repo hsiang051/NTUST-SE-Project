@@ -1,6 +1,6 @@
 import type { H3Event } from 'h3'
 import type { AuthContext } from '#shared/types/auth'
-import type { UserProfileDto } from '#shared/types/account'
+import type { PublicUserProfileDto, UserProfileDto } from '#shared/types/account'
 import type { z } from 'zod'
 import type { AccountRepository, VerificationMailTarget } from './account.repository'
 import type { ListingService } from '../listing/listing.service'
@@ -12,6 +12,8 @@ import { AccountPolicy } from './account.policy'
 
 type LoginInput = z.input<typeof LoginSchema>
 type RegistrationAuth = Pick<AuthAdminAdapter, 'createAuthUser' | 'deleteAuthUser'>
+type SessionAuth = RegistrationAuth & Pick<AuthAdminAdapter, 'signInWithPassword' | 'signOut'>
+type PasswordAuth = RegistrationAuth & Pick<AuthAdminAdapter, 'verifyCurrentPassword' | 'updatePassword'>
 type SessionRepository = Pick<AccountRepository, 'createUserWithToken' | 'findById'>
 
 type RegisterInput = z.input<typeof RegisterSchema>
@@ -84,7 +86,7 @@ export class AccountService<
     listingService?: Pick<ListingService, 'countListingsBySeller'>
   }) {}
 
-  async login(this: AccountService<SessionRepository, AuthAdminAdapter>, event: H3Event, input: LoginInput): Promise<UserProfileDto> {
+  async login(this: AccountService<SessionRepository, SessionAuth>, event: H3Event, input: LoginInput): Promise<UserProfileDto> {
     const parsed = LoginSchema.safeParse(input)
     if (!parsed.success) throw new AppError('VALIDATION_ERROR', parsed.error.issues[0]!.message)
 
@@ -125,13 +127,41 @@ export class AccountService<
     }
   }
 
-  async logout(this: AccountService<RegistrationDependencies['repo'], AuthAdminAdapter>, event: H3Event): Promise<void> {
+  async logout(this: AccountService<RegistrationDependencies['repo'], SessionAuth>, event: H3Event): Promise<void> {
     try {
       await this.deps.auth.signOut(event)
     }
     catch {
       throw new AppError('INTERNAL_ERROR')
     }
+  }
+
+  async getPublicProfile(
+    this: AccountService<Pick<AccountRepository, 'createUserWithToken' | 'findPublicById'>>,
+    _event: H3Event,
+    _userId: string,
+  ): Promise<PublicUserProfileDto> {
+    throw new Error('AccountService.getPublicProfile pending implementation')
+  }
+
+  async getMyProfile(this: AccountService<SessionRepository>, _event: H3Event, _actor: AuthContext): Promise<UserProfileDto> {
+    throw new Error('AccountService.getMyProfile pending implementation')
+  }
+
+  async updateNickname(
+    this: AccountService<Pick<AccountRepository, 'createUserWithToken' | 'updateNickname'>>,
+    _actor: AuthContext,
+    _input: { nickname: string },
+  ): Promise<UserProfileDto> {
+    throw new Error('AccountService.updateNickname pending implementation')
+  }
+
+  async changePassword(
+    this: AccountService<RegistrationDependencies['repo'], PasswordAuth>,
+    _actor: AuthContext,
+    _input: { currentPassword: string, newPassword: string },
+  ): Promise<{ updated: true }> {
+    throw new Error('AccountService.changePassword pending implementation')
   }
 
   async verifyEmail(this: AccountService<Pick<AccountRepository, 'createUserWithToken' | 'consumeVerificationTokenRpc'>>, rawToken: string): Promise<{ verified: true }> {

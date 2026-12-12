@@ -1,5 +1,5 @@
 import type { H3Event } from 'h3'
-import type { UserProfileDto } from '#shared/types/account'
+import type { PublicUserProfileDto, UserProfileDto } from '#shared/types/account'
 
 export interface AccountRow extends Omit<UserProfileDto, 'listingCount'> {
   isActive: boolean
@@ -24,6 +24,9 @@ export interface AccountRepository {
 
   /** Read the requested profile under the request's user session. */
   findById(event: H3Event, userId: string): Promise<AccountRow | null>
+
+  findPublicById(event: H3Event, userId: string): Promise<PublicUserProfileDto | null>
+  updateNickname(userId: string, nickname: string): Promise<AccountRow>
 
   /** Invalid, expired and previously consumed tokens all reject with CONFLICT. */
   consumeVerificationTokenRpc(tokenHash: string): Promise<string>
