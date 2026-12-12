@@ -40,6 +40,8 @@ pnpm db:types
 9. `0010_account_lifecycle.sql`（Account）
 10. `0011_cron_expiry.sql`（Shared Infra）
 
+合併 `0004` 前，請先確認 `0001`、`0002`、`0003` 已依序合併。INT-ACC-03 的隔離測試只驗證 Account 與 GoTrue 的行為，正式環境仍需依上表完整遷移。
+
 ## 安全檢核原則
 
 - 所有業務表一律 `ENABLE ROW LEVEL SECURITY`，且不對 `anon` / `authenticated` 開放直接寫入 Policy。
