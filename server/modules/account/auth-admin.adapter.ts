@@ -1,5 +1,8 @@
+import type { AuthError } from '@supabase/supabase-js'
 import type { H3Event } from 'h3'
 import type { SupabaseClientProvider } from '../shared-infra/supabase.client'
+import { createClient } from '@supabase/supabase-js'
+import { AppError } from '#shared/constants/error-codes'
 
 export interface AuthAdminAdapter {
   /** Creates a confirmed Auth identity. The application separately verifies email ownership. */
@@ -15,25 +18,48 @@ export interface AuthAdminAdapter {
   updatePassword(userId: string, newPassword: string): Promise<void>
 }
 
+function deniedCredentials(error: AuthError | null) {
+  return error?.code === 'invalid_credentials'
+    || error?.code === 'user_not_found'
+    || error?.code === 'email_not_confirmed'
+}
+
 export class SupabaseAuthAdminAdapter implements Pick<AuthAdminAdapter, 'signInWithPassword' | 'signOut' | 'verifyCurrentPassword' | 'updatePassword'> {
   constructor(
     private readonly clients: SupabaseClientProvider,
     private readonly config: { url: string, key: string },
   ) {}
 
-  async signInWithPassword(_event: H3Event, _email: string, _password: string): Promise<string> {
-    throw new Error('SupabaseAuthAdminAdapter.signInWithPassword pending implementation')
+  async signInWithPassword(event: H3Event, email: string, password: string): Promise<string> {
+    const { auth } = await this.clients.getUserClient(event)
+    const { data, error } = await auth.signInWithPassword({ email, password })
+    if (deniedCredentials(error)) throw new AppError('UNAUTHORIZED', 'Email 或密碼不正確')
+    if (error || !data.user?.id || !data.session) throw new AppError('INTERNAL_ERROR')
+    return data.user.id
   }
 
-  async signOut(_event: H3Event): Promise<void> {
-    throw new Error('SupabaseAuthAdminAdapter.signOut pending implementation')
+  async signOut(event: H3Event): Promise<void> {
+    const { auth } = await this.clients.getUserClient(event)
+    const { error } = await auth.signOut({ scope: 'local' })
+    if (error) throw new AppError('INTERNAL_ERROR')
   }
 
-  async verifyCurrentPassword(_email: string, _password: string): Promise<boolean> {
-    throw new Error('SupabaseAuthAdminAdapter.verifyCurrentPassword pending implementation')
+  async verifyCurrentPassword(email: string, password: string): Promise<boolean> {
+    // Password verification creates a temporary Auth session. Keep it off the request and its cookies.
+    const { auth } = createClient(this.config.url, this.config.key, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    })
+    const { data, error } = await auth.signInWithPassword({ email, password })
+    if (deniedCredentials(error)) return false
+    if (error || !data.user?.id || !data.session) throw new AppError('INTERNAL_ERROR')
+    const { error: cleanupError } = await auth.signOut({ scope: 'local' })
+    if (cleanupError) throw new AppError('INTERNAL_ERROR')
+    return true
   }
 
-  async updatePassword(_userId: string, _newPassword: string): Promise<void> {
-    throw new Error('SupabaseAuthAdminAdapter.updatePassword pending implementation')
+  async updatePassword(userId: string, newPassword: string): Promise<void> {
+    const { auth } = this.clients.getServiceRoleClient()
+    const { error } = await auth.admin.updateUserById(userId, { password: newPassword })
+    if (error) throw new AppError('INTERNAL_ERROR')
   }
 }
