@@ -1,6 +1,6 @@
 import type {
   AdminDisputeDetail, AdminDisputeSummary, AdminListingDetail, AdminListingSummary,
-  AdminOrderSummary, AdminUserDetail, AdminUserSummary, MaskedOrderDetail, Page, RecipientPiiDto,
+  AdminOrderSummary, AdminUserDetail, AdminUserSummary, AuditLogDto, DeadlineSettings, MaskedOrderDetail, Page, RecipientPiiDto,
 } from '#shared/types/admin'
 
 // Compile-time DTOs do not remove extra columns from an object at runtime.
@@ -78,4 +78,13 @@ export function disputeDetail(row: AdminDisputeDetail): AdminDisputeDetail {
     buyerEvidence: row.buyerEvidence.map(({ path }) => ({ path })),
     sellerEvidence: row.sellerEvidence.map(({ path }) => ({ path })),
   }
+}
+
+export function deadlineSettings(row: DeadlineSettings): DeadlineSettings {
+  return pick(row, 'shipDeadlineHours', 'confirmDeadlineHours', 'reviewDeadlineHours')
+}
+
+export function auditEntry(row: AuditLogDto): AuditLogDto {
+  return pick(row, 'id', 'createdAt', 'operatorId', 'actionType', 'targetEntity', 'targetId',
+    'previousState', 'newState', 'note')
 }

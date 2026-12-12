@@ -1,6 +1,6 @@
 import { assertActiveAdmin, assertDisputeOrder } from './admin.policy'
 import {
-  disputeDetail, disputeSummary, listingDetail, listingSummary, maskedOrder,
+  auditEntry, deadlineSettings, disputeDetail, disputeSummary, listingDetail, listingSummary, maskedOrder,
   orderSummary, projectPage, recipientFields, userDetail, userSummary,
 } from './admin.projections'
 import type { AdminActor, AdminDependencies, AdminService } from './admin.contracts'
@@ -14,10 +14,7 @@ function adminOnly<Args extends unknown[], Result>(
   }
 }
 
-export function createAdminService({ account, listing, order, disputes }: AdminDependencies): AdminService {
-  const pending = async (): Promise<never> => {
-    throw new Error('Not implemented: AdminService')
-  }
+export function createAdminService({ account, listing, order, disputes, repository }: AdminDependencies): AdminService {
   return {
     listUsers: adminOnly(async (actor, page) => projectPage(await account.listUsersForAdmin(actor, page), userSummary)),
     getUser: adminOnly(async (actor, id) => userDetail(await account.getUserForAdmin(actor, id))),
@@ -49,8 +46,10 @@ export function createAdminService({ account, listing, order, disputes }: AdminD
       await disputes.adjudicateDispute(actor, id, { ruling })
     }),
 
-    getDeadlineSettings: adminOnly(async () => pending()),
-    setDeadlineHours: pending,
-    listAuditLogs: pending,
+    getDeadlineSettings: adminOnly(async () => deadlineSettings(await repository.readDeadlineSettings())),
+    setDeadlineHours: adminOnly(async (actor, kind, hours) => {
+      return deadlineSettings(await repository.updateDeadlineHours(actor.userId, kind, hours))
+    }),
+    listAuditLogs: adminOnly(async (actor, page) => projectPage(await repository.listAuditLogs(actor.userId, page), auditEntry)),
   }
 }
