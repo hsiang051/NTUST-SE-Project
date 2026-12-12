@@ -128,7 +128,7 @@ pnpm dev
 完整測試規範與操作範例請見 [`tests/README.md`](./tests/README.md)：
 
 - **人工／AI 測試區分（AGENTS.md §5）**：於 `tests/unit/<module>/` 與 `tests/integration/` 下以 `<target>.human.spec.ts` 與 `<target>.ai.spec.ts` 區分（AI 產生後經人類修改者仍歸類為 `.ai.spec.ts`）。
-- **需求與測試案例追溯（AGENTS.md §3）**：測試檔頭註解與 `describe` 標題須標註 SRS Requirement ID 與 STS Test Case ID（例如 `[FR-006][STS-LST-01]`）。
+- **需求與測試案例追溯（AGENTS.md §3）**：正式測試檔頭註解與 `describe`、`it` 標題均須標註 `[SRS-ID][Case-ID]`（例如 `[FR-006][UT-LST-04]`）。案例編號見 [STS 需求追溯矩陣](./docs/sts/README.md#matrix)。
 - **Coverage 與 StrykerJS 相容性實測結果**：
   - 已驗證 `@stryker-mutator/core@10.1.1` + `@stryker-mutator/vitest-runner@10.1.1` + `vitest@5.1.2`（`coverageAnalysis: 'perTest'`）指向純 Node 組態 `vitest.unit.config.ts` 可穩定運行。
   - 在基準目標 `shared/utils/isbn.ts` 上實測：55 Mutants 中擊殺 52 個、0 Timeout、0 Error，**Mutation Score `94.55%`**（耗時約 2 秒）。

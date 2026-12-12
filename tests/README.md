@@ -24,21 +24,20 @@ tests/
 
 ## 需求 ID 與測試案例 ID 追溯慣例（AGENTS.md §3）
 
-每個正式測試檔須在檔頭註解與 `describe` / `it` 標題保留 **SRS Requirement ID** 與 **STS Test Case ID** 的對應關係，例如：
+正式案例編號沿用 [STS §4.1](../docs/sts/README.md#execution) 的 `UT-*`、`INT-*`、`UI-*`、`E2E-*`。檔頭註解須逐案列出 `[SRS-ID][Case-ID]`。每個 `describe` 與 `it` 標題均以相同格式開頭，多項需求依序放在案例 ID 前。以下以 [UT-ORD-02](../docs/sts/modules/order/STS_order.md#ut-ord-02) 的其中一組輸入示範標記。
 
 ```ts
-/**
- * Requirement IDs: FR-012, BR-002
- * Test Case IDs: STS-ORD-01, STS-ORD-02
- */
-describe('[FR-012][BR-002][STS-ORD-01] OrderStateMachine', () => {
-  it('rejects transition from CANCELLED to SHIPPING', () => {
-    // ...
+/** [NFR-002][UT-ORD-02] 拒絕流程外的訂單轉移 */
+describe('[NFR-002][UT-ORD-02] OrderStateMachine', () => {
+  it('[NFR-002][UT-ORD-02] 已取消的訂單不可出貨', () => {
+    // 核對 canTransition 與 assertTransition 的拒絕結果
   })
 })
 ```
 
-> 註：在 Issue #35 STS 定稿前，初始化驗證範例暫以 `INIT-UT-*` / `INIT-INT-*` 標記；各業務模組正式實作時須使用核准後的 `STS-*` 編號並先由人類確認測試基線 Commit。
+初始化驗證保留 `INIT-UT-*` 與 `INIT-INT-*`，不計入正式案例。業務模組使用核准的案例 ID，經人類確認測試與預期失敗結果後，先提交測試基線再實作。
+
+`tests/integration/<module>/` 內的 INT、UI 與 E2E 測試均由 `nuxt` 環境搭配 `happy-dom` 載入。跨角色流程用 `@nuxt/test-utils` 隔離 Session 與 Cookie，檢查路由、頁面狀態及資料庫結果。手機與電腦實機驗收另行記錄。
 
 ## 常用測試指令
 
@@ -68,17 +67,19 @@ pnpm test:mutation:ai
 
 ## 比較同一核心模組的 Coverage 與 Mutation Score（AGENTS.md §5）
 
-比較人工測試與 AI 測試時，須使用**相同的程式版本與測量條件**。`test:coverage:human/ai` 與 `test:mutation:human/ai` 透過 `TEST_AUTHOR=human|ai` 環境變數嚴格隔離測試集並分流輸出目錄，不會互相覆寫：
+依 [STS §4.4](../docs/sts/README.md#comparison)，人工及 AI 兩組各自完成 `UT-ORD-01`～`UT-ORD-05`，固定相同程式提交、工具版本、測量條件與目標檔案。以下指令在 Order 實作與兩組測試齊備後執行。各腳本以 `TEST_AUTHOR` 區分來源。
 
 ```bash
-# 1. 比較單一模組 Coverage（分別輸出至 coverage/human/ 與 coverage/ai/）
-pnpm test:coverage:human tests/unit/shared-infra/isbn.human.spec.ts
-pnpm test:coverage:ai tests/unit/shared-infra/isbn.ai.spec.ts
+# Coverage 分別輸出至 coverage/human/ 與 coverage/ai/
+pnpm test:coverage:human tests/unit/order/order.state-machine.human.spec.ts tests/unit/order/order.policy.human.spec.ts
+pnpm test:coverage:ai tests/unit/order/order.state-machine.ai.spec.ts tests/unit/order/order.policy.ai.spec.ts
 
-# 2. 比較單一模組 Mutation Score（分別輸出至 reports/mutation/human/ 與 reports/mutation/ai/）
-pnpm test:mutation:human --mutate shared/utils/isbn.ts
-pnpm test:mutation:ai --mutate shared/utils/isbn.ts
+# Mutation 報告分別輸出至 reports/mutation/human/ 與 reports/mutation/ai/
+pnpm test:mutation:human --mutate "server/modules/order/order.state-machine.ts,server/modules/order/order.policy.ts"
+pnpm test:mutation:ai --mutate "server/modules/order/order.state-machine.ts,server/modules/order/order.policy.ts"
 ```
+
+從各組 `coverage-summary.json` 只取上述兩份來源檔的數據。合計時先加總各項已覆蓋數與總數再相除。Stryker 的 `--mutate` 指定變異檔案，Vitest 仍會載入該來源的單元測試。須核對五案實際執行、兩組變異集合一致，並確認其他測試未影響比較。下節 ISBN 成績僅供初始化工具相容性核對。
 
 ## StrykerJS 與 Vitest 相容性說明（Issue #36 實測紀錄）
 
