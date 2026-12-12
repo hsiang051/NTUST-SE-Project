@@ -45,6 +45,25 @@ describe('[NFR-002][UT-ORD-02] OrderStateMachine', () => {
 
 單獨執行可用 `pnpm test:integration tests/integration/account/account-schema.ai.spec.ts`。這批測試只套用 `0000`，驗證 `INT-ACC-04`、`INT-ACC-05`、`INT-INF-04` 的資料庫部分。完整流程仍需後續遷移和 API 測試。
 
+## After-sales 真實整合測試
+
+`review-immutable.ai.spec.ts` 與 `dispute-race.ai.spec.ts` 各自啟動獨立的 PostgreSQL 容器，按編號套用版本控制中的正式 migration。前者需要 `0000`～`0009`，後者需要 `0000`～`0011` 才能呼叫正式逾期函式。缺少任一檔案時，對應案例會標示為 skipped。
+
+`review-average.ai.spec.ts` 與 `dispute-evidence.ai.spec.ts` 需要可重設的本機 Supabase 與使用同一資料庫的 Nuxt 伺服器，以及正式的 Account、Browse、Order 與 After-sales API。透過本機測試環境提供以下設定。
+
+| 環境變數 | 用途 |
+| --- | --- |
+| `NTUST_AFS_APP_URL` | 隔離 Nuxt 伺服器的 loopback HTTP URL |
+| `NTUST_AFS_SUPABASE_URL` | 隔離 Supabase 的 loopback HTTP URL |
+| `NTUST_AFS_SUPABASE_KEY` | 該隔離環境的公開 Supabase 金鑰 |
+| `NTUST_AFS_SUPABASE_SECRET_KEY` | 該隔離環境的伺服器 Supabase 金鑰 |
+
+```bash
+NTUST_AFS_LIVE=1 pnpm test:integration tests/integration/after-sales
+```
+
+測試會建立合成帳號、書目、訂單、評價與私有圖片。請在一輪測試後重建隔離環境，以清除含有不可刪除評價的測資。
+
 ## 常用測試指令
 
 ```bash
