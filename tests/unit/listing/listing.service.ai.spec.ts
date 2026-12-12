@@ -514,6 +514,39 @@ describe('[FR-005][FR-008][BR-013][UT-LST-09] 重新上架須再次驗庫與查�
     expectNoRepositoryWrites()
   })
 
+  it('[FR-005][FR-008][BR-013][UT-LST-09] 重新上架省略 inStockConfirmed（缺省或 undefined）時回報 400 VALIDATION_ERROR 並零寫入', async () => {
+    const { service, repository, imageUploadService, expectNoRepositoryWrites } = setupService()
+    const actor = makeVerifiedActor()
+
+    repository.findOwnedListing.mockResolvedValue(makeListingRecord({ status: 'INACTIVE' }))
+
+    const omittedStockInput: Omit<RelistListingInput, 'inStockConfirmed'> = {
+      conditionDescription: '確認仍在庫，封面折痕',
+      price: 250,
+      photoPaths: [PHOTO_PATH_1],
+      photoDeclaration: true,
+    }
+
+    await expect(
+      service.relistListing(
+        actor,
+        LISTING_ID,
+        omittedStockInput as unknown as RelistListingInput,
+      ),
+    ).rejects.toMatchObject({ statusCode: 400, code: ERROR_CODES.VALIDATION_ERROR })
+
+    await expect(
+      service.relistListing(
+        actor,
+        LISTING_ID,
+        makeRelistInput({ inStockConfirmed: undefined as unknown as true }),
+      ),
+    ).rejects.toMatchObject({ statusCode: 400, code: ERROR_CODES.VALIDATION_ERROR })
+
+    expect(imageUploadService.verifyOwnedImages).not.toHaveBeenCalled()
+    expectNoRepositoryWrites()
+  })
+
   it('[FR-005][FR-008][BR-013][UT-LST-09] 確認在庫後以新書況或重送原書況皆重新查圖並以原刊登 ID 轉回 ACTIVE', async () => {
     const { service, repository, imageUploadService } = setupService()
     const actor = makeVerifiedActor()
