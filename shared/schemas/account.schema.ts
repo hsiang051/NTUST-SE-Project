@@ -37,3 +37,8 @@ export const VerifyEmailSchema = z.object({
 export const UpdateProfileSchema = z.strictObject({
   nickname: NicknameSchema,
 })
+
+export const ChangePasswordSchema = z.strictObject({
+  currentPassword: z.string().min(1, '請輸入目前密碼'),
+  newPassword: PasswordSchema,
+})

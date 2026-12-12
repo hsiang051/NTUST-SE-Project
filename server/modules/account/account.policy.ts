@@ -6,7 +6,7 @@ import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
 } from '#shared/constants/account'
-import { ERROR_CODES } from '#shared/constants/error-codes'
+import { AppError } from '#shared/constants/error-codes'
 
 type Profile = Omit<UserProfileDto, 'listingCount'>
 
@@ -28,7 +28,7 @@ export const AccountPolicy = {
     const nickname = rawNickname.trim()
     if (!nickname || Array.from(nickname).length > NICKNAME_MAX_LENGTH) {
       const message = nickname ? `暱稱不可超過 ${NICKNAME_MAX_LENGTH} 字` : '暱稱不可為空'
-      throw Object.assign(new Error(message), { code: ERROR_CODES.VALIDATION_ERROR })
+      throw new AppError('VALIDATION_ERROR', message)
     }
     return nickname
   },
