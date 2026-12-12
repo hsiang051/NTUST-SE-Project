@@ -611,9 +611,11 @@ export interface DeadlineClock {
 | `NUXT_PUBLIC_SUPABASE_URL` | `runtimeConfig.public` | 是 | Supabase 專案 URL（`@nuxtjs/supabase` 初始化） |
 | `NUXT_PUBLIC_SUPABASE_KEY` | `runtimeConfig.public` | 是 | Supabase Publishable / Anon Key（僅搭配 RLS 使用） |
 | `NUXT_PUBLIC_APP_BASE_URL` | `runtimeConfig.public` | 是 | 前端網站基底網址（組合註冊驗證連結） |
-| `SUPABASE_SERVICE_ROLE_KEY` | Server-only `runtimeConfig` | **否** | `getServiceRoleClient()` 專用密鑰，絕不納入前端 Bundle |
-| `EMAIL_PROVIDER` / `RESEND_API_KEY` / `SMTP_URL` | Server-only `runtimeConfig` | **否** | `EmailGateway` 寄信憑證（`FR-003`） |
-| `GOOGLE_BOOKS_API_KEY` | Server-only `runtimeConfig` | **否** | `GoogleBooksAdapter` 伺服器端查詢配額金鑰（`FR-006`） |
+| `NUXT_SUPABASE_SECRET_KEY` | Server-only `runtimeConfig`（`supabase.secretKey`） | **否** | `getServiceRoleClient()` 專用密鑰，絕不納入前端 Bundle |
+| `NUXT_EMAIL_PROVIDER` / `NUXT_RESEND_API_KEY` / `NUXT_EMAIL_FROM` / `NUXT_SMTP_URL` | Server-only `runtimeConfig` | **否** | `EmailGateway` 寄信憑證與寄件者設定（`FR-003`） |
+| `NUXT_GOOGLE_BOOKS_API_KEY` | Server-only `runtimeConfig` | **否** | `GoogleBooksAdapter` 伺服器端查詢配額金鑰（`FR-006`） |
+
+> **實作修訂註記（Issue #36 / PR #44）**：原 `v1.1` 草案列出未加前綴之 `SUPABASE_SERVICE_ROLE_KEY`、`EMAIL_PROVIDER`、`RESEND_API_KEY`、`SMTP_URL`、`GOOGLE_BOOKS_API_KEY`。為支援 CI 建置 Docker Image 並於部署階段動態注入環境變數，`nuxt.config.ts` 之 `runtimeConfig` 僅保留預設值，統一改採 Nuxt 原生 `NUXT_` / `NUXT_PUBLIC_` 前綴於 Runtime 覆寫，避免 Build Time 寫死設定，同時維持原有伺服器端密鑰隔離原則。
 
 ### 5.2 雙 Supabase Client 最小權限守則（對齊架構 `v0.1.1`）
 

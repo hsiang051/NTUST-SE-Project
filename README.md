@@ -76,7 +76,7 @@ cp .env.example .env
 pnpm db:start
 pnpm db:status
 # 將 pnpm db:status 顯示的 API URL、Publishable/Anon Key、Secret/Service Role Key
-# 對應填入 .env 的 NUXT_PUBLIC_SUPABASE_URL、NUXT_PUBLIC_SUPABASE_KEY、SUPABASE_SERVICE_ROLE_KEY
+# 對應填入 .env 的 NUXT_PUBLIC_SUPABASE_URL、NUXT_PUBLIC_SUPABASE_KEY、NUXT_SUPABASE_SECRET_KEY
 
 # 4. 啟動 Nuxt 4 開發伺服器（預設 http://localhost:3000）
 pnpm dev

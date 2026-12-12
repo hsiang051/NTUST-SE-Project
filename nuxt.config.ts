@@ -13,22 +13,27 @@ export default defineNuxtConfig({
 
   css: ['~/assets/css/main.css'],
 
-  // @nuxtjs/supabase v2 natively reads NUXT_PUBLIC_SUPABASE_URL, NUXT_PUBLIC_SUPABASE_KEY,
-  // and SUPABASE_SERVICE_ROLE_KEY (aligned with SDS_shared_infra.md §5.1).
+  // Keep empty string defaults so Nitro preserves these runtimeConfig keys in Docker builds
+  // without build-time env vars; override at runtime via NUXT_PUBLIC_SUPABASE_URL,
+  // NUXT_PUBLIC_SUPABASE_KEY, and NUXT_SUPABASE_SECRET_KEY (aligned with SDS_shared_infra.md §5.1).
   // Disable global auth redirect so guests can browse public pages (FR-009, FR-010).
   supabase: {
     redirect: false,
     types: false,
+    url: '',
+    key: '',
+    secretKey: '',
   },
 
+  // Defaults only; override at runtime via NUXT_* / NUXT_PUBLIC_* env vars (Docker-safe).
   runtimeConfig: {
-    emailProvider: process.env.EMAIL_PROVIDER || 'resend',
-    resendApiKey: process.env.RESEND_API_KEY || '',
-    smtpUrl: process.env.SMTP_URL || '',
-    emailFrom: process.env.EMAIL_FROM || '',
-    googleBooksApiKey: process.env.GOOGLE_BOOKS_API_KEY || '',
+    emailProvider: 'resend',
+    resendApiKey: '',
+    smtpUrl: '',
+    emailFrom: '',
+    googleBooksApiKey: '',
     public: {
-      appBaseUrl: process.env.NUXT_PUBLIC_APP_BASE_URL || 'http://localhost:3000',
+      appBaseUrl: 'http://localhost:3000',
     },
   },
 
