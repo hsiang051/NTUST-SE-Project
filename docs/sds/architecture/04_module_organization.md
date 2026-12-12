@@ -159,6 +159,8 @@ flowchart LR
 | **`*.repository.ts`** | 定義 `*Repository` 介面與對應之 Supabase PostgreSQL / RPC 實作 | `shared-infra` DB Client、`shared/types`、查詢值轉換所需的 `shared/utils` 純函式 | 商業規則判斷、其他模組 Service |
 | **`*.adapter.ts`** | （按需）封裝外部第三方服務（Google Books / Open Library、Resend / Nodemailer、`sharp`） | 對應外部 SDK、`shared/types` | 業務模組 Service |
 
+> **寬鬆 Hexagonal 實作註記（[ADR-0001](../../decisions/0001-pragmatic-hexagonal-vsa.md)）**：上述四分結構與依賴方向為各模組實作基準；其中介面隔離採按需放寬（Rule of Two）——僅在多實作或單元測試須抽換 Fake 的邊界強制抽出介面，單一實作之內部元件／Adapter 不強制建立額外 `IFoo` 空殼介面，但純領域規則（`*.policy.ts`、`*.state-machine.ts`、`shared/utils/*`）不得依賴框架或外部 SDK 之規範仍嚴格遵守。
+
 ### 嚴格依賴規則矩陣（防止循環依賴與耦合腐化）
 
 1. **`app/` 禁止 `import` 任何 `server/` 檔案**：前端僅透過 HTTP 呼叫 `/api/*`，可共用 `shared/` 內的純型別、常數、Zod Schema 與純函式。

@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Lint, Typecheck, Test & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test with coverage and JUnit report
+        run: pnpm test --coverage --reporter=default --reporter=junit --outputFile.junit=reports/junit/vitest.xml
+
+      - name: Production build
+        run: pnpm build
+
+      - name: Upload test and coverage artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-test-and-coverage-reports
+          path: |
+            coverage/
+            reports/junit/
+          retention-days: 14
+          if-no-files-found: warn
