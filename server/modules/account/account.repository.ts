@@ -1,4 +1,10 @@
+import type { H3Event } from 'h3'
 import type { UserProfileDto } from '#shared/types/account'
+
+export interface AccountRow extends Omit<UserProfileDto, 'listingCount'> {
+  isActive: boolean
+  deletedAt: string | null
+}
 
 export interface VerificationMailTarget {
   toEmail: string
@@ -15,6 +21,9 @@ export interface AccountRepository {
     tokenHash: string
     expiresAtIso: string
   }): Promise<Omit<UserProfileDto, 'listingCount'>>
+
+  /** Read the requested profile under the request's user session. */
+  findById(event: H3Event, userId: string): Promise<AccountRow | null>
 
   /** Invalid, expired and previously consumed tokens all reject with CONFLICT. */
   consumeVerificationTokenRpc(tokenHash: string): Promise<string>

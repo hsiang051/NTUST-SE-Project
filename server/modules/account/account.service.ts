@@ -1,16 +1,22 @@
+import type { H3Event } from 'h3'
 import type { UserProfileDto } from '#shared/types/account'
 import type { z } from 'zod'
 import type { AccountRepository, VerificationMailTarget } from './account.repository'
+import type { ListingService } from '../listing/listing.service'
 import type { AuthAdminAdapter } from './auth-admin.adapter'
 import { createHash, randomBytes } from 'node:crypto'
 import { ERROR_CODES } from '#shared/constants/error-codes'
 import { RegisterSchema, VerifyEmailSchema } from '#shared/schemas/account.schema'
 import { AccountPolicy } from './account.policy'
 
+type LoginInput = { email: string, password: string }
+type RegistrationAuth = Pick<AuthAdminAdapter, 'createAuthUser' | 'deleteAuthUser'>
+type SessionRepository = Pick<AccountRepository, 'createUserWithToken' | 'findById'>
+
 type RegisterInput = z.input<typeof RegisterSchema>
 
 export interface RegistrationDependencies {
-  auth: AuthAdminAdapter
+  auth: RegistrationAuth
   repo: Pick<AccountRepository, 'createUserWithToken'>
   appBaseUrl: string
   // Account only needs this subset of the Shared Infra SDS §4.2 contracts.
@@ -66,11 +72,26 @@ function registrationError(error?: unknown) {
   return Object.assign(new Error('註冊失敗，請稍後再試'), { code: ERROR_CODES.INTERNAL_ERROR, httpStatus: 500 })
 }
 
-// Registration alone needs only createUserWithToken. Verification requires the full repository.
-export class AccountService<Repo extends RegistrationDependencies['repo'] = AccountRepository> {
-  constructor(private readonly deps: RegistrationDependencies & { repo: Repo }) {}
+// Require the corresponding repository and Auth methods only on the flows that use them.
+export class AccountService<
+  Repo extends RegistrationDependencies['repo'] = AccountRepository,
+  Auth extends RegistrationAuth = RegistrationAuth,
+> {
+  constructor(private readonly deps: RegistrationDependencies & {
+    repo: Repo
+    auth: Auth
+    listingService?: Pick<ListingService, 'countListingsBySeller'>
+  }) {}
 
-  async verifyEmail(this: AccountService, rawToken: string): Promise<{ verified: true }> {
+  async login(this: AccountService<SessionRepository, AuthAdminAdapter>, _event: H3Event, _input: LoginInput): Promise<UserProfileDto> {
+    throw new Error('AccountService.login pending implementation')
+  }
+
+  async logout(this: AccountService<RegistrationDependencies['repo'], AuthAdminAdapter>, _event: H3Event): Promise<void> {
+    throw new Error('AccountService.logout pending implementation')
+  }
+
+  async verifyEmail(this: AccountService<Pick<AccountRepository, 'createUserWithToken' | 'consumeVerificationTokenRpc'>>, rawToken: string): Promise<{ verified: true }> {
     const result = VerifyEmailSchema.safeParse({ token: rawToken })
     if (!result.success) {
       throw validationError(result.error.issues[0]!.message)
@@ -85,7 +106,7 @@ export class AccountService<Repo extends RegistrationDependencies['repo'] = Acco
     }
   }
 
-  async resendVerification(this: AccountService, actor: { userId: string }): Promise<{ sent: true }> {
+  async resendVerification(this: AccountService<Pick<AccountRepository, 'createUserWithToken' | 'rotateVerificationTokenRpc'>>, actor: { userId: string }): Promise<{ sent: true }> {
     const { repo, emailGateway, appBaseUrl } = this.deps
     let target: VerificationMailTarget
     let verificationUrl: string
