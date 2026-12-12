@@ -1,0 +1,1 @@
+-- RED baseline: Auth email protection trigger is not installed yet.
