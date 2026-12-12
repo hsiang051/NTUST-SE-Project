@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { BookCardDto, BrowseSearchDto, BrowseSearchQuery } from '#shared/types/browse'
+import type { BookCardDto, BookDetailDto, BrowseSearchDto, BrowseSearchQuery } from '#shared/types/browse'
 import { AppError } from '#shared/constants/error-codes'
 import { compactIsbn, normalizeIsbn } from '#shared/utils/isbn'
 
@@ -46,7 +46,12 @@ function keywordFilter(keyword: string): string {
   return conditions.join(',')
 }
 
-export class SupabaseBrowseRepository {
+export interface BrowseRepository {
+  searchBooks(query: BrowseSearchQuery): Promise<BrowseSearchDto>
+  findBookDetail(bookId: string): Promise<BookDetailDto | null>
+}
+
+export class SupabaseBrowseRepository implements BrowseRepository {
   constructor(private readonly client: SupabaseClient) {}
 
   async searchBooks({ q, category, minPrice, maxPrice, page }: BrowseSearchQuery): Promise<BrowseSearchDto> {
@@ -71,5 +76,9 @@ export class SupabaseBrowseRepository {
       page,
       hasNext: data.length > PAGE_SIZE,
     }
+  }
+
+  async findBookDetail(_bookId: string): Promise<BookDetailDto | null> {
+    throw new Error('Browse detail is pending implementation')
   }
 }
