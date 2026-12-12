@@ -55,3 +55,33 @@ export interface AfterSalesRepository {
   findDisputeForAuthCheck(actorId: string, disputeId: string): Promise<EvidenceAccessContext>
   hasOpenDisputesForUser(userId: string): Promise<boolean>
 }
+
+export interface PublicReviewRow {
+  id: string
+  reviewer_nickname: string
+  rating: number
+  comment: string | null
+  created_at: string
+}
+
+export interface ReviewViewRow extends PublicReviewRow {
+  order_id: string
+  reviewer_id: string
+  reviewee_id: string
+}
+
+export interface ReviewRepository {
+  submitReviewAtomic(params: {
+    orderId: string
+    reviewerId: string
+    rating: number
+    receivedAt: Date
+    comment?: string
+  }): Promise<{ review: ReviewViewRow, averageRating: number }>
+  findReviewsByOrderId(event: H3Event, orderId: string): Promise<ReviewViewRow[]>
+  findReviewsByReviewee(event: H3Event, userId: string, query: PageQuery): Promise<{
+    items: PublicReviewRow[]
+    averageRating: number | null
+    total: number
+  }>
+}

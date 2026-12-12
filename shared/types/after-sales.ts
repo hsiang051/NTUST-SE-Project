@@ -20,3 +20,22 @@ export interface DisputeDetailDto {
   createdAt: string
   updatedAt: string
 }
+
+export interface ReviewDto {
+  id: string
+  orderId: string
+  reviewerId: string
+  revieweeId: string
+  reviewerNickname: string
+  rating: number
+  comment: string | null
+  createdAt: string
+}
+
+export type PublicReviewDto = Pick<ReviewDto, 'id' | 'reviewerNickname' | 'rating' | 'comment' | 'createdAt'>
+
+export interface PublicReviewListDto {
+  items: PublicReviewDto[]
+  averageRating: number | null
+  total: number
+}

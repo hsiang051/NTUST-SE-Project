@@ -2,9 +2,12 @@
  * [FR-017][BR-007][UT-AFS-03] Buyer dispute reason, description and evidence limits.
  * [FR-018][BR-007][UT-AFS-03] Seller response and optional evidence limits.
  * [FR-017][NFR-005][UT-AFS-04] Dispute bodies cannot supply the actor identity.
+ * [FR-019][NFR-005][UT-AFS-13] Review rating, comment and fields protected from client input.
+ * [FR-019][UT-AFS-14] Review queries require exactly one target and bounded pagination.
  */
 import { describe, expect, it } from 'vitest'
-import { CreateDisputeSchema, SellerDisputeResponseSchema } from '#shared/schemas/after-sales.schema'
+import { toHttpError } from '#server/utils/http-error'
+import { CreateDisputeSchema, CreateReviewSchema, ListReviewsQuerySchema, SellerDisputeResponseSchema } from '#shared/schemas/after-sales.schema'
 
 const orderId = '10000000-0000-4000-8000-000000000001'
 const buyerId = '10000000-0000-4000-8000-000000000002'
@@ -77,5 +80,61 @@ describe('[FR-018][BR-007][UT-AFS-03] seller dispute response schema', () => {
 describe('[FR-017][NFR-005][UT-AFS-04] protected dispute fields', () => {
   it('[FR-017][NFR-005][UT-AFS-04] rejects a client-supplied actorId', () => {
     expect(CreateDisputeSchema.safeParse({ ...dispute, actorId: sellerId }).success).toBe(false)
+  })
+})
+
+describe('[FR-019][NFR-005][UT-AFS-13] review submission schema', () => {
+  it.each([1, 5])('[FR-019][UT-AFS-13] accepts %i stars without a comment', (rating) => {
+    expect(CreateReviewSchema.parse({ orderId, rating })).toEqual({ orderId, rating })
+  })
+
+  it.each([0, 6, 4.5])('[FR-019][UT-AFS-13] maps invalid rating %s to HTTP 400', (rating) => {
+    const result = CreateReviewSchema.safeParse({ orderId, rating })
+    expect(result.success).toBe(false)
+    expect(toHttpError(result.error, 'review-schema-test').statusCode).toBe(400)
+  })
+
+  it('[FR-019][UT-AFS-13] gives a choice prompt when rating is missing', () => {
+    const result = CreateReviewSchema.safeParse({ orderId })
+    expect(result.success).toBe(false)
+    expect(result.error?.issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: ['rating'], message: '請選擇 1～5 顆星等' }),
+    ]))
+    expect(toHttpError(result.error, 'review-schema-test').statusCode).toBe(400)
+  })
+
+  it('[FR-019][UT-AFS-13] accepts a trimmed comment of 500 characters', () => {
+    const comment = '好'.repeat(500)
+    expect(CreateReviewSchema.parse({ orderId, rating: 4, comment: ` ${comment} ` }))
+      .toEqual({ orderId, rating: 4, comment })
+  })
+
+  it('[FR-019][UT-AFS-13] rejects a comment of 501 characters', () => {
+    expect(CreateReviewSchema.safeParse({ orderId, rating: 4, comment: '好'.repeat(501) }).success).toBe(false)
+  })
+
+  it.each(['reviewerId', 'revieweeId'])('[FR-019][NFR-005][UT-AFS-13] rejects a client-supplied %s', (field) => {
+    expect(CreateReviewSchema.safeParse({ orderId, rating: 4, [field]: sellerId }).success).toBe(false)
+  })
+})
+
+describe('[FR-019][UT-AFS-14] review listing query schema', () => {
+  it('[FR-019][UT-AFS-14] defaults the pagination of a user query', () => {
+    expect(ListReviewsQuerySchema.parse({ userId: buyerId })).toEqual({ userId: buyerId, page: 1, pageSize: 20 })
+  })
+
+  it('[FR-019][UT-AFS-14] accepts an order-only query and coerces pagination', () => {
+    expect(ListReviewsQuerySchema.parse({ orderId, page: '2', pageSize: '50' }))
+      .toEqual({ orderId, page: 2, pageSize: 50 })
+  })
+
+  it.each([
+    ['no target', {}],
+    ['two targets', { userId: buyerId, orderId }],
+    ['page zero', { userId: buyerId, page: '0' }],
+    ['a fractional page', { userId: buyerId, page: '1.5' }],
+    ['page size greater than 50', { userId: buyerId, pageSize: '51' }],
+  ])('[FR-019][UT-AFS-14] rejects %s', (_label, query) => {
+    expect(ListReviewsQuerySchema.safeParse(query).success).toBe(false)
   })
 })

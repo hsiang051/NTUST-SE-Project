@@ -31,3 +31,24 @@ export const AdjudicateDisputeSchema = z.object({
     error: '裁決結果僅限「買家有理」或「賣家有理」',
   }),
 }).strict()
+
+interface CreateReviewInput {
+  orderId: string
+  rating: number
+  comment?: string
+}
+
+interface ListReviewsQuery {
+  userId?: string
+  orderId?: string
+  page: number
+  pageSize: number
+}
+
+export const CreateReviewSchema = z.unknown().transform<CreateReviewInput>(() => {
+  throw new Error('CreateReviewSchema is not implemented')
+})
+
+export const ListReviewsQuerySchema = z.unknown().transform<ListReviewsQuery>(() => {
+  throw new Error('ListReviewsQuerySchema is not implemented')
+})
