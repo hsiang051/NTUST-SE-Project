@@ -25,9 +25,9 @@ Accepted
      - `app/` 禁止 `import` 任何 `server/` 程式碼；`server/api/` 保持輕量（參數驗證、權限守衛、呼叫 Service、轉換錯誤）。
    - **何時需要顯式 Interface（Port）**：
      1. **存在多個實作（Multiple Implementations）**：例如 `EmailGateway`（`Resend` 與 `Nodemailer` 雙實作）、`ExternalBookClient`（`Google Books`、`Open Library` 與 `Fallback` 組合器）。
-     2. **跨外部 I/O 邊界且單元測試需抽換 Fake / Stub**：例如各模組 `*Repository`、`StorageGateway`、`DeadlineClock`（Production + Test Fake 實質上即屬多實作；亦可依模組複雜度選擇精簡介面或 TypeScript 結構型別／函式注入）。
+     2. **跨外部 I/O 或非決定性邊界（時間、亂數）且單元測試需抽換 Fake / Stub**：例如各模組 `*Repository`、`StorageGateway`、`AuditLogService`（對齊 DR-09 fail-closed 稽核失敗測試）、`DeadlineClock`（Production + Test Fake 實質上即屬多實作；亦可依模組複雜度選擇精簡介面或 TypeScript 結構型別／函式注入）。
    - **何時放寬（不強制介面隔離）**：
-     1. **目前僅有單一實作且無抽換需求**：例如單一影像解碼實作（`SharpImageValidator`）、單一 Supabase Client 取得工具、單一稽核寫入函式或模組內部 Helper，可直接依賴具體實作或純函式，不強制多包一層只有單一實作的 `IFoo` + `FooImpl`。
+     1. **目前僅有單一實作且無抽換需求**：例如單一影像解碼實作（`SharpImageValidator`）、單一 Supabase Client 取得工具或模組內部 Helper，可直接依賴具體實作或純函式，不強制多包一層只有單一實作的 `IFoo` + `FooImpl`。
      2. 未來一旦出現第二個實作或新的替換需求時，再善用 TypeScript 結構型別（Structural Typing）增量抽取出介面重構。
 
 ## Alternatives Considered

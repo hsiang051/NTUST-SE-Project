@@ -17,9 +17,11 @@ pnpm db:migration:new <migration_name>
 # 重設本地資料庫並依序套用全部 Migrations + seed.sql
 pnpm db:reset
 
-# 依目前本地資料庫 Schema 重新產生 TypeScript 型別（建立資料表後使用）
+# 依目前本地資料庫 Schema 原子產生 TypeScript 型別（建立資料表後使用）
 pnpm db:types
 ```
+
+> **型別啟用提醒**：在尚未建立任何業務資料表前，[nuxt.config.ts](../../nuxt.config.ts) 暫時將 `supabase.types` 設為 `false`。待第一筆建表 Migration 完成並執行 `pnpm db:types` 產生 `shared/types/database.types.ts` 後，請將 `nuxt.config.ts` 的 `supabase.types` 更新為 `'~~/shared/types/database.types.ts'`（或於 Client 顯式傳入 `<Database>` 泛型）以啟用完整資料庫型別檢查。
 
 ## Migration 相依順序（對齊 SDS §4.6）
 

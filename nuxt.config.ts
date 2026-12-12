@@ -19,10 +19,26 @@ export default defineNuxtConfig({
   // Disable global auth redirect so guests can browse public pages (FR-009, FR-010).
   supabase: {
     redirect: false,
+    // Keep false while no tables exist; switch to '~~/shared/types/database.types.ts'
+    // after the first migration generates shared/types/database.types.ts via `pnpm db:types`.
     types: false,
     url: '',
     key: '',
     secretKey: '',
+    // Safe HTTPS default for production builds; overridable at runtime via
+    // NUXT_PUBLIC_SUPABASE_COOKIE_OPTIONS_SECURE="false" for local HTTP previews.
+    cookieOptions: {
+      secure: true,
+    },
+  },
+
+  $development: {
+    supabase: {
+      // Allow plain HTTP local development (http://localhost:3000 & http://127.0.0.1:3000)
+      cookieOptions: {
+        secure: false,
+      },
+    },
   },
 
   // Defaults only; override at runtime via NUXT_* / NUXT_PUBLIC_* env vars (Docker-safe).

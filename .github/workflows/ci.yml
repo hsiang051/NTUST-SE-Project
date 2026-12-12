@@ -19,11 +19,6 @@ jobs:
     name: Lint, Typecheck, Test & Build
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      # Non-secret placeholders for offline Nuxt prepare / test / build in CI
-      NUXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
-      NUXT_PUBLIC_SUPABASE_KEY: ci-placeholder-anon-key
-      NUXT_PUBLIC_APP_BASE_URL: http://localhost:3000
 
     steps:
       - name: Checkout repository

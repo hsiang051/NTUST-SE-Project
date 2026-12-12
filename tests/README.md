@@ -17,7 +17,7 @@ tests/
 
 ## 人工測試與 AI 測試檔名區分（AGENTS.md §5）
 
-在相同模組目錄下，透過檔名嚴格區分測試來源：
+在相同模組目錄下，透過檔名嚴格區分測試來源（Vitest 設定僅收錄 `*.human.spec.ts` 與 `*.ai.spec.ts`，未標記來源的純 `*.spec.ts` 不會被執行）：
 
 - **人工測試**：`<target>.human.spec.ts`（完全由人類撰寫）
 - **AI 測試**：`<target>.ai.spec.ts`（由 AI 產生；**AI 產生後經人類修改的測試仍歸類為 AI 測試**）
@@ -54,26 +54,30 @@ pnpm test:integration
 pnpm test:human
 pnpm test:ai
 
-# Coverage 報告（輸出至 coverage/）
+# Coverage 報告（涵蓋 shared/**/*.ts、server/modules/**/*.ts、server/utils/**/*.ts）
+# 註：pnpm test:coverage 僅量測 unit 專案；CI 以 pnpm test --coverage 同時涵蓋 unit + integration
 pnpm test:coverage
 pnpm test:coverage:human
 pnpm test:coverage:ai
 
-# StrykerJS Mutation Testing（輸出至 reports/mutation/）
+# StrykerJS Mutation Testing（輸出至 reports/mutation/，支援分流至 human/ 與 ai/）
 pnpm test:mutation
+pnpm test:mutation:human
+pnpm test:mutation:ai
 ```
 
 ## 比較同一核心模組的 Coverage 與 Mutation Score（AGENTS.md §5）
 
-比較人工測試與 AI 測試時，須使用**相同的程式版本與測量條件**，並透過指令指定目標模組檔案：
+比較人工測試與 AI 測試時，須使用**相同的程式版本與測量條件**。`test:coverage:human/ai` 與 `test:mutation:human/ai` 透過 `TEST_AUTHOR=human|ai` 環境變數嚴格隔離測試集並分流輸出目錄，不會互相覆寫：
 
 ```bash
-# 1. 比較 Coverage（以 shared/utils/isbn.ts 為例）
+# 1. 比較單一模組 Coverage（分別輸出至 coverage/human/ 與 coverage/ai/）
 pnpm test:coverage:human tests/unit/shared-infra/isbn.human.spec.ts
 pnpm test:coverage:ai tests/unit/shared-infra/isbn.ai.spec.ts
 
-# 2. 比較 Mutation Score（透過 --mutate 指定相同目標檔）
-pnpm test:mutation --mutate shared/utils/isbn.ts
+# 2. 比較單一模組 Mutation Score（分別輸出至 reports/mutation/human/ 與 reports/mutation/ai/）
+pnpm test:mutation:human --mutate shared/utils/isbn.ts
+pnpm test:mutation:ai --mutate shared/utils/isbn.ts
 ```
 
 ## StrykerJS 與 Vitest 相容性說明（Issue #36 實測紀錄）

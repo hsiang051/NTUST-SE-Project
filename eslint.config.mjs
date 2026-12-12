@@ -9,5 +9,6 @@ export default withNuxt({
     'coverage/**',
     'reports/**',
     '.stryker-tmp/**',
+    'shared/types/database.types.ts',
   ],
 })

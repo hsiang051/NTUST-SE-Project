@@ -16,7 +16,7 @@
 | 情境 | 原則 | 範例 |
 | :--- | :--- | :--- |
 | **存在多個實作** | **必須抽出明確 Interface（Port）** | `EmailGateway`（`Resend` / `Nodemailer`）、`ExternalBookClient`（`Google Books` / `Open Library` / `Fallback`） |
-| **跨 I/O 邊界且單元測試須抽換 Fake** | **使用精簡介面或 TS 結構型別／函式注入** | `*Repository`、`StorageGateway`、`DeadlineClock`（Production + Test Fake） |
+| **跨 I/O 或非決定性邊界（時間、亂數）且單元測試須抽換 Fake** | **使用精簡介面或 TS 結構型別／函式注入** | `*Repository`、`StorageGateway`、`AuditLogService`、`DeadlineClock`（Production + Test Fake） |
 | **僅有單一實作且無抽換需求** | **直接使用具體實作或純函式，不強制多包一層介面** | 單一影像解碼實作、單一 Client 取得工具、模組內部 Helper；待出現第二個實作時再抽介面 |
 
 ---
@@ -101,14 +101,16 @@ pnpm dev
 | `pnpm test:human` | 僅執行人工撰寫測試（`*.human.spec.ts`） |
 | `pnpm test:ai` | 僅執行 AI 產生測試（`*.ai.spec.ts`） |
 | `pnpm test:coverage` | 執行單元測試並輸出 v8 Coverage 報告至 `coverage/` |
-| `pnpm test:coverage:human` | 僅以人工測試計算 Coverage（對照比較用） |
-| `pnpm test:coverage:ai` | 僅以 AI 測試計算 Coverage（對照比較用） |
+| `pnpm test:coverage:human` | 僅以人工測試計算 Coverage（輸出至 `coverage/human/`，可加目標測試檔路徑） |
+| `pnpm test:coverage:ai` | 僅以 AI 測試計算 Coverage（輸出至 `coverage/ai/`，可加目標測試檔路徑） |
 | `pnpm test:mutation` | 執行 StrykerJS Mutation Testing（輸出至 `reports/mutation/`） |
+| `pnpm test:mutation:human` | 僅以人工單元測試執行 StrykerJS（輸出至 `reports/mutation/human/`） |
+| `pnpm test:mutation:ai` | 僅以 AI 單元測試執行 StrykerJS（輸出至 `reports/mutation/ai/`） |
 | `pnpm db:start` / `pnpm db:stop` | 啟動／停止本地 Supabase 容器群組 |
 | `pnpm db:status` | 檢視本地 Supabase URL、Studio、Mailpit 與本機金鑰 |
 | `pnpm db:migration:new <name>` | 於 `supabase/migrations/` 建立新 Migration 檔 |
 | `pnpm db:reset` | 重設本地資料庫並依序套用 Migrations + `supabase/seed.sql` |
-| `pnpm db:types` | 依本地 Schema 產生 `shared/types/database.types.ts` |
+| `pnpm db:types` | 依本地 Schema 原子產生 `shared/types/database.types.ts`（首次建表後請於 `nuxt.config.ts` 啟用 `supabase.types`） |
 
 ---
 

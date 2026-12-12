@@ -1,39 +1,35 @@
-import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 import { defineVitestProject } from '@nuxt/test-utils/config'
+import {
+  getCoverageConfig,
+  getIntegrationInclude,
+  getUnitInclude,
+  resolveTestAuthor,
+  unitAliases,
+} from './vitest.unit.config.ts'
 
-const rootDir = fileURLToPath(new URL('.', import.meta.url))
+const author = resolveTestAuthor()
 
 export default defineConfig({
   test: {
     exclude: ['validation/**', 'node_modules/**', '.nuxt/**'],
-    coverage: {
-      provider: 'v8',
-      include: ['shared/**/*.ts', 'server/modules/**/*.ts'],
-      exclude: ['**/*.d.ts', '**/database.types.ts'],
-      reporter: ['text', 'html', 'json-summary', 'lcov'],
-      reportsDirectory: 'coverage',
-    },
+    coverage: getCoverageConfig(author),
     projects: [
       {
         resolve: {
-          alias: {
-            '#shared': fileURLToPath(new URL('./shared', import.meta.url)),
-            '~': fileURLToPath(new URL('./app', import.meta.url)),
-            '~~': rootDir,
-          },
+          alias: unitAliases,
         },
         test: {
           name: 'unit',
           environment: 'node',
-          include: ['tests/unit/**/*.{human,ai}.spec.ts', 'tests/unit/**/*.spec.ts'],
+          include: getUnitInclude(author),
           exclude: ['validation/**', 'node_modules/**', '.nuxt/**'],
         },
       },
       await defineVitestProject({
         test: {
           name: 'integration',
-          include: ['tests/integration/**/*.{human,ai}.spec.ts', 'tests/integration/**/*.spec.ts'],
+          include: getIntegrationInclude(author),
           exclude: ['validation/**', 'node_modules/**', '.nuxt/**'],
           environment: 'nuxt',
           environmentOptions: {

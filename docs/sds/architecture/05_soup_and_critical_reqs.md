@@ -13,7 +13,8 @@
 | SOUP 名稱 | 目標版本範圍（#36 鎖定版本） | 官方來源／下載網址 | 授權條款 | 用途與所屬層級 | 對應 SRS 需求追溯 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`nuxt`** | `^4.7.1`（`4.7.1`） | https://nuxt.com | MIT | 核心全端 Web 框架（`app/`、`server/` Nitro、`shared/`） | `NFR-010`, `NFR-001` |
-| **`vue`** | `^3.5.46`（`3.5.47`） | https://vuejs.org | MIT | 響應式前端元件引擎（搭配 `vue-router@^5.5.3`） | `NFR-001`, `NFR-010` |
+| **`vue`** | `^3.5.46`（`3.5.47`） | https://vuejs.org | MIT | 響應式前端元件引擎（由 Nuxt 4 內建） | `NFR-001`, `NFR-010` |
+| **`vue-router`** | `^5.5.3`（`5.6.1`） | https://router.vuejs.org | MIT | Nuxt 4 前端路由引擎（直接依賴並鎖定於 `pnpm-lock.yaml`） | `NFR-001`, `NFR-010` |
 | **`typescript`** | `~5.9.3`（`5.9.3`） | https://www.typescriptlang.org | Apache-2.0 | 靜態型別語言與前後端契約檢查（鎖定 `5.9.x` 以相容 `@typescript-eslint/parser`） | `NFR-010` |
 | **`@nuxt/ui`** | `^4.13.2`（`4.13.2`） | https://ui.nuxt.com | MIT | Nuxt 官方開源 UI 元件庫（含 RWD 表格、表單、Modal、無障礙元件） | `NFR-001`, `FR-020`～`FR-023` |
 | **`tailwindcss`** | `^4.3.5`（`4.3.5`） | https://tailwindcss.com | MIT | Utility-first CSS 樣式系統（搭配 `@nuxt/ui` v4） | `NFR-001` |
@@ -28,7 +29,12 @@
 | **`@nuxt/test-utils`** | `^4.5.0`（`4.5.0`） | https://nuxt.com/docs/getting-started/testing | MIT | Nuxt 元件與 Nitro API 整合測試工具 | 品質驗證、Issue #36 |
 | **`@nuxt/eslint`** | `^1.17.0`（`1.17.0`） | https://eslint.nuxt.com | MIT | TypeScript 與 Nuxt 程式碼風格與靜態檢查 | 程式碼品質與維護性 |
 
-> **Issue #36 相容性驗證結果**：已透過 `pnpm-lock.yaml` 鎖定實際解析版本，並完成實機與建置驗證：(1) `zod@4.6.7` 與 `@nuxt/ui@4.13.2`（`UForm` Standard Schema）相容；(2) `typescript@5.9.3` 滿足 `@nuxt/eslint@1.17.0`（`@typescript-eslint/parser@8.66.0` 要求 `<6.1.0`）與 `vue-tsc@3.4.1`；(3) `vitest@5.1.2` 與 `@nuxt/test-utils@4.5.0`、`@stryker-mutator/vitest-runner@10.1.1` 相容並通過變異測試實測。前後端及 CI 統一使用相同 `pnpm-lock.yaml`。
+> **Issue #36 相容性驗證與版本修訂紀錄（依 `AGENTS.md §1` 保留原 `v1.1` 設計範圍）**：
+> - **實機相容性驗證**：已透過 `pnpm-lock.yaml` 鎖定實際解析版本：(1) `zod@4.6.7` 與 `@nuxt/ui@4.13.2`（`UForm` Standard Schema）相容；(2) `typescript@5.9.3` 滿足 `@nuxt/eslint@1.17.0`（`@typescript-eslint/parser@8.75.0` 要求 `<6.1.0`）與 `vue-tsc@3.4.1`；(3) `vitest@5.1.2` 與 `@nuxt/test-utils@4.5.0`、`@stryker-mutator/vitest-runner@10.1.1` 相容並通過變異測試實測。前後端及 CI 統一使用相同 `pnpm-lock.yaml`。
+> - **主版號修訂理由（原 `v1.1` 目標範圍 → `#36` 經人類核准之最新相容版本）**：
+>   - `pinia`（原 `^2.x`）與 `@pinia/nuxt`（原 `^3.x`）→ `^4.1.0` / `^1.0.3`：`@pinia/nuxt@1.0.3` 針對 `@nuxt/kit@^4.6.0`（對應 Nuxt 4.7）重置主版號為 `1.x` 並要求 `pinia@^4.1.0`。
+>   - `vitest`（原 `^2.x / ^3.x`）與 `@nuxt/test-utils`（原 `^3.x / ^4.x`）→ `^5.1.2` / `^4.5.0`：`@nuxt/test-utils@4.5.0` 要求 `vitest ^4.0.2 || ^5.0.0`，採用 `5.1.2` 與 `validation/design-review` 保持一致。
+>   - `sharp`（原 `^0.33.x / ^0.34.x`）、`resend`（原 `^4.x`）、`nodemailer`（原 `^6.x`）→ `^0.35.6`、`^6.43.2`、`^10.6.6`：對齊 Node 22/24/26 支援且皆維持既有介面契約（`nodemailer@10` 亦內建完整 TypeScript 型別）。
 
 #### 5.1.1 開發與驗證工具直接依賴（Issue #36 人類確認核准）
 
@@ -45,8 +51,8 @@
 
 ### 5.2 SOUP 風險控管與相依治理
 
-1. **版本鎖定**：實作階段一律透過 lockfile（`pnpm-lock.yaml` 或 `package-lock.json`）鎖定確切版本並納入 Git 版控，避免建置漂移。
-2. **依賴反轉隔離（`DD-03`）**：針對外部變動風險較高之元件（`sharp`、`resend`/`nodemailer`、外部書目 API 與 `supabase-js`），統一由 `shared-infra` 與各模組 `*.repository.ts` 封裝於 TypeScript 介面之後，替換供應商時不影響領域規則。
+1. **版本鎖定與 `pnpm` 相依修補**：實作階段統一採 `pnpm@11.0.5` 並透過 `pnpm-lock.yaml` 鎖定確切版本納入 Git 版控，避免建置漂移；另於 `pnpm-workspace.yaml` 明確記錄兩項經核實之相依組態：(a) `packageExtensions` 為 `@nuxtjs/supabase@^2.1.0` 補宣告 `h3: '^1.15.11'`（因上游未宣告 `h3` 依賴，於 `pnpm` 嚴格解析下會誤抓 `h3@2.0.8`，導致 Nitro 2.14 SSR 讀取 Cookie 時拋出 `TypeError`）；(b) `allowBuilds` 僅放行 `esbuild` 與 `vue-demi` 之必要安裝腳本。
+2. **依賴反轉隔離（`DD-03` 與 [ADR-0001](../../decisions/0001-pragmatic-hexagonal-vsa.md)）**：針對多實作（`resend`/`nodemailer`、外部書目 API）與跨 I/O／非決定性測試邊界（`supabase-js` Repository、Storage、Audit、Clock）維持介面／結構型別隔離；依 `ADR-0001` 寬鬆 Hexagonal 原則，僅有單一實作且無抽換需求之元件（如 `sharp` 影像解碼）不強制多包一層介面，待出現第二實作時再抽出抽象。
 3. **密碼雜湊合規驗證（`NFR-004`）**：Supabase Auth（GoTrue）預設採用 `golang.org/x/crypto/bcrypt` 預設 cost factor = 10（`$2a$10$` / `$2b$10$`），符合 `cost factor ≥ 10` 之要求；實作階段將抽查 `auth.users.encrypted_password` 前綴以留存驗收證據。
 
 ---

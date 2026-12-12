@@ -13,6 +13,7 @@ import IndexPage from '~/pages/index.vue'
 describe('[NFR-010][DR-03][INIT-INT-01] Nuxt 4 runtime, Nuxt UI v4 & /api/health integration', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.resetModules()
   })
 
   it('exposes expected public runtimeConfig defaults', () => {
@@ -27,6 +28,7 @@ describe('[NFR-010][DR-03][INIT-INT-01] Nuxt 4 runtime, Nuxt UI v4 & /api/health
   })
 
   it('returns ok payload from /api/health route handler', async () => {
+    vi.resetModules()
     vi.stubGlobal('defineEventHandler', <T>(handler: T) => handler)
     const { default: healthHandler } = await import('~~/server/api/health.get')
     const result = healthHandler({} as never)
