@@ -61,7 +61,7 @@
 ### 環境需求
 - **Node.js**：`^22.22.3 || ^24.15.0 || >=26.0.0`（建議使用 Node 24 LTS，與 CI 一致）
 - **pnpm**：`11.x`（專案 `packageManager` 鎖定為 `pnpm@11.0.5`，可用 `corepack enable` 或 Homebrew 安裝）
-- **Docker**：執行本地 Supabase 環境時須先啟動 Docker（如 Docker Desktop / OrbStack / Colima）
+- **Docker**：啟動本地 Supabase 或執行含 Account 資料庫整合測試的指令時，須先啟動 Docker（如 Docker Desktop / OrbStack / Colima）
 
 ### 從乾淨 Checkout 啟動開發環境
 
@@ -110,7 +110,7 @@ pnpm dev
 | `pnpm db:status` | 檢視本地 Supabase URL、Studio、Mailpit 與本機金鑰 |
 | `pnpm db:migration:new <name>` | 於 `supabase/migrations/` 建立新 Migration 檔 |
 | `pnpm db:reset` | 重設本地資料庫並依序套用 Migrations + `supabase/seed.sql` |
-| `pnpm db:types` | 依本地 Schema 原子產生 `shared/types/database.types.ts`（首次建表後請於 `nuxt.config.ts` 啟用 `supabase.types`） |
+| `pnpm db:types` | 依本地 Schema 原子產生 `shared/types/database.types.ts`，供 Nuxt Supabase Client 使用 |
 
 ---
 
