@@ -2,7 +2,7 @@
 
 [回 STS 總覽](../../README.md) · [SRS v1.0](../../../SRS.md) · [SDS-MOD-04 v1.1](../../../sds/modules/order/SDS_order.md)
 
-**二手書交易平台 MVP** · v0.1 · 2026-12-12 · 待具名審查，尚未執行
+**二手書交易平台 MVP** · v0.2 · 2026-12-12 · 正式基線待具名簽核，尚未執行
 
 ## 1. 簡介
 
@@ -46,7 +46,9 @@
 | [INT-ORD-04](#int-ord-04) | 訂單 API、列與欄位授權一致 | P0 | `order-access.{human,ai}.spec.ts` |
 | [INT-ORD-05](#int-ord-05) | 鎖等待跨越期限與已提交轉移 | P0 | `deadline-race.{human,ai}.spec.ts` |
 
-單元測試放在 `tests/unit/order/`，其餘放在 `tests/integration/order/`。以案例 ID 作為測試名稱前綴，同檔有多案時逐案執行斷言。
+單元測試放在 `tests/unit/order/`，其餘放在 `tests/integration/order/`。檔頭註解與 `describe`、`it` 標題均須標註 `[SRS-ID][Case-ID]`，同檔有多案時逐案列明。
+
+[人工與 AI 比較範圍](../../README.md#comparison) 為 UT-ORD-01～05。兩組均須涵蓋狀態機兩案及政策三案，使用相同版本的兩個完整來源檔。
 
 ## 3. 需求追溯矩陣
 

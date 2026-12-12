@@ -2,7 +2,7 @@
 
 [回 STS 總覽](../../README.md) · [SRS v1.0](../../../SRS.md) · [SDS-MOD-03 v1.1](../../../sds/modules/browse/SDS_browse.md)
 
-**二手書交易平台 MVP** · v0.1 · 2026-12-12 · 待具名審查，尚未執行
+**二手書交易平台 MVP** · v0.2 · 2026-12-12 · 正式基線待具名簽核，尚未執行
 
 ## 1. 簡介
 
@@ -36,7 +36,7 @@
 | [INT-BRW-04](#int-brw-04) | 停用與恢復對搜尋的影響 | P1 | `seller-visibility.{human,ai}.spec.ts` |
 | [UI-BRW-01](#ui-brw-01) | 手機與電腦瀏覽操作 | P1 | `browse-ui.{human,ai}.spec.ts` |
 
-單元測試放在 `tests/unit/browse/`，其餘放在 `tests/integration/browse/`。以案例 ID 作為測試名稱前綴，同檔有多案時逐案執行斷言。
+單元測試放在 `tests/unit/browse/`，其餘放在 `tests/integration/browse/`。檔頭註解與 `describe`、`it` 標題均須標註 `[SRS-ID][Case-ID]`，同檔有多案時逐案列明。
 
 ## 3. 需求追溯矩陣
 

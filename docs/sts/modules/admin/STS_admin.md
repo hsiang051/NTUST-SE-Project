@@ -2,7 +2,7 @@
 
 [回 STS 總覽](../../README.md) · [SRS v1.0](../../../SRS.md) · [SDS-MOD-06 v1.1](../../../sds/modules/admin/SDS_admin.md)
 
-**二手書交易平台 MVP** · v0.1 · 2026-12-12 · 待具名審查，尚未執行
+**二手書交易平台 MVP** · v0.2 · 2026-12-12 · 正式基線待具名簽核，尚未執行
 
 ## 1. 簡介
 
@@ -38,7 +38,7 @@
 | [INT-ADM-05](#int-adm-05) | 審閱證據、並行裁決與回滾 | P0 | `admin-adjudication.{human,ai}.spec.ts` |
 | [INT-ADM-06](#int-adm-06) | 設定異動與階段期限快照 | P0 | `admin-deadlines.{human,ai}.spec.ts` |
 
-單元測試放在 `tests/unit/admin/`，其餘放在 `tests/integration/admin/`。以案例 ID 作為測試名稱前綴，同檔有多案時逐案執行斷言。
+單元測試放在 `tests/unit/admin/`，其餘放在 `tests/integration/admin/`。檔頭註解與 `describe`、`it` 標題均須標註 `[SRS-ID][Case-ID]`，同檔有多案時逐案列明。
 
 ## 3. 需求追溯矩陣
 

@@ -3,8 +3,8 @@
  *
  * Author classification: AI-generated (`*.ai.spec.ts`, per AGENTS.md §5).
  * Requirement IDs: FR-006, FR-007, FR-009, BR-010 (SRS §6.1), DR-03, DR-10.
- * Test Case IDs: INIT-UT-01, INIT-UT-02 (pre-STS initialization smoke baseline;
- * formal STS-* IDs will be assigned in Issue #35).
+ * Test Case IDs: INIT-UT-01, INIT-UT-02 (initialization smoke tests only).
+ * Formal cases use UT-*, INT-*, UI-* or E2E-* IDs per tests/README.md.
  */
 import { describe, expect, it } from 'vitest'
 import { IsbnFormSchema, IsbnSchema } from '#shared/schemas/isbn.schema'

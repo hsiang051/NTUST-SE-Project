@@ -2,7 +2,7 @@
 
 [回 STS 總覽](../../README.md) · [SRS v1.0](../../../SRS.md) · [SDS-MOD-01 v1.1](../../../sds/modules/account/SDS_account.md)
 
-**二手書交易平台 MVP** · v0.1 · 2026-12-12 · 待具名審查，尚未執行
+**二手書交易平台 MVP** · v0.2 · 2026-12-12 · 正式基線待具名簽核，尚未執行
 
 ## 1. 簡介
 
@@ -37,12 +37,12 @@
 | [UT-ACC-15](#ut-acc-15) | 最後一位有效管理員不可刪帳 | P0 | `account.service.{human,ai}.spec.ts` |
 | [INT-ACC-01](#int-acc-01) | 重寄與舊連結競爭同一帳號鎖 | P0 | `verification-race.{human,ai}.spec.ts` |
 | [INT-ACC-02](#int-acc-02) | 刪帳與停用競爭時保留管理員 | P0 | `admin-quorum.{human,ai}.spec.ts` |
-| [INT-ACC-03](#int-acc-03) | 託管 Auth 的信箱不可變與密碼保存 | P0 | `auth-contract.{human,ai}.spec.ts` |
+| [INT-ACC-03](#int-acc-03) | Auth 信箱不可變與密碼保存 | P0 | `auth-contract.{human,ai}.spec.ts` |
 | [INT-ACC-04](#int-acc-04) | 註冊驗證與交易權限切換 | P0 | `verification-flow.{human,ai}.spec.ts` |
 | [INT-ACC-05](#int-acc-05) | 檔案權限與刪帳後歷史保留 | P0 | `profile-deletion.{human,ai}.spec.ts` |
 | [INT-ACC-06](#int-acc-06) | 刪帳跨服務失敗可重試 | P0 | `auth-cleanup.{human,ai}.spec.ts` |
 
-單元測試放在 `tests/unit/account/`，其餘放在 `tests/integration/account/`。以案例 ID 作為測試名稱前綴，同檔有多案時逐案執行斷言。
+單元測試放在 `tests/unit/account/`，其餘放在 `tests/integration/account/`。檔頭註解與 `describe`、`it` 標題均須標註 `[SRS-ID][Case-ID]`，同檔有多案時逐案列明。
 
 ## 3. 需求追溯矩陣
 
@@ -291,17 +291,19 @@
 
 <a id="int-acc-03"></a>
 
-### 4.18 INT-ACC-03　託管 Auth 的信箱不可變與密碼保存
+### 4.18 INT-ACC-03　Auth 信箱不可變與密碼保存
 
 - **測試項目**　`auth-contract` · Vitest 整合 · P0
-- **前置條件**　隔離的託管 Supabase，具檢查雜湊類型的測試權限
+- **前置條件**　隔離的本地或 CI Supabase，使用真實 GoTrue 與 PostgreSQL。`auth.users` 已套用 `trg_auth_users_immutable_email`，測試角色可在庫內檢查雜湊類型與成本
 - **測試輸入**　新註冊帳號、不同的合成信箱及合法新密碼
 
 | 步驟 | 操作 | 預期結果與通過條件 | SRS ID |
 | --- | --- | --- | --- |
 | 1 | 註冊後及改密碼後在資料庫內判讀 bcrypt 類型與成本 | 兩次皆為 bcrypt 且 cost ≥ 10，僅輸出判定結果 | FR-001、FR-004、NFR-004 |
 | 2 | 以本人 Session 對 Auth 的 PUT /auth/v1/user 請求修改信箱，再讀 Auth 與檔案 | trg_auth_users_immutable_email 拒絕，兩處保留原值 | FR-004 |
-| 3 | 重新登入並登出，再查 /api/auth/me | 舊密碼失敗，新密碼可登入，登出 204，原瀏覽器再查為 401 | FR-002、FR-004 |
+| 3 | 重新登入並登出，再查 /api/auth/me | 舊密碼失敗，新密碼可登入，登出 204，同一用戶端再查為 401 | FR-002、FR-004 |
+
+**部署核對**　常態測試不需雲端憑證。依 SDS 的託管驗證要求，部署時另在隔離的託管 Supabase 重跑以上步驟，記錄 Auth API 回應、信箱是否維持原值及成本判定。分開記錄兩種環境的結果。
 
 <a id="int-acc-04"></a>
 

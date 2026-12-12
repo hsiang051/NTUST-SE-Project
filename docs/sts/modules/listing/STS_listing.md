@@ -2,7 +2,7 @@
 
 [回 STS 總覽](../../README.md) · [SRS v1.0](../../../SRS.md) · [SDS-MOD-02 v1.1](../../../sds/modules/listing/SDS_listing.md)
 
-**二手書交易平台 MVP** · v0.1 · 2026-12-12 · 待具名審查，尚未執行
+**二手書交易平台 MVP** · v0.2 · 2026-12-12 · 正式基線待具名簽核，尚未執行
 
 ## 1. 簡介
 
@@ -35,7 +35,7 @@
 | [INT-LST-03](#int-lst-03) | 編輯或下架與下單的快照一致性 | P0 | `listing-race.{human,ai}.spec.ts` |
 | [INT-LST-04](#int-lst-04) | 三種取消後手動重上架與新交易 | P0 | `relist-order.{human,ai}.spec.ts` |
 
-單元測試放在 `tests/unit/listing/`，其餘放在 `tests/integration/listing/`。以案例 ID 作為測試名稱前綴，同檔有多案時逐案執行斷言。
+單元測試放在 `tests/unit/listing/`，其餘放在 `tests/integration/listing/`。檔頭註解與 `describe`、`it` 標題均須標註 `[SRS-ID][Case-ID]`，同檔有多案時逐案列明。
 
 ## 3. 需求追溯矩陣
 

@@ -3,7 +3,8 @@
  *
  * Author classification: AI-generated (`*.ai.spec.ts`, per AGENTS.md §5).
  * Requirement IDs: NFR-010, DR-03.
- * Test Case IDs: INIT-INT-01 (pre-STS initialization smoke baseline).
+ * Test Case IDs: INIT-INT-01 (initialization smoke test only).
+ * Formal cases use UT-*, INT-*, UI-* or E2E-* IDs per tests/README.md.
  */
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import { afterEach, describe, expect, it, vi } from 'vitest'
