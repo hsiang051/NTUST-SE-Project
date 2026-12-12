@@ -24,6 +24,11 @@ export const RegisterSchema = z.object({
   nickname: NicknameSchema,
 })
 
+export const LoginSchema = z.object({
+  email: z.string().trim().toLowerCase().pipe(z.email('Email 格式不正確')),
+  password: z.string().min(1, '請輸入密碼'),
+})
+
 export const VerifyEmailSchema = z.object({
   token: z.string().regex(/^[a-f0-9]{64}$/, '驗證連結無效'),
 })

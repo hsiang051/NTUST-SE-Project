@@ -298,7 +298,7 @@ sequenceDiagram
 1. 前端送出 `POST /api/auth/login`，經 `LoginSchema` 正規化 Email（trim + 小寫）。
 2. 呼叫 `AuthAdminAdapter.signInWithPassword(event, email, password)`（透過 `serverSupabaseClient` 寫入 SSR Session Cookie）；凡帳號不存在、已刪帳或密碼錯誤，一律拋出 `401 UNAUTHORIZED`（「Email 或密碼不正確」），不透露該 Email 是否存在。
 3. 驗證通過後讀取 `public.users`：
-   - 若 `is_active === false`（已被管理員停用或已刪除），立即呼叫 `signOut(event)` 清除 Session 並回傳 `403 ACCOUNT_SUSPENDED`。
+   - 帳號列不存在或已標記刪除時，清除 Session 並回傳步驟 2 的統一 `401 UNAUTHORIZED`，避免透露帳號歷史。尚未刪除但 `is_active === false` 時，呼叫 `signOut(event)` 清除 Session 並回傳 `403 ACCOUNT_SUSPENDED`。
    - 若 `is_email_verified === false`，**允許登入成功**（`200 OK`），回傳 `UserProfileDto`（`isEmailVerified: false`），前端可正常瀏覽並在頁首提示完成 Email 驗證。
 
 ---

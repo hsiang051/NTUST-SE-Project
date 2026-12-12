@@ -1,15 +1,16 @@
 import type { H3Event } from 'h3'
+import type { AuthContext } from '#shared/types/auth'
 import type { UserProfileDto } from '#shared/types/account'
 import type { z } from 'zod'
 import type { AccountRepository, VerificationMailTarget } from './account.repository'
 import type { ListingService } from '../listing/listing.service'
 import type { AuthAdminAdapter } from './auth-admin.adapter'
 import { createHash, randomBytes } from 'node:crypto'
-import { ERROR_CODES } from '#shared/constants/error-codes'
-import { RegisterSchema, VerifyEmailSchema } from '#shared/schemas/account.schema'
+import { AppError, ERROR_CODES } from '#shared/constants/error-codes'
+import { LoginSchema, RegisterSchema, VerifyEmailSchema } from '#shared/schemas/account.schema'
 import { AccountPolicy } from './account.policy'
 
-type LoginInput = { email: string, password: string }
+type LoginInput = z.input<typeof LoginSchema>
 type RegistrationAuth = Pick<AuthAdminAdapter, 'createAuthUser' | 'deleteAuthUser'>
 type SessionRepository = Pick<AccountRepository, 'createUserWithToken' | 'findById'>
 
@@ -83,12 +84,54 @@ export class AccountService<
     listingService?: Pick<ListingService, 'countListingsBySeller'>
   }) {}
 
-  async login(this: AccountService<SessionRepository, AuthAdminAdapter>, _event: H3Event, _input: LoginInput): Promise<UserProfileDto> {
-    throw new Error('AccountService.login pending implementation')
+  async login(this: AccountService<SessionRepository, AuthAdminAdapter>, event: H3Event, input: LoginInput): Promise<UserProfileDto> {
+    const parsed = LoginSchema.safeParse(input)
+    if (!parsed.success) throw new AppError('VALIDATION_ERROR', parsed.error.issues[0]!.message)
+
+    const { auth, repo, listingService } = this.deps
+    const invalidCredentials = () => new AppError('UNAUTHORIZED', 'Email 或密碼不正確')
+    const { email, password } = parsed.data
+
+    let userId: string
+    try {
+      userId = await auth.signInWithPassword(event, email, password)
+    }
+    catch (error) {
+      if (error instanceof AppError && error.code === 'UNAUTHORIZED') throw invalidCredentials()
+      throw new AppError('INTERNAL_ERROR')
+    }
+
+    // Auth has set the session. Fail closed if the account or its private profile cannot be loaded.
+    try {
+      const account = await repo.findById(event, userId)
+      if (!account || account.deletedAt !== null) throw invalidCredentials()
+      if (!account.isActive) throw new AppError('ACCOUNT_SUSPENDED', '此帳號已被停用，無法登入')
+      if (!listingService) throw new AppError('INTERNAL_ERROR')
+
+      const actor: AuthContext = {
+        userId,
+        email: account.email,
+        role: account.role,
+        isEmailVerified: account.isEmailVerified,
+        isActive: account.isActive,
+      }
+      const listingCount = await listingService.countListingsBySeller(actor, userId)
+      return AccountPolicy.toPrivateProfileDto(account, listingCount)
+    }
+    catch (error) {
+      await this.logout(event)
+      if (error instanceof AppError && (error.code === 'UNAUTHORIZED' || error.code === 'ACCOUNT_SUSPENDED')) throw error
+      throw new AppError('INTERNAL_ERROR')
+    }
   }
 
-  async logout(this: AccountService<RegistrationDependencies['repo'], AuthAdminAdapter>, _event: H3Event): Promise<void> {
-    throw new Error('AccountService.logout pending implementation')
+  async logout(this: AccountService<RegistrationDependencies['repo'], AuthAdminAdapter>, event: H3Event): Promise<void> {
+    try {
+      await this.deps.auth.signOut(event)
+    }
+    catch {
+      throw new AppError('INTERNAL_ERROR')
+    }
   }
 
   async verifyEmail(this: AccountService<Pick<AccountRepository, 'createUserWithToken' | 'consumeVerificationTokenRpc'>>, rawToken: string): Promise<{ verified: true }> {
