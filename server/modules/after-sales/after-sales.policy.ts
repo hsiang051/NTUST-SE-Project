@@ -34,13 +34,26 @@ export const AfterSalesPolicy = {
     }
   },
 
-  assertCanViewDispute(actorId: string, order: OrderAfterSalesContext): void {
+  assertOrderParticipant(actorId: string, order: OrderAfterSalesContext): void {
     if (actorId !== order.buyerId && actorId !== order.sellerId) throw new AppError('FORBIDDEN')
   },
 
   assertCanAdjudicate(order: OrderAfterSalesContext, ruling: DisputeRuling): void {
     if (order.status !== 'DISPUTED' || ruling !== 'PENDING') {
       throw new AppError('INVALID_STATE_TRANSITION')
+    }
+  },
+
+  assertCanSubmitReview(
+    actorId: string,
+    order: OrderAfterSalesContext,
+    receivedAt: Date,
+    clock: DeadlineClock,
+  ): void {
+    AfterSalesPolicy.assertOrderParticipant(actorId, order)
+    if (order.status !== 'COMPLETED') throw new AppError('INVALID_STATE_TRANSITION')
+    if (!order.reviewDeadline || !clock.isBeforeDeadline(receivedAt, new Date(order.reviewDeadline))) {
+      throw new AppError('DEADLINE_EXPIRED')
     }
   },
 }

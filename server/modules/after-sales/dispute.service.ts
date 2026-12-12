@@ -122,7 +122,7 @@ export class DisputeService<Dependencies extends RaiseDisputeDependencies = Disp
     AfterSalesPolicy.assertActiveActor(actor)
     const { dispute } = await this.getDisputeAccess(actor, disputeId)
     const order = await this.getOrderContext(dispute.orderId)
-    AfterSalesPolicy.assertCanViewDispute(actor.userId, order)
+    AfterSalesPolicy.assertOrderParticipant(actor.userId, order)
     const row = await this.deps.repo.findDisputeById(event, disputeId)
     if (!row) throw new AppError('NOT_FOUND')
     return toDisputeDetail(row)
@@ -136,7 +136,7 @@ export class DisputeService<Dependencies extends RaiseDisputeDependencies = Disp
   ): Promise<DisputeDetailDto> {
     AfterSalesPolicy.assertActiveActor(actor)
     const order = await this.getOrderContext(orderId)
-    AfterSalesPolicy.assertCanViewDispute(actor.userId, order)
+    AfterSalesPolicy.assertOrderParticipant(actor.userId, order)
     const row = await this.deps.repo.findDisputeByOrderId(event, orderId)
     if (!row) throw new AppError('NOT_FOUND')
     return toDisputeDetail(row)
@@ -179,7 +179,7 @@ export class DisputeService<Dependencies extends RaiseDisputeDependencies = Disp
     AfterSalesPolicy.assertActiveActor(actor)
     const { activeActorRole, dispute } = await this.getDisputeAccess(actor, disputeId)
     const order = await this.getOrderContext(dispute.orderId)
-    if (activeActorRole !== 'ADMIN') AfterSalesPolicy.assertCanViewDispute(actor.userId, order)
+    if (activeActorRole !== 'ADMIN') AfterSalesPolicy.assertOrderParticipant(actor.userId, order)
     if (!dispute.buyerEvidencePaths.includes(path) && !dispute.sellerEvidencePaths.includes(path)) {
       throw new AppError('FORBIDDEN')
     }

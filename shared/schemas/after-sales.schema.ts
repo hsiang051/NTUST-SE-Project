@@ -32,23 +32,18 @@ export const AdjudicateDisputeSchema = z.object({
   }),
 }).strict()
 
-interface CreateReviewInput {
-  orderId: string
-  rating: number
-  comment?: string
-}
+export const CreateReviewSchema = z.object({
+  orderId: z.string().uuid('訂單編號格式不正確'),
+  rating: z.number({ error: issue => issue.input === undefined ? '請選擇 1～5 顆星等' : undefined })
+    .int('星等必須為 1～5 的整數')
+    .min(1, '星等最低為 1 顆星')
+    .max(5, '星等最高為 5 顆星'),
+  comment: z.string().trim().max(500, '評價文字內容不可超過 500 字').optional(),
+}).strict()
 
-interface ListReviewsQuery {
-  userId?: string
-  orderId?: string
-  page: number
-  pageSize: number
-}
-
-export const CreateReviewSchema = z.unknown().transform<CreateReviewInput>(() => {
-  throw new Error('CreateReviewSchema is not implemented')
-})
-
-export const ListReviewsQuerySchema = z.unknown().transform<ListReviewsQuery>(() => {
-  throw new Error('ListReviewsQuerySchema is not implemented')
-})
+export const ListReviewsQuerySchema = z.object({
+  userId: z.string().uuid('使用者編號格式不正確').optional(),
+  orderId: z.string().uuid('訂單編號格式不正確').optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(50).default(20),
+}).strict().refine(query => Boolean(query.userId) !== Boolean(query.orderId), '請擇一指定 userId 或 orderId')
