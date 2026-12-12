@@ -24,6 +24,10 @@ export const RegisterSchema = z.object({
   nickname: NicknameSchema,
 })
 
+export const VerifyEmailSchema = z.object({
+  token: z.string().regex(/^[a-f0-9]{64}$/, '驗證連結無效'),
+})
+
 // Reject attempts to update email or role instead of silently stripping those keys.
 export const UpdateProfileSchema = z.strictObject({
   nickname: NicknameSchema,
