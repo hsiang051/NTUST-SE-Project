@@ -14,10 +14,6 @@ import { AccountPolicy } from './account.policy'
 
 type LoginInput = z.input<typeof LoginSchema>
 type RegistrationAuth = Pick<AuthAdminAdapter, 'createAuthUser' | 'deleteAuthUser'>
-type SessionAuth = RegistrationAuth & Pick<AuthAdminAdapter, 'signInWithPassword' | 'signOut'>
-type PasswordAuth = RegistrationAuth & Pick<AuthAdminAdapter, 'verifyCurrentPassword' | 'updatePassword'>
-type SessionRepository = Pick<AccountRepository, 'createUserWithToken' | 'findById'>
-
 type RegisterInput = z.input<typeof RegisterSchema>
 
 export interface RegistrationDependencies {
@@ -71,18 +67,25 @@ function registrationError(error?: unknown) {
   return new AppError('INTERNAL_ERROR', '註冊失敗，請稍後再試')
 }
 
-// Require the corresponding repository and Auth methods only on the flows that use them.
-export class AccountService<
-  Repo extends RegistrationDependencies['repo'] = AccountRepository,
-  Auth extends RegistrationAuth = RegistrationAuth,
-> {
-  constructor(private readonly deps: RegistrationDependencies & {
-    repo: Repo
-    auth: Auth
-    listingService?: Pick<ListingService, 'countListingsBySeller'>
-  }) {}
+type AccountDependencies = {
+  repo?: Partial<AccountRepository>
+  auth?: Partial<AuthAdminAdapter>
+  listingService?: Pick<ListingService, 'countListingsBySeller'>
+  appBaseUrl?: string
+  clock?: RegistrationDependencies['clock']
+  emailGateway?: EmailGateway
+}
 
-  async login(this: AccountService<SessionRepository, SessionAuth>, event: H3Event, input: LoginInput): Promise<UserProfileDto> {
+type LoginDependencies = {
+  repo: Pick<AccountRepository, 'findById'>
+  auth: Pick<AuthAdminAdapter, 'signInWithPassword' | 'signOut'>
+  listingService?: AccountDependencies['listingService']
+}
+
+export class AccountService<Deps extends AccountDependencies> {
+  constructor(private readonly deps: Deps) {}
+
+  async login(this: AccountService<LoginDependencies>, event: H3Event, input: LoginInput): Promise<UserProfileDto> {
     const parsed = LoginSchema.safeParse(input)
     if (!parsed.success) throw new AppError('VALIDATION_ERROR', parsed.error.issues[0]!.message)
 
@@ -121,7 +124,7 @@ export class AccountService<
     }
   }
 
-  async logout(this: AccountService<RegistrationDependencies['repo'], SessionAuth>, event: H3Event): Promise<void> {
+  async logout(this: AccountService<{ auth: Pick<AuthAdminAdapter, 'signOut'> }>, event: H3Event): Promise<void> {
     try {
       await this.deps.auth.signOut(event)
     }
@@ -131,7 +134,7 @@ export class AccountService<
   }
 
   async getPublicProfile(
-    this: AccountService<Pick<AccountRepository, 'createUserWithToken' | 'findPublicById'>>,
+    this: AccountService<{ repo: Pick<AccountRepository, 'findPublicById'> }>,
     event: H3Event,
     userId: string,
   ): Promise<PublicUserProfileDto> {
@@ -140,7 +143,7 @@ export class AccountService<
     return AccountPolicy.toPublicProfileDto(profile)
   }
 
-  async getMyProfile(this: AccountService<SessionRepository>, event: H3Event, actor: AuthContext): Promise<UserProfileDto> {
+  async getMyProfile(this: AccountService<{ repo: Pick<AccountRepository, 'findById'>, listingService?: AccountDependencies['listingService'] }>, event: H3Event, actor: AuthContext): Promise<UserProfileDto> {
     const account = await this.deps.repo.findById(event, actor.userId)
     if (!account || account.deletedAt !== null) throw new AppError('UNAUTHORIZED')
     if (!account.isActive) throw new AppError('ACCOUNT_SUSPENDED')
@@ -148,7 +151,7 @@ export class AccountService<
   }
 
   async updateNickname(
-    this: AccountService<Pick<AccountRepository, 'createUserWithToken' | 'updateNickname'>>,
+    this: AccountService<{ repo: Pick<AccountRepository, 'updateNickname'>, listingService?: AccountDependencies['listingService'] }>,
     actor: AuthContext,
     input: z.input<typeof UpdateProfileSchema>,
   ): Promise<UserProfileDto> {
@@ -160,7 +163,7 @@ export class AccountService<
   }
 
   async changePassword(
-    this: AccountService<RegistrationDependencies['repo'], PasswordAuth>,
+    this: AccountService<{ auth: Pick<AuthAdminAdapter, 'verifyCurrentPassword' | 'updatePassword'> }>,
     actor: AuthContext,
     input: z.input<typeof ChangePasswordSchema>,
   ): Promise<{ updated: true }> {
@@ -184,7 +187,7 @@ export class AccountService<
     return listingService.countListingsBySeller(actor, actor.userId)
   }
 
-  async verifyEmail(this: AccountService<Pick<AccountRepository, 'createUserWithToken' | 'consumeVerificationTokenRpc'>>, rawToken: string): Promise<{ verified: true }> {
+  async verifyEmail(this: AccountService<{ repo: Pick<AccountRepository, 'consumeVerificationTokenRpc'> }>, rawToken: string): Promise<{ verified: true }> {
     const result = VerifyEmailSchema.safeParse({ token: rawToken })
     if (!result.success) {
       throw validationError(result.error.issues[0]!.message)
@@ -199,7 +202,7 @@ export class AccountService<
     }
   }
 
-  async resendVerification(this: AccountService<Pick<AccountRepository, 'createUserWithToken' | 'rotateVerificationTokenRpc'>>, actor: Pick<AuthContext, 'userId'>): Promise<{ sent: true }> {
+  async resendVerification(this: AccountService<{ repo: Pick<AccountRepository, 'rotateVerificationTokenRpc'>, appBaseUrl: string, emailGateway: EmailGateway }>, actor: Pick<AuthContext, 'userId'>): Promise<{ sent: true }> {
     const { repo, emailGateway, appBaseUrl } = this.deps
     let target: VerificationMailTarget
     let verificationUrl: string
@@ -227,7 +230,7 @@ export class AccountService<
     }
   }
 
-  async register(input: RegisterInput): Promise<UserProfileDto> {
+  async register(this: AccountService<RegistrationDependencies>, input: RegisterInput): Promise<UserProfileDto> {
     const result = RegisterSchema.safeParse(input)
     if (!result.success) {
       throw validationError(result.error.issues[0]!.message)
@@ -251,7 +254,7 @@ export class AccountService<
     return AccountPolicy.toPrivateProfileDto(profile, 0)
   }
 
-  private async createAccount({ email, password, nickname }: z.output<typeof RegisterSchema>) {
+  private async createAccount(this: AccountService<RegistrationDependencies>, { email, password, nickname }: z.output<typeof RegisterSchema>) {
     const { auth, repo, clock, appBaseUrl } = this.deps
     let authUserId: string | undefined
     try {
