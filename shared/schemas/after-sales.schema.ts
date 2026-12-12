@@ -26,6 +26,8 @@ export const SellerDisputeResponseSchema = z.object({
     .default([]),
 }).strict()
 
-export const AdjudicateDisputeSchema = z.unknown().transform<{ ruling: 'BUYER_FAVORED' | 'SELLER_FAVORED' }>(() => {
-  throw new Error('AdjudicateDisputeSchema is not implemented')
-})
+export const AdjudicateDisputeSchema = z.object({
+  ruling: z.enum(['BUYER_FAVORED', 'SELLER_FAVORED'], {
+    error: '裁決結果僅限「買家有理」或「賣家有理」',
+  }),
+}).strict()

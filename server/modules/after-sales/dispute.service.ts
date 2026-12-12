@@ -1,6 +1,5 @@
 import type { H3Event } from 'h3'
 import type { z } from 'zod'
-import type { AdjudicateDisputeSchema, SellerDisputeResponseSchema } from '#shared/schemas/after-sales.schema'
 import type { AdminDisputeDetail, AdminDisputeSummary, Page, PageQuery } from '#shared/types/admin'
 import type { DisputeDetailDto } from '#shared/types/after-sales'
 import type { AuthContext } from '#shared/types/auth'
@@ -10,7 +9,7 @@ import type { ImageUploadService } from '../shared-infra/image-upload.service'
 import type { StorageGateway } from '../shared-infra/storage.adapter'
 import type { AfterSalesRepository, DisputeRow } from './after-sales.repository'
 import { AppError } from '#shared/constants/error-codes'
-import { CreateDisputeSchema } from '#shared/schemas/after-sales.schema'
+import { AdjudicateDisputeSchema, CreateDisputeSchema, SellerDisputeResponseSchema } from '#shared/schemas/after-sales.schema'
 import { AfterSalesPolicy } from './after-sales.policy'
 
 // Order §4.2 specifies this public read contract. Order supplies the implementation.
@@ -64,11 +63,10 @@ export class DisputeService<Dependencies extends RaiseDisputeDependencies = Disp
     input: z.infer<typeof CreateDisputeSchema>,
     receivedAt: Date,
   ): Promise<DisputeDetailDto> {
-    if (!actor.isActive) throw new AppError('ACCOUNT_SUSPENDED')
+    AfterSalesPolicy.assertActiveActor(actor)
     const { orderId, description, evidencePhotoPaths } = CreateDisputeSchema.parse(input)
-    const { orderService, clock, imageUploadService, repo } = this.deps
-    const order = await orderService.getOrderContextForAfterSales(orderId)
-    if (!order) throw new AppError('NOT_FOUND')
+    const { clock, imageUploadService, repo } = this.deps
+    const order = await this.getOrderContext(orderId)
     AfterSalesPolicy.assertCanRaiseDispute(actor.userId, order, receivedAt, clock)
 
     const evidence = await imageUploadService.verifyOwnedImages({
@@ -86,55 +84,122 @@ export class DisputeService<Dependencies extends RaiseDisputeDependencies = Disp
     return toDisputeDetail(row)
   }
 
-  submitSellerResponse(
+  async submitSellerResponse(
     this: DisputeService,
-    _actor: AuthContext,
-    _disputeId: string,
-    _input: z.infer<typeof SellerDisputeResponseSchema>,
+    actor: AuthContext,
+    disputeId: string,
+    input: z.infer<typeof SellerDisputeResponseSchema>,
   ): Promise<DisputeDetailDto> {
-    return Promise.reject(new AppError('INTERNAL_ERROR'))
+    AfterSalesPolicy.assertActiveActor(actor)
+    const { response, evidencePhotoPaths } = SellerDisputeResponseSchema.parse(input)
+    const { dispute } = await this.getDisputeAccess(actor, disputeId)
+    const order = await this.getOrderContext(dispute.orderId)
+    AfterSalesPolicy.assertCanSellerRespond(actor.userId, order, dispute.ruling)
+
+    const { imageUploadService, repo } = this.deps
+    const evidence = evidencePhotoPaths.length
+      ? await imageUploadService.verifyOwnedImages({
+          actorId: actor.userId,
+          purpose: 'dispute_evidence',
+          paths: evidencePhotoPaths,
+        })
+      : []
+    const row = await repo.respondDisputeAtomic({
+      sellerId: actor.userId,
+      disputeId,
+      response,
+      evidencePaths: evidence.map(image => image.path),
+    })
+    return toDisputeDetail(row)
   }
 
-  getDisputeById(
+  async getDisputeById(
     this: DisputeService,
-    _actor: AuthContext,
-    _event: H3Event,
-    _disputeId: string,
+    actor: AuthContext,
+    event: H3Event,
+    disputeId: string,
   ): Promise<DisputeDetailDto> {
-    return Promise.reject(new AppError('INTERNAL_ERROR'))
+    AfterSalesPolicy.assertActiveActor(actor)
+    const { dispute } = await this.getDisputeAccess(actor, disputeId)
+    const order = await this.getOrderContext(dispute.orderId)
+    AfterSalesPolicy.assertCanViewDispute(actor.userId, order)
+    const row = await this.deps.repo.findDisputeById(event, disputeId)
+    if (!row) throw new AppError('NOT_FOUND')
+    return toDisputeDetail(row)
   }
 
-  getDisputeByOrderId(
+  async getDisputeByOrderId(
     this: DisputeService,
-    _actor: AuthContext,
-    _event: H3Event,
-    _orderId: string,
+    actor: AuthContext,
+    event: H3Event,
+    orderId: string,
   ): Promise<DisputeDetailDto> {
-    return Promise.reject(new AppError('INTERNAL_ERROR'))
+    AfterSalesPolicy.assertActiveActor(actor)
+    const order = await this.getOrderContext(orderId)
+    AfterSalesPolicy.assertCanViewDispute(actor.userId, order)
+    const row = await this.deps.repo.findDisputeByOrderId(event, orderId)
+    if (!row) throw new AppError('NOT_FOUND')
+    return toDisputeDetail(row)
   }
 
-  listDisputesForAdmin(this: DisputeService, _actor: AuthContext, _page: PageQuery): Promise<Page<AdminDisputeSummary>> {
-    return Promise.reject(new AppError('INTERNAL_ERROR'))
+  async listDisputesForAdmin(this: DisputeService, actor: AuthContext, page: PageQuery): Promise<Page<AdminDisputeSummary>> {
+    AfterSalesPolicy.assertAdmin(actor)
+    return this.deps.repo.listDisputesForAdmin(page)
   }
 
-  getDisputeForAdmin(this: DisputeService, _actor: AuthContext, _id: string): Promise<AdminDisputeDetail> {
-    return Promise.reject(new AppError('INTERNAL_ERROR'))
+  async getDisputeForAdmin(this: DisputeService, actor: AuthContext, id: string): Promise<AdminDisputeDetail> {
+    AfterSalesPolicy.assertAdmin(actor)
+    const row = await this.deps.repo.findDisputeForAdmin(id)
+    if (!row) throw new AppError('NOT_FOUND')
+    return toDisputeDetail(row)
   }
 
-  adjudicateDispute(
+  async adjudicateDispute(
     this: DisputeService,
-    _actor: AuthContext,
-    _disputeId: string,
-    _input: z.infer<typeof AdjudicateDisputeSchema>,
+    actor: AuthContext,
+    disputeId: string,
+    input: z.infer<typeof AdjudicateDisputeSchema>,
   ): Promise<DisputeDetailDto> {
-    return Promise.reject(new AppError('INTERNAL_ERROR'))
+    AfterSalesPolicy.assertAdmin(actor)
+    const { ruling } = AdjudicateDisputeSchema.parse(input)
+    const { repo } = this.deps
+    const dispute = await repo.findDisputeForAdmin(disputeId)
+    if (!dispute) throw new AppError('NOT_FOUND')
+    const order = await this.getOrderContext(dispute.order_id)
+    AfterSalesPolicy.assertCanAdjudicate(order, dispute.ruling)
+    return toDisputeDetail(await repo.adjudicateDisputeAtomic({ adminId: actor.userId, disputeId, ruling }))
   }
 
-  getEvidenceSignedUrl(this: DisputeService, _actor: AuthContext, _disputeId: string, _path: string): Promise<SignedUrlResult> {
-    return Promise.reject(new AppError('INTERNAL_ERROR'))
+  async getEvidenceSignedUrl(
+    this: DisputeService,
+    actor: AuthContext,
+    disputeId: string,
+    path: string,
+  ): Promise<SignedUrlResult> {
+    AfterSalesPolicy.assertActiveActor(actor)
+    const { activeActorRole, dispute } = await this.getDisputeAccess(actor, disputeId)
+    const order = await this.getOrderContext(dispute.orderId)
+    if (activeActorRole !== 'ADMIN') AfterSalesPolicy.assertCanViewDispute(actor.userId, order)
+    if (!dispute.buyerEvidencePaths.includes(path) && !dispute.sellerEvidencePaths.includes(path)) {
+      throw new AppError('FORBIDDEN')
+    }
+    return this.deps.storage.createSignedUrl('dispute-evidence', path, 300)
   }
 
-  hasOpenDisputesForUser(this: DisputeService, _userId: string): Promise<boolean> {
-    return Promise.reject(new AppError('INTERNAL_ERROR'))
+  hasOpenDisputesForUser(this: DisputeService, userId: string): Promise<boolean> {
+    return this.deps.repo.hasOpenDisputesForUser(userId)
+  }
+
+  private async getOrderContext(orderId: string): Promise<OrderAfterSalesContext> {
+    const order = await this.deps.orderService.getOrderContextForAfterSales(orderId)
+    if (!order) throw new AppError('NOT_FOUND')
+    return order
+  }
+
+  private async getDisputeAccess(this: DisputeService, actor: AuthContext, disputeId: string) {
+    const { activeActorRole, dispute } = await this.deps.repo.findDisputeForAuthCheck(actor.userId, disputeId)
+    if (!activeActorRole) throw new AppError('ACCOUNT_SUSPENDED')
+    if (!dispute) throw new AppError('NOT_FOUND')
+    return { activeActorRole, dispute }
   }
 }
