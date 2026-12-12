@@ -47,3 +47,11 @@ export const ListReviewsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(50).default(20),
 }).strict().refine(query => Boolean(query.userId) !== Boolean(query.orderId), '請擇一指定 userId 或 orderId')
+
+export const DisputeIdParamSchema = z.object({
+  id: z.uuid('爭議編號格式不正確'),
+})
+
+export const DisputeOrderIdParamSchema = z.object({
+  orderId: z.uuid('訂單編號格式不正確'),
+})
