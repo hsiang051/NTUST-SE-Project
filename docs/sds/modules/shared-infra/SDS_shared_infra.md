@@ -595,7 +595,7 @@ export interface DeadlineClock {
 | `LISTING_ALREADY_ORDERED` | `409` | 並發下單競爭失敗，回應「此刊登已被下單，無法購買」（`FR-012`, `NFR-003`） | `order` |
 | `INVALID_STATE_TRANSITION` | `409` | 違反訂單 6 狀態機或刊登狀態轉移規則（`NFR-002`） | `order`, `listing`, `after-sales`, `admin` |
 | `DEADLINE_EXPIRED` | `422` | 系統收到請求時間 `now >= deadline`（出貨／確認／爭議／評價已滿期限） | `order`, `after-sales` |
-| `IMAGE_TOO_LARGE` | `413` | 上傳圖片超過單張 5 MB 上限（`NFR-007`） | `shared-infra` |
+| `IMAGE_TOO_LARGE` | `413` | 單張圖片超過 5 MiB，或整份 multipart 請求本文超過 5 MiB + 64 KiB（`NFR-007`，見 §5.4） | `shared-infra` |
 | `IMAGE_UNSUPPORTED_FORMAT` | `422` | `sharp` 解碼後真實格式非 JPEG / PNG / WebP（`NFR-007`） | `shared-infra` |
 | `IMAGE_CORRUPTED` | `422` | 檔案無法正常解讀為有效圖片或影像資料損毀（`NFR-007`） | `shared-infra` |
 | `IMAGE_NOT_FOUND` | `422` | 兩階段送出之圖片路徑已不存在於對應 Storage Bucket（可能已刪除或為偽造路徑） | `shared-infra`, `listing`, `after-sales` |
@@ -633,6 +633,7 @@ export interface DeadlineClock {
 
 ### 5.4 圖片防偽與記憶體 DoS 防護
 
+- 為避免 H3 在檢查圖片前緩衝整份請求，`POST /api/uploads/images` 在確認登入後先檢查 `Content-Length`，並在讀取時累計實際位元組數。**整份請求本文上限為 5 MiB + 64 KiB**，額外空間供 multipart 邊界、欄位標頭與 `purpose` 使用。任一檢查超限就停止讀取並回傳 `413 IMAGE_TOO_LARGE`，不進行 multipart 解析或寫入 Storage。單張圖片仍以 5 MiB 為上限。
 - **解碼前大小攔截**：於呼叫 `sharp` 前先行檢核 `byteLength ≤ 5 MB`，並設定 `limitInputPixels` 防止解壓縮炸彈（Image Bomb）。
 - **UUID 路徑防穿越**：完全捨棄使用者原始檔名，避免路徑穿越（`../`）、特殊字元注入或覆蓋他人檔案。
 - **格式白名單與真實解碼**：僅接受經 `sharp` 解碼確認之 `jpeg`、`png`、`webp`；SVG（含 XSS 風險）、GIF、偽造副檔名純文字檔與截斷損毀檔一律拒絕並回傳明確錯誤碼與原因。
