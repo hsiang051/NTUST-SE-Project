@@ -498,7 +498,7 @@ API 入口擷取一次伺服器接收時間 `receivedAt`，用同一時點比較
    }
    ```
 2. **讀取分流執行流程**：
-   - 列表查詢（`GET /api/orders`）與買賣家單筆詳情（`GET /api/orders/:id`）先以 `User Client`（受 RLS 約束）讀取訂單基本欄位、書目／書況快照與物流紀錄；因資料庫對 `authenticated` 角色已執行欄層 `REVOKE SELECT` 封鎖收件欄位，一般查詢絕不會意外帶出收件個資。
+   - 列表查詢（`GET /api/orders`）與買賣家單筆詳情（`GET /api/orders/:id`）先以 `User Client`（受 RLS 約束）讀取訂單基本欄位、書目／書況快照與物流紀錄；因資料庫對 `authenticated` 角色已執行欄層 `REVOKE SELECT` 封鎖收件欄位，一般查詢絕不會意外帶出收件個資。當無關第三人受 `orders_participant_or_admin_select` RLS 過濾而查無資料（`null`）時，`OrderService.getOrderDetail` 回傳 `404 NOT_FOUND`（避免洩漏訂單 ID 是否存在）；同時於服務層保留 `403 FORBIDDEN` 作為非參與者資料列（如管理員誤呼會員端點）之縱深防禦。
    - 僅當 `OrderPolicy.canViewRecipientPii(...) === true`（例如買家本人，或該筆賣家且狀態在 `PENDING_SHIPMENT` / `SHIPPING` / `PENDING_CONFIRMATION`）時，始由 `OrderRepository.findRecipientPiiByOrderId(actor, orderId)` 透過 `Service Role Client` 帶入可信 `actor.userId`，在同一查詢中再次核對買／賣家身分與賣家可見狀態條件，補充載入收件欄位並組裝 `recipientPii`；其餘情況一律回傳 `recipientPii: null` 與 `isRecipientPiiMasked: true`。
    - 後台普通列表與普通詳情（`listOrdersForAdmin`、`getOrderDetailForAdmin`）嚴格規定使用當次請求之 `User Client`（`getUserClient(event)`）與 ADMIN RLS，只投影 §6.1 授權的訂單欄位及物流欄位，固定附上 `recipientPii: null`、`isRecipientPiiMasked: true`，不執行敏感查詢或顯式查閱稽核；若缺少請求上下文（`requestEvent`）必須直接拒絕執行，絕不得退回 `Service Role Client`。
    - Admin 的顯式查閱流程驗證輸入並組成伺服器內部的 `VerifiedRecipientPiiContext`（見 [Admin §3.3](../admin/SDS_admin.md)），再委派 `getRecipientPiiForAdmin`。Order 核對情境的訂單 ID 與目標相同，並在敏感資料查詢中以伺服器取得的 `actor.userId` 重驗 `role = 'ADMIN' AND is_active AND deleted_at IS NULL`。無權、訂單不存在或情境不符均不交付資料。
@@ -794,7 +794,7 @@ interface OrderRepository {
 | 操作行為 | 允許角色與前置身分 | 資源擁有權檢查 | 禁止情境 |
 | :--- | :--- | :--- | :--- |
 | **建立訂單（下單）** | `requireVerifiedUser`（已登入、未停用、`isEmailVerified === true`） | `actorId !== listing.sellerId` | 訪客、未驗證帳號、停用帳號、賣家自購、非 `ACTIVE` 刊登 |
-| **查詢訂單與收件資訊** | `requireAuth`（本人）或 `requireAdmin`（後台） | `actorId === order.buyerId \|\| actorId === order.sellerId` | 非該筆訂單之第三人（`403` + RLS 雙重阻擋） |
+| **查詢訂單與收件資訊** | `requireAuth`（本人）或 `requireAdmin`（後台） | `actorId === order.buyerId \|\| actorId === order.sellerId` | 非該筆訂單之第三人（`User Client` 受 RLS 隱藏回 `404 NOT_FOUND`，保留應用層非參與者 `403 FORBIDDEN` 縱深防禦；原設計採雙重阻擋隔離第三人，實作對齊 RLS 不洩漏資源存在性） |
 | **標記出貨** | `requireAuth` | `actorId === order.sellerId` | 買家、第三人、管理員（`FR-022` 禁代操作） |
 | **標記已取貨／確認收貨** | `requireAuth` | `actorId === order.buyerId` | 賣家、第三人、管理員 |
 | **主動取消（待出貨期間）** | `requireAuth` | `actorId === order.buyerId \|\| actorId === order.sellerId` | 進入 `SHIPPING` 後的任何角色、第三人、管理員 |
@@ -812,7 +812,7 @@ interface OrderRepository {
 | **該筆訂單買家** | 可見 | 可見 | 可見 | 可見 | 可見 | 可見 |
 | **該筆訂單賣家** | **可見** | **可見** | **可見** | **遮罩隱藏（`null`）** | **遮罩隱藏（`null`）** | **遮罩隱藏（`null`）** |
 | **系統管理員** | 僅顯式查閱端點可見（必記 `audit_logs`） | 僅顯式查閱端點可見（必記 `audit_logs`） | 僅顯式查閱端點可見（必記 `audit_logs`） | 僅顯式查閱端點可見（必記 `audit_logs`） | 僅顯式查閱端點可見（必記 `audit_logs`） | 僅顯式查閱端點可見（必記 `audit_logs`） |
-| **其他使用者** | 禁止存取（`403`） | 禁止存取（`403`） | 禁止存取（`403`） | 禁止存取（`403`） | 禁止存取（`403`） | 禁止存取（`403`） |
+| **其他使用者** | 禁止存取（RLS 回 `404`／縱深 `403`） | 禁止存取（RLS 回 `404`／縱深 `403`） | 禁止存取（RLS 回 `404`／縱深 `403`） | 禁止存取（RLS 回 `404`／縱深 `403`） | 禁止存取（RLS 回 `404`／縱深 `403`） | 禁止存取（RLS 回 `404`／縱深 `403`） |
 
 ### 5.4 並發鎖定與 TOCTOU 防護
 
@@ -1420,7 +1420,7 @@ GRANT EXECUTE ON FUNCTION public.cancel_order_atomic(uuid, uuid, timestamptz, te
 | **`NFR-003`** | `public.create_order_atomic`（`SELECT ... FOR UPDATE` + 失敗回傳「此刊登已被下單，無法購買」） | 並發兩買家同時呼叫下單僅一筆成立，失敗者不建單且回 `409` 與指定提示訊息（`UT-ORD-08`） |
 | **`FR-022`、`NFR-006`** | `getOrderDetailForAdmin`、`getRecipientPiiForAdmin`、`AuditLogService.record` | `UT-ORD-17`、`UT-ORD-20`、Admin `INT-ADM-04` |
 | **`NFR-008`** | `CreateOrderSchema`（`.strict()` 互斥驗證宅配／超商欄位）, `chk_orders_delivery_fields` CHECK 約束 | 驗證缺必要欄位或夾帶身分證／生日等多餘欄位回 `400 VALIDATION_ERROR`（`UT-ORD-06`, `UT-ORD-07`） |
-| **`NFR-009`** | `OrderPolicy.maskRecipientPii`, `OrderService.getOrderDetail`, `OrderService.getOrderDetailForAdmin`、`getRecipientPiiForAdmin`, `orders` RLS＋欄層權限 | 驗證第三人讀取回 `403`、前端直查 PII 遭 Postgres 拒絕、管理員查閱必記 `RECIPIENT_PII_VIEW`（`UT-ORD-05`, `UT-ORD-16`, `UT-ORD-17`, `UT-ORD-20`、Admin `INT-ADM-04`） |
+| **`NFR-009`** | `OrderPolicy.maskRecipientPii`, `OrderService.getOrderDetail`, `OrderService.getOrderDetailForAdmin`、`getRecipientPiiForAdmin`, `orders` RLS＋欄層權限 | 驗證第三人受 RLS 阻擋回 `404`（非參與者列縱深防禦回 `403`）、前端直查 PII 遭 Postgres 拒絕、管理員查閱必記 `RECIPIENT_PII_VIEW`（`UT-ORD-05`, `UT-ORD-16`, `UT-ORD-17`, `UT-ORD-20`、Admin `INT-ADM-04`） |
 
 ---
 
@@ -1447,7 +1447,7 @@ GRANT EXECUTE ON FUNCTION public.cancel_order_atomic(uuid, uuid, timestamptz, te
 | **`UT-ORD-13`** | `OrderService` | 買家與賣家各自於 `PENDING_SHIPMENT` 期內呼叫 `cancelOrder()` | 皆無須對方同意即成功轉 `CANCELLED`，聯動刊登轉 `INACTIVE` 並立即對賣家遮罩收件個資 |
 | **`UT-ORD-14`** | `OrderService` | 於 `SHIPPING` 或 `PENDING_CONFIRMATION` 狀態呼叫 `cancelOrder()` | 拋出 `AppError(409, 'INVALID_STATE_TRANSITION')`，拒絕取消 |
 | **`UT-ORD-15`** | `OrderService` / Snapshot | 驗證建單快照：下單回傳 DTO 完整保存 7 項書目欄位、`snapshotCondition`、`closingPrice` 與當下 `shipDeadline`（不受後續更改設定影響） | `bookSnapshot` 7 欄位與 `closingPrice` 完整保留且與建單時刻快照一致 |
-| **`UT-ORD-16`** | `OrderService` | 驗證 `getOrderDetail()` 對非該筆訂單參與者回傳 `403 FORBIDDEN`，以及對賣家在 `COMPLETED` 狀態回傳 `isRecipientPiiMasked: true` 且 `recipientPii: null` | 嚴格隔離第三人，並確保結束狀態不外洩買家個資 |
+| **`UT-ORD-16`** | `OrderService` | 驗證 `getOrderDetail()` 在第三人受 `User Client` + RLS 阻擋查無列時回傳 `404 NOT_FOUND`、非參與者取得資料列時由服務層縱深防禦回傳 `403 FORBIDDEN`，以及對賣家在 `COMPLETED` 狀態回傳 `isRecipientPiiMasked: true` 且 `recipientPii: null` | 嚴格隔離第三人（對齊 RLS 不洩漏資源存在性），並確保結束狀態不外洩買家個資 |
 | **`UT-ORD-17`** | `OrderService` | 使用已核對的訂單／爭議情境顯式查閱，分別令稽核成功與失敗；另測角色無效及情境 ID 不符 | 成功只回 `RecipientPiiDto`，且寫一筆含系統情境備註的 `RECIPIENT_PII_VIEW`；稽核失敗回 `500` 且無收件欄位；無權或不符時不提交查閱稽核 |
 | **`UT-ORD-18`** | `OrderService` | 呼叫 `hasOpenOrdersForUser(userId)` 測試使用者分別擁有 `DISPUTED` 訂單與僅有 `COMPLETED`／`CANCELLED` 訂單 | 存在進行中／爭議訂單時回傳 `true`（阻擋 `FR-024` 刪帳）；僅終態訂單時回傳 `false` |
 | **`UT-ORD-19`** | `SupabaseOrderRepository` | 真實 Repository 注入 Fake RPC Client，分別提供出貨、固定取貨時間與缺少物流欄位的 RPC 回應。 | 出貨具方法、單號、`SHIPPED`、`shippedAt` 及 `pickedUpAt: null`；取貨具完整 `DELIVERED` 物流及指定 `pickedUpAt`。保留各操作人的個資投影；缺物流時回 `500`。 |

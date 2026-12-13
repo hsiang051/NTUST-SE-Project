@@ -486,25 +486,36 @@ describe('[FR-013][FR-014][FR-015][FR-016][BR-003][BR-004][BR-005][BR-011][BR-01
 })
 
 describe('[FR-022][FR-024][BR-011][NFR-005][NFR-006][NFR-009][UT-ORD-16][UT-ORD-17][UT-ORD-18][UT-ORD-20] 查詢授權、後台顯式個資稽核與跨模組契約', () => {
-  it('[BR-011][NFR-005][NFR-009][UT-ORD-16] 拒絕第三人讀取訂單詳情，已完成訂單僅對買家顯示個資、對賣家遮罩', async () => {
+  it('[BR-011][NFR-005][NFR-009][UT-ORD-16] 第三人受 RLS 阻擋回 404，非參與者列縱深防禦回 403，已完成訂單僅對買家顯示個資、對賣家遮罩', async () => {
     const { service, repository } = setupService()
     const thirdParty = makeAuth({ userId: OTHER_USER_ID, email: 'other@example.test' })
+    const admin = makeAuth({ userId: ADMIN_ID, email: 'admin@example.test', role: 'ADMIN' })
     const seller = makeAuth({ userId: SELLER_ID, email: 'seller@example.test' })
     const buyer = makeAuth({ userId: BUYER_ID })
 
-    repository.findOrderById.mockResolvedValue(makeOrderRow({ status: 'COMPLETED' }))
-
+    // Third-party member filtered out by User Client RLS receives null -> 404 NOT_FOUND
+    repository.findOrderById.mockResolvedValueOnce(null)
     await expect(service.getOrderDetail(thirdParty, MOCK_EVENT, ORDER_ID)).rejects.toMatchObject({
+      httpStatus: 404,
+      code: ERROR_CODES.NOT_FOUND,
+    })
+    expect(repository.findRecipientPiiByOrderId).not.toHaveBeenCalled()
+
+    // Defense-in-depth: non-participant row returned (e.g., admin via member endpoint) -> 403 FORBIDDEN
+    repository.findOrderById.mockResolvedValueOnce(makeOrderRow({ status: 'COMPLETED' }))
+    await expect(service.getOrderDetail(admin, MOCK_EVENT, ORDER_ID)).rejects.toMatchObject({
       httpStatus: 403,
       code: ERROR_CODES.FORBIDDEN,
     })
     expect(repository.findRecipientPiiByOrderId).not.toHaveBeenCalled()
 
+    repository.findOrderById.mockResolvedValueOnce(makeOrderRow({ status: 'COMPLETED' }))
     const sellerDetail = await service.getOrderDetail(seller, MOCK_EVENT, ORDER_ID)
     expect(sellerDetail.isRecipientPiiMasked).toBe(true)
     expect(sellerDetail.recipientPii).toBeNull()
     expect(repository.findRecipientPiiByOrderId).not.toHaveBeenCalled()
 
+    repository.findOrderById.mockResolvedValueOnce(makeOrderRow({ status: 'COMPLETED' }))
     const buyerPii = makeHomePii()
     repository.findRecipientPiiByOrderId.mockResolvedValueOnce(buyerPii)
     const buyerDetail = await service.getOrderDetail(buyer, MOCK_EVENT, ORDER_ID)
