@@ -8,12 +8,11 @@ import { DisputeService } from './dispute.service'
 import { ReviewService } from './review.service'
 
 export async function getAfterSales(event: H3Event) {
-  const { clients, clock, auditLog, imageUpload, storage } = await getInfra(event)
+  const { clients, clock, imageUpload, storage } = await getInfra(event)
   const repo = new SupabaseAfterSalesRepository(clients, event)
   const orderService = createOrderService({
     repository: createOrderRepository(clients, event),
     clock,
-    auditLog,
   })
   return {
     disputes: new DisputeService({ repo, orderService, clock, imageUploadService: imageUpload, storage }),
