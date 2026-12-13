@@ -689,7 +689,7 @@ GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated, service_role;
 ```sql
 CREATE TABLE public.audit_logs (
   id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  created_at     timestamptz NOT NULL DEFAULT NOW(),
+  created_at     timestamptz NOT NULL DEFAULT clock_timestamp(),
   operator_id    uuid NOT NULL REFERENCES public.users(id),
   action_type    text NOT NULL CHECK (action_type IN (
                    'USER_SUSPEND',

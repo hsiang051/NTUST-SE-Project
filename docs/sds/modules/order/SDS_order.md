@@ -865,7 +865,7 @@ CREATE TABLE public.orders (
   recipient_name           text NOT NULL CHECK (char_length(btrim(recipient_name)) BETWEEN 1 AND 100),
   recipient_phone          text NOT NULL CHECK (
                              char_length(btrim(recipient_phone)) BETWEEN 7 AND 20
-                             AND recipient_phone ~ '^[0-9+()[:space:]-]+$'
+                             AND recipient_phone ~ '^[0-9+() -]+$'
                            ),
   recipient_address        text CHECK (recipient_address IS NULL OR char_length(btrim(recipient_address)) <= 300),
   store_chain              text CHECK (store_chain IS NULL OR char_length(btrim(store_chain)) <= 50),

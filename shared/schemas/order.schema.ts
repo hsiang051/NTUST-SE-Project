@@ -29,6 +29,10 @@ function codePointLength(value: string): number {
   return Array.from(value).length
 }
 
+function trimAsciiSpaces(value: string): string {
+  return value.replace(/^ +| +$/g, '')
+}
+
 function requiredBoundedText(label: string, max: number) {
   return z
     .string({ message: `${label}為必填` })
@@ -52,7 +56,7 @@ function requiredBoundedText(label: string, max: number) {
 
 const RecipientPhoneSchema = z
   .string({ message: '收件人電話為必填' })
-  .trim()
+  .transform(trimAsciiSpaces)
   .superRefine((value, ctx) => {
     const length = codePointLength(value)
     if (length < RECIPIENT_PHONE_MIN_LENGTH) {

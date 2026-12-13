@@ -59,7 +59,7 @@ BEGIN
   SET ship_deadline_hours = CASE WHEN p_kind = 'ship' THEN p_hours ELSE ship_deadline_hours END,
       confirm_deadline_hours = CASE WHEN p_kind = 'confirm' THEN p_hours ELSE confirm_deadline_hours END,
       review_deadline_hours = CASE WHEN p_kind = 'review' THEN p_hours ELSE review_deadline_hours END,
-      updated_at = now()
+      updated_at = clock_timestamp()
   WHERE id = v_settings.id
   RETURNING * INTO STRICT v_settings;
 
