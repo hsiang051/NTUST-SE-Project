@@ -227,7 +227,7 @@ describe('[FR-017][FR-018][FR-019][INT-AFS-03][INT-ADM-05] /orders/:id after-sal
 
       await vi.waitFor(() => {
         expect(handlers.createDispute).toHaveBeenCalledTimes(1)
-        expect(wrapper.text()).toContain('爭議中')
+        expect(wrapper.text()).toContain('爭議處理中')
       })
       await flushPromises()
 
