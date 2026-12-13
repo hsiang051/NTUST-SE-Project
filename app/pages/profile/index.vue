@@ -28,6 +28,11 @@ function readApiError(err: unknown, fallback: string) {
   return (err as { data?: { error?: { message?: string } } })?.data?.error?.message ?? fallback
 }
 
+function isUnauthorizedError(err: unknown) {
+  const e = err as { statusCode?: number, status?: number, response?: { status?: number } }
+  return e?.statusCode === 401 || e?.status === 401 || e?.response?.status === 401
+}
+
 async function onUpdateNickname() {
   if (nicknameSubmitting.value) return
   nicknameMessage.value = ''
@@ -65,7 +70,7 @@ async function onChangePassword() {
     })
     currentPassword.value = ''
     newPassword.value = ''
-    passwordMessage.value = '密碼已更新'
+    passwordMessage.value = '密碼已更新，請使用新密碼重新登入'
   }
   catch (err) {
     passwordError.value = readApiError(err, '修改密碼失敗，請稍後再試')
@@ -80,17 +85,22 @@ async function onLogout() {
   logoutError.value = ''
   logoutSubmitting.value = true
   try {
-    await $fetch('/api/auth/logout', { method: 'POST' })
     try {
-      await useSupabaseClient().auth.getSession()
+      await $fetch('/api/auth/logout', { method: 'POST' })
+    }
+    catch (err) {
+      if (!isUnauthorizedError(err)) {
+        logoutError.value = readApiError(err, '登出失敗，請稍後再試')
+        return
+      }
+    }
+    try {
+      await useSupabaseClient().auth.signOut({ scope: 'local' })
     }
     catch {
-      // Ignore client session refresh failure; Nitro has cleared the SSR session cookie.
+      // Ignore client sign-out failure; Nitro or GoTrue has already invalidated the session.
     }
     await navigateTo('/auth/login')
-  }
-  catch (err) {
-    logoutError.value = readApiError(err, '登出失敗，請稍後再試')
   }
   finally {
     logoutSubmitting.value = false
