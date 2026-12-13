@@ -1,8 +1,7 @@
 /**
- * [FR-009][FR-011][INT-BRW-03] 超過單批上限的多批書籍詳情、照片順序與最後一筆下架後統一 404。
+ * [FR-009][FR-011][INT-BRW-03] 超過單批上限的多批書籍詳情、多賣家公開檔案續查、照片順序與最後一筆下架後統一 404。
  * Uses the official Supabase 0000-0011 migrations and PostgREST 16.7 configured with PGRST_DB_MAX_ROWS=3.
- * Note: Real Supabase Storage listing-photos bucket HTTP 200 retention after delist is verified separately
- * against local Supabase in Step 4.
+ * Real Storage listing-photos bucket HTTP 200 retention after delist is verified separately against local Supabase.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { BookDetailDto, BrowseSearchDto } from '#shared/types/browse'
@@ -11,24 +10,40 @@ import { browseDatabase } from './browse-db.fixture'
 const db = browseDatabase({ maxRows: 3 })
 const bookIsbn = '9780201633610'
 
-let sellerAId: string
-let sellerBId: string
+const sellerConfigs = [
+  { nickname: '多批賣家甲', averageRating: 4.7 },
+  { nickname: '多批賣家乙', averageRating: null },
+  { nickname: '多批賣家丙', averageRating: 5.0 },
+  { nickname: '多批賣家丁', averageRating: 3.9 },
+  { nickname: '多批賣家戊', averageRating: null },
+] as const
+
+let sellerIds: string[] = []
 let bookId: string
-const seededListings: Array<{ id: string, price: number, photos: string[], sellerNickname: string, averageRating: number | null }> = []
+const seededListings: Array<{
+  id: string
+  ownerId: string
+  price: number
+  photos: string[]
+  sellerNickname: string
+  averageRating: number | null
+}> = []
 
 let handlers: Awaited<ReturnType<typeof db.loadBrowseHandlers>>
 
 beforeAll(async () => {
   handlers = await db.loadBrowseHandlers()
-  sellerAId = db.member({ nickname: '多批賣家甲', averageRating: 4.7 })
-  sellerBId = db.member({ nickname: '多批賣家乙', averageRating: null })
+  sellerIds = sellerConfigs.map(config => db.member(config))
 
-  // Seed 7 ACTIVE listings on 1 book so PostgREST maxRows=3 forces 3 non-empty batches (3+3+1) + 1 empty batch.
+  // Seed 7 ACTIVE listings across 5 distinct sellers (> maxRows=3) on 1 book so both
+  // browse_active_listings and public_user_profiles exceed PostgREST's PGRST_DB_MAX_ROWS=3 cap.
   for (let index = 0; index < 7; index++) {
-    const owner = index % 2 === 0 ? sellerAId : sellerBId
-    const photoPaths = [db.photo(owner), db.photo(owner), db.photo(owner)]
+    const sellerIndex = index % sellerIds.length
+    const ownerId = sellerIds[sellerIndex]!
+    const config = sellerConfigs[sellerIndex]!
+    const photoPaths = [db.photo(ownerId), db.photo(ownerId), db.photo(ownerId)]
     const price = 100 + index * 10
-    const created = db.createListingViaRpc(owner, {
+    const created = db.createListingViaRpc(ownerId, {
       book: {
         title: 'Design Patterns',
         author: 'GoF',
@@ -46,10 +61,11 @@ beforeAll(async () => {
     bookId = created.book.id
     seededListings.push({
       id: created.listing.id,
+      ownerId,
       price,
       photos: photoPaths,
-      sellerNickname: owner === sellerAId ? '多批賣家甲' : '多批賣家乙',
-      averageRating: owner === sellerAId ? 4.7 : null,
+      sellerNickname: config.nickname,
+      averageRating: config.averageRating,
     })
   }
 })
@@ -59,13 +75,14 @@ afterAll(() => {
 })
 
 describe('[FR-009][FR-011][INT-BRW-03] 多批詳情讀取與最後一筆下架', () => {
-  it('[FR-011][INT-BRW-03] 超出 PostgREST 單批上限仍讀回全部 7 筆在售刊登與依序照片網址', async () => {
+  it('[FR-011][INT-BRW-03] 超出 PostgREST 單批上限仍讀回全部 7 筆在售刊登、5 位不同賣家與依序照片網址', async () => {
     const detail = await handlers.callDetail<BookDetailDto>(bookId)
     expect(detail.status).toBe(200)
     expect(detail.headers['Cache-Control']).toBe('no-store')
 
     const expectedSorted = [...seededListings].sort((a, b) => a.id.localeCompare(b.id))
     expect(detail.body.listings).toHaveLength(7)
+    expect(new Set(detail.body.listings.map(listing => listing.seller.nickname)).size).toBe(5)
     expect(detail.body.listings.map(listing => ({
       id: listing.id,
       price: listing.price,
@@ -82,8 +99,7 @@ describe('[FR-009][FR-011][INT-BRW-03] 多批詳情讀取與最後一筆下架',
   it('[FR-009][FR-011][INT-BRW-03] 逐筆下架至最後一筆後，書目退出搜尋且詳情回傳統一 404', async () => {
     // Delist the first 6 listings; book must remain searchable with the final listing.
     for (const item of seededListings.slice(0, 6)) {
-      const owner = item.sellerNickname === '多批賣家甲' ? sellerAId : sellerBId
-      db.delistViaRpc(owner, item.id)
+      db.delistViaRpc(item.ownerId, item.id)
     }
 
     const searchBeforeLast = await handlers.callSearch<BrowseSearchDto>({ q: 'Design Patterns' })
@@ -97,8 +113,7 @@ describe('[FR-009][FR-011][INT-BRW-03] 多批詳情讀取與最後一筆下架',
 
     // Delist the last remaining ACTIVE listing.
     const lastItem = seededListings[6]!
-    const lastOwner = lastItem.sellerNickname === '多批賣家甲' ? sellerAId : sellerBId
-    db.delistViaRpc(lastOwner, lastItem.id)
+    db.delistViaRpc(lastItem.ownerId, lastItem.id)
 
     const searchAfterLast = await handlers.callSearch<BrowseSearchDto>({ q: 'Design Patterns' })
     expect(searchAfterLast.status).toBe(200)
@@ -110,7 +125,7 @@ describe('[FR-009][FR-011][INT-BRW-03] 多批詳情讀取與最後一筆下架',
     expect(anonDetailAfterLast.body.error.code).toBe('NOT_FOUND')
 
     // Even the seller must receive 404 from Browse detail once no ACTIVE listings remain.
-    const sellerDetailAfterLast = await handlers.callDetail<{ error: { code: string } }>(bookId, sellerAId)
+    const sellerDetailAfterLast = await handlers.callDetail<{ error: { code: string } }>(bookId, lastItem.ownerId)
     expect(sellerDetailAfterLast.status).toBe(404)
     expect(sellerDetailAfterLast.body.error.code).toBe('NOT_FOUND')
   })
