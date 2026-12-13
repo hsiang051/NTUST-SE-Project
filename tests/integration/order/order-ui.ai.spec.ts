@@ -72,6 +72,22 @@ function setEventStatus(event: EndpointTestEvent, statusCode: number): void {
   event.node.res.statusCode = statusCode
 }
 
+interface Deferred<T> {
+  promise: Promise<T>
+  resolve: (value: T) => void
+  reject: (reason?: unknown) => void
+}
+
+function createDeferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
 const handlers = {
   authMe: vi.fn<(event: EndpointTestEvent) => unknown>(),
   listOrders: vi.fn<(event: EndpointTestEvent) => unknown>(),
@@ -392,6 +408,164 @@ describe('[FR-012][FR-013][FR-014][FR-015][FR-016][BR-002][BR-011][NFR-003][NFR-
 
     expect(queries.at(-1)).toMatchObject({ role: 'seller', status: 'SHIPPING' })
     expect(wrapper.text()).toContain('運送中')
+  })
+
+  it('[NFR-009] /orders 於第 2 頁切換篩選條件時重設頁碼且僅發送一次 page=1 請求', async () => {
+    const queries: Record<string, string>[] = []
+    handlers.listOrders.mockImplementation((event) => {
+      const q = readEventQuery(event)
+      queries.push(q)
+      return {
+        items: [makeSummary({
+          id: q.page === '2' ? '66666666-6666-4666-8666-666666666667' : ORDER_ID,
+          bookSnapshot: {
+            ...makeBookSnapshot(),
+            title: q.role === 'seller' ? '賣家第一頁書目' : `第${q.page}頁書目`,
+          },
+        })],
+        total: 25,
+      }
+    })
+
+    const wrapper = await mountSuspended(OrdersListPage, { route: '/orders' })
+    await flushPromises()
+    expect(queries).toHaveLength(1)
+    expect(wrapper.text()).toContain('第 1 / 2 頁')
+
+    await button(wrapper, '下一頁').trigger('click')
+    await vi.waitFor(() => {
+      expect(queries).toHaveLength(2)
+      expect(wrapper.text()).toContain('第 2 / 2 頁')
+    })
+
+    queries.length = 0
+    await wrapper.get('select[name="role"]').setValue('seller')
+    await vi.waitFor(() => {
+      expect(wrapper.text()).toContain('賣家第一頁書目')
+    })
+    await flushPromises()
+
+    expect(queries).toHaveLength(1)
+    expect(queries[0]).toMatchObject({ role: 'seller', page: '1' })
+    expect(wrapper.text()).toContain('第 1 / 2 頁')
+  })
+
+  it('[NFR-009] /orders 快速切換篩選時過期回應（成功或失敗）不得覆蓋最新列表、錯誤或提前結束 loading', async () => {
+    interface MockListResponse {
+      statusCode?: number
+      body: unknown
+    }
+
+    let initialLoaded = false
+    const pending: Deferred<MockListResponse>[] = []
+
+    handlers.listOrders.mockImplementation(async (event) => {
+      if (!initialLoaded) {
+        initialLoaded = true
+        return { items: [], total: 0 }
+      }
+      const deferred = createDeferred<MockListResponse>()
+      pending.push(deferred)
+      const response = await deferred.promise
+      if (response.statusCode) {
+        setEventStatus(event, response.statusCode)
+      }
+      return response.body
+    })
+
+    const wrapper = await mountSuspended(OrdersListPage, { route: '/orders' })
+    await flushPromises()
+    expect(wrapper.text()).toContain('目前沒有符合條件的訂單。')
+
+    // 1) Stale request #1 finishes BEFORE newer request #2: must not clear loading or overwrite items/total
+    await wrapper.get('select[name="role"]').setValue('buyer')
+    await vi.waitFor(() => expect(pending).toHaveLength(1))
+    expect(wrapper.text()).toContain('正在載入訂單列表…')
+
+    await wrapper.get('select[name="role"]').setValue('seller')
+    await vi.waitFor(() => expect(pending).toHaveLength(2))
+
+    pending[0]!.resolve({
+      body: {
+        items: [makeSummary({ bookSnapshot: { ...makeBookSnapshot(), title: '過期買家書目' } })],
+        total: 45,
+      },
+    })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('正在載入訂單列表…')
+    expect(wrapper.text()).not.toContain('過期買家書目')
+    expect(wrapper.text()).not.toContain('第 1 / 3 頁')
+
+    // 2) Latest request #3 resolves FIRST, then stale request #2 resolves LATE with success: must not overwrite items/total
+    await wrapper.get('select[name="status"]').setValue('SHIPPING')
+    await vi.waitFor(() => expect(pending).toHaveLength(3))
+
+    pending[2]!.resolve({
+      body: {
+        items: [makeSummary({
+          status: 'SHIPPING',
+          bookSnapshot: { ...makeBookSnapshot(), title: '最新運送中書目' },
+        })],
+        total: 1,
+      },
+    })
+    await vi.waitFor(() => {
+      expect(wrapper.text()).toContain('最新運送中書目')
+      expect(wrapper.text()).not.toContain('正在載入訂單列表…')
+    })
+
+    pending[1]!.resolve({
+      body: {
+        items: [makeSummary({ bookSnapshot: { ...makeBookSnapshot(), title: '遲到賣家書目' } })],
+        total: 45,
+      },
+    })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('最新運送中書目')
+    expect(wrapper.text()).not.toContain('遲到賣家書目')
+    expect(wrapper.text()).not.toContain('第 1 / 3 頁')
+
+    // 3) Latest request #5 succeeds FIRST, then stale request #4 rejects LATE with HTTP 500: must not set errorMessage
+    await wrapper.get('select[name="status"]').setValue('COMPLETED')
+    await vi.waitFor(() => expect(pending).toHaveLength(4))
+
+    await wrapper.get('select[name="status"]').setValue('CANCELLED')
+    await vi.waitFor(() => expect(pending).toHaveLength(5))
+
+    pending[4]!.resolve({
+      body: {
+        items: [makeSummary({
+          status: 'CANCELLED',
+          bookSnapshot: { ...makeBookSnapshot(), title: '最新取消書目' },
+        })],
+        total: 1,
+      },
+    })
+    await vi.waitFor(() => {
+      expect(wrapper.text()).toContain('最新取消書目')
+    })
+
+    pending[3]!.resolve({
+      statusCode: 500,
+      body: {
+        error: {
+          code: 'INTERNAL_SERVER_ERROR',
+          message: '過期錯誤不應顯示',
+          details: null,
+          requestId: 'req_stale_error',
+        },
+      },
+    })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    await flushPromises()
+
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('過期錯誤不應顯示')
+    expect(wrapper.text()).toContain('最新取消書目')
   })
 
   it('[FR-012][BR-002][NFR-003] /orders/new 阻擋無效 listingId、顯示 409 競購衝突提示並在 201 後跳轉詳情頁', async () => {
