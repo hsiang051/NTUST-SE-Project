@@ -20,7 +20,10 @@ const total = ref(0)
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / ORDER_PAGE_SIZE_DEFAULT)))
 
+let latestRequestId = 0
+
 async function loadOrders() {
+  const requestId = ++latestRequestId
   loading.value = true
   errorMessage.value = null
   try {
@@ -33,24 +36,35 @@ async function loadOrders() {
       query.status = status.value
     }
     const result = await requestFetch<Page<OrderSummaryDto>>('/api/orders', { query })
+    if (requestId !== latestRequestId) {
+      return
+    }
     items.value = result.items
     total.value = result.total
   }
   catch (err) {
+    if (requestId !== latestRequestId) {
+      return
+    }
     errorMessage.value = extractOrderApiError(err, '無法載入訂單列表，請稍後再試')
   }
   finally {
-    loading.value = false
+    if (requestId === latestRequestId) {
+      loading.value = false
+    }
   }
 }
 
-watch([role, status], () => {
-  page.value = 1
+watch([role, status, page], ([nextRole, nextStatus], [prevRole, prevStatus]) => {
+  if ((nextRole !== prevRole || nextStatus !== prevStatus) && page.value !== 1) {
+    page.value = 1
+    return
+  }
   void loadOrders()
 })
 
-watch(page, () => {
-  void loadOrders()
+onBeforeUnmount(() => {
+  latestRequestId += 1
 })
 
 await loadOrders()
