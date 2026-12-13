@@ -2,7 +2,6 @@
 set -euo pipefail
 
 image=${1:?Usage: bash .github/scripts/smoke-container.sh IMAGE}
-script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")
 if [[ "$platform" != linux/amd64 ]]; then
   printf 'Expected linux/amd64, got %s\n' "$platform" >&2
@@ -10,41 +9,22 @@ if [[ "$platform" != linux/amd64 ]]; then
 fi
 
 container=''
-mock=''
 cleanup() {
   local status=$?
-  local resource cleanup_failed=0
-  for resource in "$container" "$mock"; do
-    [[ -n "$resource" ]] || continue
+  if [[ -n "$container" ]]; then
     if (( status != 0 )); then
-      printf 'Logs for container %s\n' "$resource" >&2
-      docker logs "$resource" >&2 || true
+      docker logs "$container" >&2 || true
     fi
-    docker rm --force "$resource" >/dev/null || cleanup_failed=1
-  done
-  if (( cleanup_failed )); then
-    exit 1
+    docker rm --force "$container" >/dev/null || exit 1
   fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-app_url=http://127.0.0.1:3000
-mock_url=http://127.0.0.1:54321
-export SMOKE_BOOK_ID=00000000-0000-4000-8000-000000000001
-export SMOKE_BOOK_TITLE='Docker Browse Smoke Book'
-
-# Both containers share a loopback-only network namespace owned by the mock.
-mock=$(docker create --pull=never --platform linux/amd64 --network none \
-  --mount "type=bind,src=$script_dir/mock-supabase.mjs,dst=/tmp/mock-supabase.mjs,readonly" \
-  --env "SMOKE_SUPABASE_URL=$mock_url" --env SMOKE_BOOK_ID --env SMOKE_BOOK_TITLE \
-  --entrypoint node "$image" /tmp/mock-supabase.mjs)
-docker start "$mock" >/dev/null
-
-container=$(docker create --pull=never --platform linux/amd64 --init --network "container:$mock" \
-  --env "NUXT_PUBLIC_APP_BASE_URL=$app_url" \
-  --env "NUXT_PUBLIC_SUPABASE_URL=$mock_url" \
+container=$(docker create --pull=never --platform linux/amd64 --init --network none \
+  --env NUXT_PUBLIC_APP_BASE_URL=http://127.0.0.1:3000 \
+  --env NUXT_PUBLIC_SUPABASE_URL=https://supabase-smoke.invalid \
   --env NUXT_PUBLIC_SUPABASE_KEY=local-smoke-placeholder \
   --env NUXT_PUBLIC_SUPABASE_COOKIE_OPTIONS_SECURE=false \
   "$image")
@@ -57,54 +37,50 @@ if [[ "$uid" == 0 ]]; then
 fi
 printf 'Container user verified (UID %s)\n' "$uid"
 
-docker exec -i --env SMOKE_BOOK_ID --env SMOKE_BOOK_TITLE "$container" node --input-type=module <<'JS'
+docker exec -i "$container" node --input-type=module <<'JS'
+import { readFile, readdir } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 
-function request(url) {
-  return fetch(url, {
+function request(path) {
+  return fetch(`http://127.0.0.1:3000${path}`, {
     redirect: 'error',
     signal: AbortSignal.timeout(3000),
   })
 }
 
-const appUrl = process.env.NUXT_PUBLIC_APP_BASE_URL
-const mockUrl = process.env.NUXT_PUBLIC_SUPABASE_URL
 const deadline = performance.now() + 60_000
-
-async function waitUntilReady(name, check) {
-  while (true) {
-    try {
-      if (await check()) return
-      throw new Error('Unexpected health response')
-    } catch (cause) {
-      if (performance.now() >= deadline) throw new Error(`${name} did not become ready`, { cause })
-      await delay(1000)
+while (true) {
+  try {
+    const health = await request('/api/health')
+    if (health.status !== 200 || (await health.json()).status !== 'ok') {
+      throw new Error(`Unhealthy response from /api/health (HTTP ${health.status})`)
     }
+    break
+  } catch (error) {
+    if (performance.now() >= deadline) throw error
+    await delay(1000)
   }
 }
-
-await waitUntilReady('Application', async () => {
-  const health = await request(new URL('/api/health', appUrl))
-  return health.status === 200 && (await health.json()).status === 'ok'
-})
 console.log('/api/health returned HTTP 200 and status ok')
-await waitUntilReady('Mock Supabase', async () => (await request(new URL('/health', mockUrl))).status === 204)
 
-const home = await request(appUrl)
-const contentType = home.headers.get('content-type') ?? ''
-if (home.status !== 200 || !contentType.startsWith('text/html')) {
-  throw new Error(`Expected an HTML homepage, got HTTP ${home.status} (${contentType})`)
+const assetDir = '.output/public/_nuxt'
+const entries = await readdir(assetDir, { withFileTypes: true })
+const stylesheet = entries.find(entry => entry.isFile() && entry.name.endsWith('.css'))
+if (!stylesheet) throw new Error(`No built stylesheet in ${assetDir}`)
+
+const assetPath = `/_nuxt/${encodeURIComponent(stylesheet.name)}`
+const response = await request(assetPath)
+const contentType = response.headers.get('content-type') ?? ''
+if (response.status !== 200 || contentType.split(';', 1)[0] !== 'text/css') {
+  throw new Error(`Expected CSS from ${assetPath}, got HTTP ${response.status} (${contentType})`)
 }
 
-// Check visible SSR markup, excluding Nuxt's serialized hydration payload.
-const markup = (await home.text()).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-const cards = markup.matchAll(/<a\b[^>]*\shref="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)
-const bookHref = `/books/${process.env.SMOKE_BOOK_ID}`
-const card = Array.from(cards).find(([, href]) => href === bookHref)
-if (!card?.[2].replace(/<[^>]*>/g, ' ').includes(process.env.SMOKE_BOOK_TITLE)) {
-  throw new Error(`Homepage returned HTTP 200 without rendering the Browse result ${bookHref}`)
+const expected = await readFile(`${assetDir}/${stylesheet.name}`)
+const body = Buffer.from(await response.arrayBuffer())
+if (expected.length === 0 || !body.equals(expected)) {
+  throw new Error(`Response from ${assetPath} did not match the non-empty build output`)
 }
-console.log('/ returned HTTP 200 and rendered the Browse book title and detail link in SSR HTML')
+console.log(`${assetPath} returned HTTP 200 and matched the built stylesheet (${body.length} bytes)`)
 JS
 
 docker stop --time 35 "$container" >/dev/null

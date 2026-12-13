@@ -26,13 +26,15 @@ docker image inspect ntust-se-project:prod \
 
 ## 本地 HTTP 測試
 
-建置後在專案根目錄執行與 CI 相同的 Smoke Test。應用程式與臨時 Mock Supabase 容器共用隔離的 loopback。測試使用合成設定，無需對外連線或發布連接埠。
+建置後在專案根目錄執行與 CI 相同的 Smoke Test。測試用合成環境變數啟動單一容器，透過 `--network none` 保留容器內的 loopback，並停用對外連線。
 
 ```bash
 bash .github/scripts/smoke-container.sh ntust-se-project:prod
 ```
 
-Smoke Test 檢查非 root 啟動、`/api/health`、首頁 SSR 是否顯示測試書名和詳情連結，以及容器能否正常停止。Mock 只回應 Browse 預設第一頁的 PostgREST 查詢，測試時才掛載到獨立容器。真實查詢語意、分頁、Migration 與 RLS 由既有 Browse 整合測試驗證。
+Smoke Test 驗證 `linux/amd64`、非 root 執行、`/api/health` 正常回應及容器正常停止。它會從映像內找出一個 Nuxt 產生的 CSS 檔，確認 `/_nuxt/` 的 HTTP 回應為 `200`、媒體類型為 `text/css`，且內容與建置產物一致。
+
+Browse 整合測試使用本地 PostgreSQL 與 PostgREST 驗證搜尋、篩選、分頁、RLS、書籍詳情及刊登可見性，並透過 Nuxt 元件測試驗證首頁篩選與空結果。首頁 SSR 和正式 Supabase 連線在正式部署後驗證。[Browse 測試規格](./sts/modules/browse/STS_browse.md)
 
 若要測試登入、Storage 或郵件，請改用測試環境的設定。Supabase URL 必須同時可由容器與瀏覽器存取。容器內的 `127.0.0.1` 指向容器自身，請依本機 Docker 網路選擇可達的 Supabase 位址。[專案環境變數範本](../.env.example)
 
@@ -86,11 +88,14 @@ docker image inspect "$image_id" \
 
 ### 正式環境 Smoke Test
 
-先在 Portainer 確認 `app` 為 `healthy`。在部署主機外執行下列指令，確認首頁回 HTTP 200，`/api/health` 回 HTTP 200 且 JSON 的 `status` 為 `ok`。完成後用瀏覽器開啟首頁，依該版本的變更以測試帳號驗證相關功能。Compose 健康檢查只反映 Nitro 的回應，正式 HTTPS 路徑、Supabase 與 Resend 需各自驗證。
+先在 Portainer 確認 `app` 為 `healthy`。在部署主機外執行下列指令，確認 `/api/health` 回 HTTP 200 且 JSON 的 `status` 為 `ok`，再確認 `/api/books` 回 HTTP 200 與包含 `books` 陣列的 JSON。`/api/books` 使用部署設定中的 Supabase，`books` 可以是空陣列。
+
+以瀏覽器檢視首頁的原始 HTML，確認首頁回 HTTP 200，且 SSR 已呈現搜尋結果的書名和詳情連結，或在 `books` 為空時顯示「沒有符合條件的書籍」。若畫面出現「暫時無法載入書籍資料」，即使 HTTP 為 200 也應判定失敗。其餘部署相關功能可依該版本的變更以測試帳號驗證，Resend 需另行查驗。
 
 ```bash
 curl -fsS --max-time 10 -o /dev/null -w '%{http_code}\n' https://books.hsiang051.com/
 curl -fsS --max-time 10 -w '\n%{http_code}\n' https://books.hsiang051.com/api/health
+curl -fsS --max-time 10 -w '\n%{http_code}\n' https://books.hsiang051.com/api/books
 ```
 
 ### 手動回滾
