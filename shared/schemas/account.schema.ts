@@ -3,13 +3,15 @@ import {
   NICKNAME_MAX_LENGTH,
   PASSWORD_DIGIT,
   PASSWORD_LETTER,
-  PASSWORD_MAX_LENGTH,
+  PASSWORD_MAX_BYTES,
   PASSWORD_MIN_LENGTH,
 } from '../constants/account'
 
 export const PasswordSchema = z.string()
   .min(PASSWORD_MIN_LENGTH, `密碼長度至少須為 ${PASSWORD_MIN_LENGTH} 個字元`)
-  .max(PASSWORD_MAX_LENGTH, `密碼長度不可超過 ${PASSWORD_MAX_LENGTH} 個字元`)
+  .refine(password => new TextEncoder().encode(password).byteLength <= PASSWORD_MAX_BYTES, {
+    message: `密碼長度不可超過 ${PASSWORD_MAX_BYTES} 個 UTF-8 位元組`,
+  })
   .regex(PASSWORD_LETTER, '密碼須包含至少一個英文字母')
   .regex(PASSWORD_DIGIT, '密碼須包含至少一個數字')
 
