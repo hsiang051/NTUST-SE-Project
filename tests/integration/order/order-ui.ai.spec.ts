@@ -57,7 +57,10 @@ function readEventQuery(event: EndpointTestEvent): Record<string, string> {
 
 async function readEventJsonBody(event: EndpointTestEvent): Promise<unknown> {
   if (event.web?.request) {
-    return await event.web.request.clone().json()
+    return await event.web.request.json()
+  }
+  if (typeof event._requestBody === 'string') {
+    return JSON.parse(event._requestBody) as unknown
   }
   if (event._requestBody !== undefined) {
     return await new Response(event._requestBody as BodyInit).json()
@@ -433,11 +436,12 @@ describe('[FR-012][FR-013][FR-014][FR-015][FR-016][BR-002][BR-011][NFR-003][NFR-
   })
 
   it('[FR-013][FR-016][BR-011][BR-013] /orders/:id 賣家可於待出貨出貨並即時更新物流資訊，或主動取消後立即遮罩個資', async () => {
+    let shipBody: unknown
+    let cancelBody: unknown
     handlers.authMe.mockImplementation(() => makeProfile(SELLER_ID))
     handlers.getOrder.mockImplementation(() => makeDetail({ status: 'PENDING_SHIPMENT' }))
     handlers.shipOrder.mockImplementation(async (event) => {
-      const body = await readEventJsonBody(event)
-      expect(body).toStrictEqual({ shippingMethod: '宅配測試', trackingNumber: 'TW-2026-001' })
+      shipBody = await readEventJsonBody(event)
       return makeDetail({ status: 'SHIPPING' })
     })
 
@@ -451,16 +455,17 @@ describe('[FR-012][FR-013][FR-014][FR-015][FR-016][BR-002][BR-011][NFR-003][NFR-
     await shipWrapper.get('input[name="shippingMethod"]').setValue('宅配測試')
     await shipWrapper.get('input[name="trackingNumber"]').setValue('TW-2026-001')
     await shipWrapper.get('form').trigger('submit')
-    await flushPromises()
 
-    expect(handlers.shipOrder).toHaveBeenCalledTimes(1)
-    expect(shipWrapper.text()).toContain('運送中')
-    expect(shipWrapper.text()).toContain('TW-2026-001')
+    await vi.waitFor(() => {
+      expect(handlers.shipOrder).toHaveBeenCalledTimes(1)
+      expect(shipWrapper.text()).toContain('運送中')
+      expect(shipWrapper.text()).toContain('TW-2026-001')
+    })
+    expect(shipBody).toStrictEqual({ shippingMethod: '宅配測試', trackingNumber: 'TW-2026-001' })
 
     handlers.getOrder.mockImplementation(() => makeDetail({ status: 'PENDING_SHIPMENT' }))
     handlers.cancelOrder.mockImplementation(async (event) => {
-      const body = await readEventJsonBody(event)
-      expect(body).toStrictEqual({ reason: '缺貨取消' })
+      cancelBody = await readEventJsonBody(event)
       return makeDetail({
         status: 'CANCELLED',
         recipientPii: null,
@@ -475,11 +480,13 @@ describe('[FR-012][FR-013][FR-014][FR-015][FR-016][BR-002][BR-011][NFR-003][NFR-
     await button(cancelWrapper, '取消訂單').trigger('click')
     await cancelWrapper.get('textarea[name="reason"]').setValue('缺貨取消')
     await button(cancelWrapper, '確認取消訂單').trigger('click')
-    await flushPromises()
 
-    expect(handlers.cancelOrder).toHaveBeenCalledTimes(1)
-    expect(cancelWrapper.text()).toContain('已取消')
-    expect(cancelWrapper.text()).toContain('收件資訊已遮罩')
+    await vi.waitFor(() => {
+      expect(handlers.cancelOrder).toHaveBeenCalledTimes(1)
+      expect(cancelWrapper.text()).toContain('已取消')
+      expect(cancelWrapper.text()).toContain('收件資訊已遮罩')
+    })
+    expect(cancelBody).toStrictEqual({ reason: '缺貨取消' })
     expect(cancelWrapper.html()).not.toContain('0000000')
     expect(cancelWrapper.find('input[name="shippingMethod"]').exists()).toBe(false)
   })
