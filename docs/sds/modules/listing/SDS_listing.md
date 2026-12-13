@@ -425,7 +425,7 @@ interface ListingService {
 
 | 表 | SELECT Policy（`TO anon, authenticated`） |
 | :--- | :--- |
-| `listings` | `status = 'ACTIVE' OR seller_id = (SELECT auth.uid())`。匿名 `auth.uid()` 為空，只能讀 `ACTIVE`；本人 Service 另以可信賣家 ID 過濾。 |
+| `listings` | 公開角色可見 `ACTIVE`。登入者若為仍有效且未刪除的本人，亦可見本人刊登；本人 Service 另以可信賣家 ID 過濾。 |
 | `books` | `EXISTS (SELECT 1 FROM public.listings l WHERE l.book_id = books.id)`。子查詢受 `listings` RLS 篩選，需至少一筆可見的關聯刊登。 |
 | `listing_photos` | `EXISTS (SELECT 1 FROM public.listings l WHERE l.id = listing_photos.listing_id)`。照片明細比照刊登可見性。 |
 
@@ -456,7 +456,7 @@ GRANT SELECT ON public.browse_active_listings TO anon, authenticated;
 
 ### 6.3 核心寫入／特權 RPC
 
-下列介面均為 SDS 規格，參數一律以具名欄位綁定。`p_input jsonb` 的內容對應各操作已檢核的 DTO（建立時 ISBN 已正規化），回傳本次異動後的書目、刊登及照片資料供 Repository 映射。賣家身分 `p_actor_id` 由 Nitro 建立。RPC 重讀存在且未停用的帳號，建立及重新上架另重驗 Email，並將帳號狀態鎖在交易內（例如 `FOR SHARE`）。更新用 `SELECT … FOR UPDATE` 鎖住刊登列，重驗原狀態和擁有權後才讀寫附屬資料。所有違反前置條件的操作回滾整筆交易。
+下列介面均為 SDS 規格，參數一律以具名欄位綁定。`p_input jsonb` 的內容對應各操作已檢核的 DTO（建立時 ISBN 已正規化），五支 RPC 回傳 `jsonb` 物件，由 `book`（`books` 資料列）、`listing`（`listings` 資料列）及 `photos`（依 `position` 排序的 `listing_photos` 資料列陣列）組成。欄位沿用資料庫 snake_case，Repository 再映射對外 DTO 與圖片 URL。賣家身分 `p_actor_id` 由 Nitro 建立。RPC 重讀存在且未停用的帳號，建立及重新上架另重驗 Email，並將帳號狀態鎖在交易內（例如 `FOR SHARE`）。更新用 `SELECT … FOR UPDATE` 鎖住刊登列，重驗原狀態和擁有權後才讀寫附屬資料。所有違反前置條件的操作回滾整筆交易。
 
 | RPC（`public`） | 交易內容 |
 | :--- | :--- |

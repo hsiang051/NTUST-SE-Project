@@ -1,7 +1,7 @@
 export const RECIPIENT_NAME_MAX_LENGTH = 100
 export const RECIPIENT_PHONE_MIN_LENGTH = 7
 export const RECIPIENT_PHONE_MAX_LENGTH = 20
-export const RECIPIENT_PHONE_PATTERN = /^[0-9+\-\s()]+$/
+export const RECIPIENT_PHONE_PATTERN = /^[0-9+\- ()]+$/
 export const RECIPIENT_ADDRESS_MAX_LENGTH = 300
 export const STORE_CHAIN_MAX_LENGTH = 50
 export const STORE_NAME_MAX_LENGTH = 100
