@@ -76,15 +76,26 @@ export function isolatedDatabase(lastMigration: number) {
     throw new Error(message)
   }
 
-  async function contest(winnerSql: string, contenderSql: string) {
+  async function waitForSession(ready: () => boolean, connection: ReturnType<typeof session>, message: string) {
+    try {
+      await waitUntil(ready, connection.ended, message)
+    }
+    catch (error) {
+      if (!connection.ended()) throw error
+      const result = await connection.finished
+      throw new Error(message + ': ' + result.stderr.trim(), { cause: error })
+    }
+  }
+
+  async function contest(winnerSql: string, contenderSql: string, whileBlocked?: () => Promise<void>) {
     const first = session('afs_winner')
     let second: ReturnType<typeof session> | undefined
     try {
       first.write(`BEGIN; SET LOCAL ROLE service_role;\n${winnerSql}\n\\echo AFS_LOCK_HELD\n`)
-      await waitUntil(() => first.output().includes('AFS_LOCK_HELD'), first.ended, 'The winning RPC did not hold its transaction open')
+      await waitForSession(() => first.output().includes('AFS_LOCK_HELD'), first, 'The winning RPC did not hold its transaction open')
       second = session('afs_contender')
       second.end(`SET ROLE service_role;\n${contenderSql}\n`)
-      await waitUntil(
+      await waitForSession(
         () => sql(`
           SELECT EXISTS (
             SELECT FROM pg_stat_activity
@@ -96,15 +107,32 @@ export function isolatedDatabase(lastMigration: number) {
               )
           );
         `) === 't',
-        second.ended,
+        second,
         'The competing RPC did not block on the winning transaction',
       )
+      await whileBlocked?.()
       first.end('COMMIT;\n')
       return await Promise.all([first.finished, second.finished])
     }
     finally {
       first.stop()
       second?.stop()
+    }
+  }
+
+  async function whileHolding<T>(lockingSql: string, observe: () => Promise<T>) {
+    const holder = session('baseline_lock_holder')
+    try {
+      holder.write(`BEGIN;\n${lockingSql}\n\\echo BASELINE_LOCK_HELD\n`)
+      await waitForSession(() => holder.output().includes('BASELINE_LOCK_HELD'), holder, 'The fixture did not acquire its lock')
+      const observation = await observe()
+      holder.end('COMMIT;\n')
+      const result = await holder.finished
+      if (result.code !== 0) throw new Error('The fixture could not release its transaction: ' + result.stderr)
+      return observation
+    }
+    finally {
+      holder.stop()
     }
   }
 
@@ -117,6 +145,13 @@ export function isolatedDatabase(lastMigration: number) {
       'exec', container, 'sh', '-ec',
       'until pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.2; done',
     ], { timeout: 30_000 })
+    if (lastMigration >= 11) {
+      // Match the Supabase CLI bootstrap before applying project migrations as postgres.
+      execFileSync('docker', [
+        'exec', container, 'psql', '-Xq', '-U', 'supabase_admin', '-d', 'postgres',
+        '-v', 'ON_ERROR_STOP=1', '-c', 'CREATE EXTENSION IF NOT EXISTS pg_cron;',
+      ], { timeout: 15_000, stdio: 'pipe' })
+    }
     for (const file of migrations) sql(readFileSync(file, 'utf8'))
   }
 
@@ -153,5 +188,5 @@ export function isolatedDatabase(lastMigration: number) {
     return { buyerId, sellerId, outsiderId, orderId, listingId, receivedAt }
   }
 
-  return { sql, contest, seedOrder, start, stop }
+  return { sql, contest, whileHolding, seedOrder, start, stop }
 }

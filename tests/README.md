@@ -45,6 +45,18 @@ describe('[NFR-002][UT-ORD-02] OrderStateMachine', () => {
 
 單獨執行可用 `pnpm test:integration tests/integration/account/account-schema.ai.spec.ts`。這批測試只套用 `0000`，驗證 `INT-ACC-04`、`INT-ACC-05`、`INT-INF-04` 的資料庫部分。完整流程仍需後續遷移和 API 測試。
 
+## 共用資料庫基線整合測試
+
+下列測試使用專案鎖定的 Supabase PostgreSQL 17 映像與獨立 Docker 容器，每組在空白業務 schema 套用可用的正式 Migration。平台測試另要求 `0000`～`0011` 各有唯一的正式檔案。開發初期缺少檔案、資料表、RPC 或權限時，測試回報 RED。容器結束後移除，無需連線到共用資料庫。
+
+| 需求範圍 | 測試 |
+| --- | --- |
+| Migration 順序、RLS、有效授權、預設值與 `pg_cron` | `shared-infra/database-migrations.ai.spec.ts`、`shared-infra/cron-database.ai.spec.ts` |
+| Auth、Token 競爭、私有檔案及刪帳／停用 | `account/auth-contract.ai.spec.ts`、`account/account-lifecycle.ai.spec.ts` |
+| 刊登與公開瀏覽、訂單、後台管理與售後 | `listing/listing-database.ai.spec.ts`、`order/order-database.ai.spec.ts`、`admin/admin-database.ai.spec.ts`、`after-sales/*.ai.spec.ts` |
+
+可用 `pnpm test --maxWorkers=3` 執行專案測試。After-Sales 沿用原有 Migration 前置檢查。完成全序遷移後，確認 `INT-AFS-02` 的評價及 `INT-AFS-04` 的競爭組合都有實際執行。API、UI、郵件與私有 Storage 的步驟由各模組在接上正式資料庫後驗收。
+
 ## After-sales 真實整合測試
 
 `review-immutable.ai.spec.ts` 與 `dispute-race.ai.spec.ts` 各自啟動獨立的 PostgreSQL 容器，按編號套用版本控制中的正式 migration。前者需要 `0000`～`0009`，後者需要 `0000`～`0011` 才能呼叫正式逾期函式。缺少任一檔案時，對應案例會標示為 skipped。
