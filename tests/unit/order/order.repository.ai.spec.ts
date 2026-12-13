@@ -1,0 +1,288 @@
+/**
+ * [FR-013][FR-014][NFR-009][UT-ORD-19] Shipment projection and recipient PII visibility in SupabaseOrderRepository.
+ */
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { H3Event } from 'h3'
+import { describe, expect, it, vi } from 'vitest'
+import { AppError, ERROR_CODES } from '#shared/constants/error-codes'
+import type { AuthContext } from '#shared/types/auth'
+import type { SupabaseClientProvider } from '#server/modules/shared-infra/supabase.client'
+import {
+  type OrderFulfillmentRpcRow,
+  createOrderRepository,
+} from '#server/modules/order/order.repository'
+
+const BUYER_ID = '11111111-1111-4111-8111-111111111111'
+const SELLER_ID = '22222222-2222-4222-8222-222222222222'
+const LISTING_ID = '55555555-5555-4555-8555-555555555555'
+const ORDER_ID = '66666666-6666-4666-8666-666666666666'
+const SHIPMENT_ID = '88888888-8888-4888-8888-888888888888'
+
+const CREATED_AT = '2026-12-12T00:00:00.000Z'
+const SHIP_DEADLINE = '2026-12-15T00:00:00.000Z'
+const SHIPPED_AT = '2026-12-13T10:00:00.000Z'
+const PICKED_UP_AT = '2026-12-15T06:00:00.000Z'
+const CONFIRM_DEADLINE = '2026-12-18T06:00:00.000Z'
+
+function makeActor(userId: string): AuthContext {
+  return {
+    userId,
+    email: `${userId}@example.test`,
+    role: 'MEMBER',
+    isEmailVerified: true,
+    isActive: true,
+  }
+}
+
+function makeFulfillmentRow(overrides: Partial<OrderFulfillmentRpcRow> = {}): OrderFulfillmentRpcRow {
+  return {
+    id: ORDER_ID,
+    listing_id: LISTING_ID,
+    buyer_id: BUYER_ID,
+    seller_id: SELLER_ID,
+    closing_price: 250,
+    snapshot_book_title: '測試書甲',
+    snapshot_book_author: '作者甲',
+    snapshot_book_isbn: '9780804429573',
+    snapshot_book_publisher: '測試出版社',
+    snapshot_book_edition: '初版',
+    snapshot_book_category: 'COMPUTER_IT',
+    snapshot_book_cover_url: 'https://example.test/cover.jpg',
+    snapshot_condition: '無劃記',
+    status: 'SHIPPING',
+    delivery_type: 'HOME_DELIVERY',
+    cancelled_by: null,
+    cancel_reason: null,
+    created_at: CREATED_AT,
+    updated_at: SHIPPED_AT,
+    ship_deadline: SHIP_DEADLINE,
+    confirm_deadline: null,
+    review_deadline: null,
+    shipment_id: SHIPMENT_ID,
+    shipment_order_id: ORDER_ID,
+    shipping_method: '宅配測試',
+    tracking_number: 'TW-2026-001',
+    shipment_status: 'SHIPPED',
+    shipped_at: SHIPPED_AT,
+    picked_up_at: null,
+    ...overrides,
+  }
+}
+
+function makePiiDbRow(status: 'SHIPPING' | 'PENDING_CONFIRMATION') {
+  return {
+    buyer_id: BUYER_ID,
+    seller_id: SELLER_ID,
+    status,
+    delivery_type: 'HOME_DELIVERY' as const,
+    recipient_name: '測試收件人',
+    recipient_phone: '0000000',
+    recipient_address: '測試地址甲',
+    store_chain: null,
+    store_name: null,
+  }
+}
+
+function setupRepository(options: { piiResult?: { data: unknown; error: unknown } } = {}) {
+  const rpc = vi.fn()
+  const maybeSingle = vi.fn().mockResolvedValue(options.piiResult ?? { data: null, error: null })
+  const queryBuilder = {
+    select: vi.fn().mockReturnThis(),
+    eq: vi.fn().mockReturnThis(),
+    in: vi.fn().mockReturnThis(),
+    maybeSingle,
+  }
+  const from = vi.fn().mockReturnValue(queryBuilder)
+  const serviceClient = { rpc, from } as unknown as SupabaseClient
+  const userClient = { rpc: vi.fn(), from: vi.fn() } as unknown as SupabaseClient
+
+  const clients: SupabaseClientProvider = {
+    getUserClient: vi.fn(async (_event: H3Event) => userClient),
+    getServiceRoleClient: vi.fn(() => serviceClient),
+  }
+
+  const repository = createOrderRepository(clients)
+  return { repository, rpc, from, maybeSingle, clients }
+}
+
+describe('[FR-013][FR-014][NFR-009][UT-ORD-19] SupabaseOrderRepository 出貨與取貨 RPC 物流投影', () => {
+  it('[FR-013][NFR-009][UT-ORD-19] shipOrderAtomic 映射完整書目、SHIPPED 物流且保留賣家合法收件投影', async () => {
+    const { repository, rpc } = setupRepository({
+      piiResult: { data: makePiiDbRow('SHIPPING'), error: null },
+    })
+    const seller = makeActor(SELLER_ID)
+    const receivedAt = new Date('2026-12-13T09:59:59.000Z')
+
+    rpc.mockResolvedValueOnce({ data: makeFulfillmentRow(), error: null })
+
+    const detail = await repository.shipOrderAtomic(seller, {
+      orderId: ORDER_ID,
+      shippingMethod: '宅配測試',
+      trackingNumber: 'TW-2026-001',
+      receivedAt,
+    })
+
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('ship_order_atomic', {
+      p_order_id: ORDER_ID,
+      p_seller_id: SELLER_ID,
+      p_shipping_method: '宅配測試',
+      p_tracking_number: 'TW-2026-001',
+      p_received_at: receivedAt.toISOString(),
+    })
+    expect(detail.status).toBe('SHIPPING')
+    expect(detail.shipment).toStrictEqual({
+      id: SHIPMENT_ID,
+      orderId: ORDER_ID,
+      shippingMethod: '宅配測試',
+      trackingNumber: 'TW-2026-001',
+      status: 'SHIPPED',
+      shippedAt: SHIPPED_AT,
+      pickedUpAt: null,
+    })
+    expect(detail.isRecipientPiiMasked).toBe(false)
+    expect(detail.recipientPii).toStrictEqual({
+      deliveryType: 'HOME_DELIVERY',
+      recipientName: '測試收件人',
+      recipientPhone: '0000000',
+      recipientAddress: '測試地址甲',
+      storeChain: null,
+      storeName: null,
+    })
+  })
+
+  it('[FR-014][NFR-009][UT-ORD-19] markPickedUpAtomic 映射 DELIVERED 物流、指定取貨時間與買家投影，無個資時明確遮罩', async () => {
+    const { repository, rpc } = setupRepository({
+      piiResult: { data: makePiiDbRow('PENDING_CONFIRMATION'), error: null },
+    })
+    const buyer = makeActor(BUYER_ID)
+
+    rpc.mockResolvedValueOnce({
+      data: makeFulfillmentRow({
+        status: 'PENDING_CONFIRMATION',
+        updated_at: PICKED_UP_AT,
+        confirm_deadline: CONFIRM_DEADLINE,
+        shipment_status: 'DELIVERED',
+        picked_up_at: PICKED_UP_AT,
+      }),
+      error: null,
+    })
+
+    const detail = await repository.markPickedUpAtomic(buyer, ORDER_ID)
+
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('mark_order_picked_up_atomic', {
+      p_order_id: ORDER_ID,
+      p_buyer_id: BUYER_ID,
+    })
+    expect(detail.status).toBe('PENDING_CONFIRMATION')
+    expect(detail.confirmDeadline).toBe(CONFIRM_DEADLINE)
+    expect(detail.shipment).toStrictEqual({
+      id: SHIPMENT_ID,
+      orderId: ORDER_ID,
+      shippingMethod: '宅配測試',
+      trackingNumber: 'TW-2026-001',
+      status: 'DELIVERED',
+      shippedAt: SHIPPED_AT,
+      pickedUpAt: PICKED_UP_AT,
+    })
+    expect(detail.isRecipientPiiMasked).toBe(false)
+    expect(detail.recipientPii?.recipientAddress).toBe('測試地址甲')
+
+    // When PII query yields null, repository enforces masked flag
+    const maskedRepo = setupRepository({ piiResult: { data: null, error: null } })
+    maskedRepo.rpc.mockResolvedValueOnce({
+      data: makeFulfillmentRow({
+        status: 'PENDING_CONFIRMATION',
+        confirm_deadline: CONFIRM_DEADLINE,
+        shipment_status: 'DELIVERED',
+        picked_up_at: PICKED_UP_AT,
+      }),
+      error: null,
+    })
+    const maskedDetail = await maskedRepo.repository.markPickedUpAtomic(buyer, ORDER_ID)
+    expect(maskedDetail.recipientPii).toBeNull()
+    expect(maskedDetail.isRecipientPiiMasked).toBe(true)
+  })
+
+  it('[FR-013][FR-014][UT-ORD-19] RPC 回傳缺少物流欄位、單號不符或取貨缺 picked_up_at 一律拋出 500 INTERNAL_ERROR', async () => {
+    const seller = makeActor(SELLER_ID)
+    const buyer = makeActor(BUYER_ID)
+
+    const invalidShipRows: ReadonlyArray<Partial<OrderFulfillmentRpcRow>> = [
+      { shipment_id: null },
+      { shipping_method: null },
+      { tracking_number: null },
+      { shipped_at: null },
+      { shipment_order_id: LISTING_ID },
+    ]
+
+    for (const overrides of invalidShipRows) {
+      const { repository, rpc } = setupRepository()
+      rpc.mockResolvedValueOnce({ data: makeFulfillmentRow(overrides), error: null })
+      await expect(
+        repository.shipOrderAtomic(seller, {
+          orderId: ORDER_ID,
+          shippingMethod: '宅配測試',
+          trackingNumber: 'TW-2026-001',
+          receivedAt: new Date(SHIPPED_AT),
+        }),
+      ).rejects.toMatchObject({
+        httpStatus: 500,
+        code: ERROR_CODES.INTERNAL_ERROR,
+      })
+    }
+
+    const invalidPickupRows: ReadonlyArray<Partial<OrderFulfillmentRpcRow>> = [
+      { status: 'PENDING_CONFIRMATION', shipment_status: 'DELIVERED', picked_up_at: null },
+      { status: 'PENDING_CONFIRMATION', shipment_status: 'SHIPPED', picked_up_at: PICKED_UP_AT },
+    ]
+
+    for (const overrides of invalidPickupRows) {
+      const { repository, rpc } = setupRepository()
+      rpc.mockResolvedValueOnce({ data: makeFulfillmentRow(overrides), error: null })
+      await expect(repository.markPickedUpAtomic(buyer, ORDER_ID)).rejects.toMatchObject({
+        httpStatus: 500,
+        code: ERROR_CODES.INTERNAL_ERROR,
+      })
+    }
+  })
+
+  it('[FR-013][FR-014][UT-ORD-19] 將資料庫 RPC 錯誤前綴正確映射為 AppError', async () => {
+    const seller = makeActor(SELLER_ID)
+    const buyer = makeActor(BUYER_ID)
+
+    const { repository: shipRepo, rpc: shipRpc } = setupRepository()
+    shipRpc.mockResolvedValueOnce({
+      data: null,
+      error: { message: 'DEADLINE_EXPIRED:SHIP_DEADLINE_PASSED' },
+    })
+    await expect(
+      shipRepo.shipOrderAtomic(seller, {
+        orderId: ORDER_ID,
+        shippingMethod: '宅配測試',
+        trackingNumber: 'TW-2026-001',
+        receivedAt: new Date(SHIP_DEADLINE),
+      }),
+    ).rejects.toMatchObject({
+      httpStatus: 422,
+      code: ERROR_CODES.DEADLINE_EXPIRED,
+    })
+
+    const { repository: pickupRepo, rpc: pickupRpc } = setupRepository()
+    pickupRpc.mockResolvedValueOnce({
+      data: null,
+      error: { message: 'INTERNAL_ERROR:SHIPPED_SHIPMENT_MISSING' },
+    })
+    let caught: unknown
+    try {
+      await pickupRepo.markPickedUpAtomic(buyer, ORDER_ID)
+    }
+    catch (err) {
+      caught = err
+    }
+    expect(caught).toBeInstanceOf(AppError)
+    expect(caught).toMatchObject({
+      httpStatus: 500,
+      code: ERROR_CODES.INTERNAL_ERROR,
+    })
+  })
+})
