@@ -8,7 +8,7 @@
  * [FR-016][BR-013][NFR-002][UT-ORD-14] Reject manual cancellation after shipping starts.
  * [FR-012][BR-003][BR-012][UT-ORD-15] Snapshot immutability across catalog/setting updates.
  * [BR-011][NFR-005][NFR-009][UT-ORD-16] Reject third-party detail reads and mask completed seller PII.
- * [NFR-005][NFR-006][NFR-009][UT-ORD-17] Explicit admin recipient PII viewing requires synchronous audit log.
+ * [NFR-005][NFR-006][NFR-009][UT-ORD-17] Explicit admin recipient PII viewing delegates verified context to atomic audited RPC.
  * [FR-024][UT-ORD-18] Open-order detection for account deletion guard.
  * [FR-022][NFR-006][NFR-009][UT-ORD-20] Ordinary admin order detail stays masked without PII read or audit.
  */
@@ -524,13 +524,13 @@ describe('[FR-022][FR-024][BR-011][NFR-005][NFR-006][NFR-009][UT-ORD-16][UT-ORD-
     expect(repository.findRecipientPiiByOrderId).toHaveBeenCalledExactlyOnceWith(buyer, ORDER_ID)
   })
 
-  it('[NFR-005][NFR-006][NFR-009][UT-ORD-17] 管理員顯式查閱收件資訊須核對身分與情境，稽核成功才交付、失敗回 500 無個資', async () => {
+  it('[NFR-005][NFR-006][NFR-009][UT-ORD-17] 管理員顯式查閱收件資訊須核對身分與情境，委派原子稽核 RPC 並防範錯誤洩漏個資', async () => {
     const { service, repository, auditLog } = setupService()
     const admin = makeAuth({ userId: ADMIN_ID, email: 'admin@example.test', role: 'ADMIN' })
     const member = makeAuth({ userId: OTHER_USER_ID, role: 'MEMBER' })
     const suspendedAdmin = makeAuth({ userId: ADMIN_ID, role: 'ADMIN', isActive: false })
 
-    // Invalid admin / mismatched context must not read PII or append audit
+    // Invalid admin / mismatched context must not call repository or append audit
     await expect(
       service.getRecipientPiiForAdmin(member, ORDER_ID, { context: 'ORDER', orderId: ORDER_ID }),
     ).rejects.toMatchObject({ httpStatus: 403, code: ERROR_CODES.FORBIDDEN })
@@ -547,58 +547,71 @@ describe('[FR-022][FR-024][BR-011][NFR-005][NFR-006][NFR-009][UT-ORD-16][UT-ORD-
       }),
     ).rejects.toMatchObject({ httpStatus: 404, code: ERROR_CODES.NOT_FOUND })
 
+    await expect(
+      service.getRecipientPiiForAdmin(admin, ORDER_ID, {
+        context: 'DISPUTE',
+        orderId: ORDER_ID,
+        disputeId: '   ',
+      }),
+    ).rejects.toMatchObject({ httpStatus: 404, code: ERROR_CODES.NOT_FOUND })
+
     expect(repository.findRecipientPiiForAdmin).not.toHaveBeenCalled()
     expect(auditLog.record).not.toHaveBeenCalled()
 
-    // Order context succeeds with synchronous audit log
+    // Order context delegates verified ORDER context without duplicate service-level audit
     const pii = makeHomePii()
+    const orderContext = { context: 'ORDER', orderId: ORDER_ID } as const
     repository.findRecipientPiiForAdmin.mockResolvedValueOnce(pii)
-    const orderResult = await service.getRecipientPiiForAdmin(admin, ORDER_ID, {
-      context: 'ORDER',
-      orderId: ORDER_ID,
-    })
+    const orderResult = await service.getRecipientPiiForAdmin(admin, ORDER_ID, orderContext)
     expect(orderResult).toStrictEqual(pii)
-    expect(auditLog.record).toHaveBeenCalledWith({
-      operatorId: ADMIN_ID,
-      actionType: 'RECIPIENT_PII_VIEW',
-      targetEntity: 'ORDER',
-      targetId: ORDER_ID,
-      previousState: null,
-      newState: null,
-      note: 'ORDER',
-    })
+    expect(repository.findRecipientPiiForAdmin).toHaveBeenCalledExactlyOnceWith(admin, ORDER_ID, orderContext)
+    expect(auditLog.record).not.toHaveBeenCalled()
 
-    // Dispute context includes disputeId in fixed note
+    // Dispute context delegates verified DISPUTE context without duplicate service-level audit
+    const disputeContext = { context: 'DISPUTE', orderId: ORDER_ID, disputeId: DISPUTE_ID } as const
     repository.findRecipientPiiForAdmin.mockResolvedValueOnce(pii)
-    const disputeResult = await service.getRecipientPiiForAdmin(admin, ORDER_ID, {
-      context: 'DISPUTE',
-      orderId: ORDER_ID,
-      disputeId: DISPUTE_ID,
-    })
+    const disputeResult = await service.getRecipientPiiForAdmin(admin, ORDER_ID, disputeContext)
     expect(disputeResult).toStrictEqual(pii)
-    expect(auditLog.record).toHaveBeenLastCalledWith({
-      operatorId: ADMIN_ID,
-      actionType: 'RECIPIENT_PII_VIEW',
-      targetEntity: 'ORDER',
-      targetId: ORDER_ID,
-      previousState: null,
-      newState: null,
-      note: `DISPUTE:${DISPUTE_ID}`,
-    })
+    expect(repository.findRecipientPiiForAdmin).toHaveBeenLastCalledWith(admin, ORDER_ID, disputeContext)
+    expect(auditLog.record).not.toHaveBeenCalled()
 
-    // Audit write failure propagates 500 INTERNAL_ERROR without PII
-    repository.findRecipientPiiForAdmin.mockResolvedValueOnce(pii)
-    auditLog.record.mockRejectedValueOnce(new AppError('INTERNAL_ERROR'))
-    let caught: unknown
+    // Audit / RPC AppError 500 failure propagates without leaking PII
+    repository.findRecipientPiiForAdmin.mockRejectedValueOnce(new AppError(500, ERROR_CODES.INTERNAL_ERROR))
+    let caughtAppError: unknown
     try {
-      await service.getRecipientPiiForAdmin(admin, ORDER_ID, { context: 'ORDER', orderId: ORDER_ID })
+      await service.getRecipientPiiForAdmin(admin, ORDER_ID, orderContext)
     }
     catch (err) {
-      caught = err
+      caughtAppError = err
     }
-    expect(caught).toMatchObject({ httpStatus: 500, code: ERROR_CODES.INTERNAL_ERROR })
-    expect(JSON.stringify(caught)).not.toContain(pii.recipientPhone)
-    expect(JSON.stringify(caught)).not.toContain(pii.recipientName)
+    expect(caughtAppError).toMatchObject({ httpStatus: 500, code: ERROR_CODES.INTERNAL_ERROR })
+    expect(JSON.stringify(caughtAppError)).not.toContain(pii.recipientPhone)
+    expect(JSON.stringify(caughtAppError)).not.toContain(pii.recipientName)
+
+    // Unexpected Error is normalized to AppError 500 INTERNAL_ERROR without leaking PII or message
+    repository.findRecipientPiiForAdmin.mockRejectedValueOnce(
+      new Error(`audit failed for ${pii.recipientName} ${pii.recipientPhone}`),
+    )
+    let caughtUnexpected: unknown
+    try {
+      await service.getRecipientPiiForAdmin(admin, ORDER_ID, orderContext)
+    }
+    catch (err) {
+      caughtUnexpected = err
+    }
+    expect(caughtUnexpected).toBeInstanceOf(AppError)
+    expect(caughtUnexpected).toMatchObject({ httpStatus: 500, code: ERROR_CODES.INTERNAL_ERROR })
+    expect(JSON.stringify(caughtUnexpected)).not.toContain(pii.recipientPhone)
+    expect(JSON.stringify(caughtUnexpected)).not.toContain(pii.recipientName)
+
+    // OrderService works cleanly when optional auditLog dependency is omitted
+    const serviceWithoutAudit = createOrderService({
+      repository,
+      clock: new SystemDeadlineClock(),
+    })
+    repository.findRecipientPiiForAdmin.mockResolvedValueOnce(pii)
+    expect(await serviceWithoutAudit.getRecipientPiiForAdmin(admin, ORDER_ID, orderContext)).toStrictEqual(pii)
+    expect(repository.findRecipientPiiForAdmin).toHaveBeenLastCalledWith(admin, ORDER_ID, orderContext)
   })
 
   it('[FR-022][NFR-006][NFR-009][UT-ORD-20] 普通後台詳情僅查詢安全欄位、固定遮罩且零稽核呼叫', async () => {
