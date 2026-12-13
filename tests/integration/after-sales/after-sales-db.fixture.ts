@@ -145,6 +145,13 @@ export function isolatedDatabase(lastMigration: number) {
       'exec', container, 'sh', '-ec',
       'until pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.2; done',
     ], { timeout: 30_000 })
+    if (lastMigration >= 11) {
+      // Match the Supabase CLI bootstrap before applying project migrations as postgres.
+      execFileSync('docker', [
+        'exec', container, 'psql', '-Xq', '-U', 'supabase_admin', '-d', 'postgres',
+        '-v', 'ON_ERROR_STOP=1', '-c', 'CREATE EXTENSION IF NOT EXISTS pg_cron;',
+      ], { timeout: 15_000, stdio: 'pipe' })
+    }
     for (const file of migrations) sql(readFileSync(file, 'utf8'))
   }
 
