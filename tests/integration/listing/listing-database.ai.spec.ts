@@ -63,7 +63,7 @@ describe('[FR-005][FR-008][NFR-005][INT-LST-02] 刊登交易回滾與權限', ()
     const seller = db.member()
     const title = '相片回滾 ' + randomUUID()
     const paths = [photo(seller), photo(seller)]
-    const statement = create(seller, title, null, null)
+    const statement = create(seller, title, null, null, paths)
     expect(db.sql(`BEGIN;
       CREATE FUNCTION pg_temp.reject_second_listing_photo() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN
