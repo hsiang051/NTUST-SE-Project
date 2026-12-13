@@ -162,14 +162,25 @@ export class SupabaseBrowseRepository implements BrowseRepository {
     const sellers = new Map<string, ActiveListingDto['seller']>()
 
     for (let offset = 0; offset < ids.length; offset += DETAIL_BATCH_SIZE) {
-      const { data, error } = await this.client.from('public_user_profiles')
-        .select('id, nickname, average_rating')
-        .in('id', ids.slice(offset, offset + DETAIL_BATCH_SIZE))
-        .overrideTypes<PublicSellerRow[], { merge: false }>()
-      if (error) throw new AppError('INTERNAL_ERROR')
+      let pending = ids.slice(offset, offset + DETAIL_BATCH_SIZE)
 
-      for (const row of data) {
-        sellers.set(row.id, { nickname: row.nickname, averageRating: row.average_rating })
+      // A short batch may reflect the Data API row cap, so keep fetching unresolved IDs until no progress.
+      while (pending.length > 0) {
+        const { data, error } = await this.client.from('public_user_profiles')
+          .select('id, nickname, average_rating')
+          .in('id', pending)
+          .overrideTypes<PublicSellerRow[], { merge: false }>()
+        if (error) throw new AppError('INTERNAL_ERROR')
+
+        const unresolved = new Set(pending)
+        for (const row of data) {
+          if (unresolved.delete(row.id)) {
+            sellers.set(row.id, { nickname: row.nickname, averageRating: row.average_rating })
+          }
+        }
+
+        if (unresolved.size === pending.length) break
+        pending = [...unresolved]
       }
     }
 
