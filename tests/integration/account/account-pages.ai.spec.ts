@@ -4,7 +4,7 @@
 import type { UserProfileDto } from '#shared/types/account'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import { flushPromises } from '@vue/test-utils'
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import LoginPage from '~/pages/auth/login.vue'
 import ProfilePage from '~/pages/profile/index.vue'
 import { formatTaipeiDateTime } from '#shared/utils/date'
@@ -17,6 +17,7 @@ const { navigateTo, useFetch, fetchMock } = vi.hoisted(() => ({
 
 mockNuxtImport('navigateTo', () => navigateTo)
 mockNuxtImport('useFetch', () => useFetch)
+mockNuxtImport('$fetch', () => fetchMock)
 
 const profileData: UserProfileDto = {
   id: '00000000-0000-4000-8000-000000000047',
@@ -31,7 +32,6 @@ const profileData: UserProfileDto = {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  vi.stubGlobal('$fetch', fetchMock)
   fetchMock.mockResolvedValue(profileData)
   useFetch.mockReturnValue({
     data: ref<UserProfileDto | null>({ ...profileData }),
@@ -39,10 +39,6 @@ beforeEach(() => {
     status: ref('success'),
     refresh: vi.fn(),
   })
-})
-
-afterAll(() => {
-  vi.unstubAllGlobals()
 })
 
 describe('[FR-002][NFR-001][INT-ACC-03] 登入頁面 /auth/login', () => {

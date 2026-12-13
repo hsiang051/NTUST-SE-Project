@@ -172,7 +172,8 @@ beforeAll(async () => {
     '-e', 'GOTRUE_DB_DRIVER=postgres',
     '-e', 'GOTRUE_DB_DATABASE_URL=postgres://supabase_auth_admin@127.0.0.1:5432/postgres?sslmode=disable',
     '-e', 'GOTRUE_JWT_SECRET', '-e', 'GOTRUE_JWT_ADMIN_ROLES=service_role',
-    '-e', 'GOTRUE_JWT_AUD=authenticated', '-e', 'GOTRUE_MAILER_AUTOCONFIRM=true',
+    '-e', 'GOTRUE_JWT_AUD=authenticated', '-e', 'GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated',
+    '-e', 'GOTRUE_MAILER_AUTOCONFIRM=true',
     '-e', 'GOTRUE_EXTERNAL_EMAIL_ENABLED=true', authImage,
   ])
 
