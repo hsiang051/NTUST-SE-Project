@@ -1,7 +1,7 @@
 import type { DisputeRuling } from '#shared/types/after-sales'
 import type { AuthContext } from '#shared/types/auth'
+import type { OrderAfterSalesContext } from '#shared/types/order'
 import type { DeadlineClock } from '../shared-infra/deadline-clock'
-import type { OrderAfterSalesContext } from './dispute.service'
 import { AppError } from '#shared/constants/error-codes'
 
 export const AfterSalesPolicy = {

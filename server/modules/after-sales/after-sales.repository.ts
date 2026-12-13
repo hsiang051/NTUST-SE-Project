@@ -92,15 +92,84 @@ export interface ReviewRepository {
 const disputeColumns = 'id,order_id,initiator_id,reason,buyer_description,buyer_evidence_paths,seller_response,seller_evidence_paths,ruling,ruled_by_admin_id,ruled_at,created_at,updated_at'
 const publicReviewColumns = 'id,reviewer_nickname,rating,comment,created_at'
 
-interface ReviewRpcRow {
-  review_id: string
-  order_id: string
-  reviewer_id: string
-  reviewee_id: string
-  rating: number
-  comment: string | null
-  created_at: string
-  updated_average_rating: number
+function requireNonEmptyString(value: unknown): string {
+  if (typeof value !== 'string' || value.length === 0) throw new AppError('INTERNAL_ERROR')
+  return value
+}
+
+function parseNullableText(value: unknown): string | null {
+  if (value === null || value === undefined) return null
+  if (typeof value !== 'string') throw new AppError('INTERNAL_ERROR')
+  return value
+}
+
+function parseRating(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 5) {
+    throw new AppError('INTERNAL_ERROR')
+  }
+  return value
+}
+
+function parseAverageRating(value: unknown): number {
+  const parsed = typeof value === 'string' && value.trim().length > 0 ? Number(value) : value
+  if (typeof parsed !== 'number' || !Number.isFinite(parsed) || parsed < 1 || parsed > 5) {
+    throw new AppError('INTERNAL_ERROR')
+  }
+  return parsed
+}
+
+function parseNullableAverageRating(value: unknown): number | null {
+  if (value === null || value === undefined) return null
+  return parseAverageRating(value)
+}
+
+function mapReviewRpcRow(raw: unknown, reviewerNickname: string) {
+  if (!raw || typeof raw !== 'object') throw new AppError('INTERNAL_ERROR')
+  const row = raw as Record<string, unknown>
+  return {
+    review: {
+      id: requireNonEmptyString(row.review_id),
+      order_id: requireNonEmptyString(row.order_id),
+      reviewer_id: requireNonEmptyString(row.reviewer_id),
+      reviewee_id: requireNonEmptyString(row.reviewee_id),
+      reviewer_nickname: reviewerNickname,
+      rating: parseRating(row.rating),
+      // Generated database.types.ts types RETURNS TABLE comment as non-null string even when SQL returns NULL.
+      comment: parseNullableText(row.comment),
+      created_at: requireNonEmptyString(row.created_at),
+    } satisfies ReviewViewRow,
+    averageRating: parseAverageRating(row.updated_average_rating),
+  }
+}
+
+function mapPublicReviewRow(raw: unknown): PublicReviewRow {
+  if (!raw || typeof raw !== 'object') throw new AppError('INTERNAL_ERROR')
+  const row = raw as Record<string, unknown>
+  return {
+    id: requireNonEmptyString(row.id),
+    reviewer_nickname: requireNonEmptyString(row.reviewer_nickname),
+    rating: parseRating(row.rating),
+    comment: parseNullableText(row.comment),
+    created_at: requireNonEmptyString(row.created_at),
+  }
+}
+
+function mapOrderReviewRow(raw: unknown, nicknames: Map<string, string>): ReviewViewRow {
+  if (!raw || typeof raw !== 'object') throw new AppError('INTERNAL_ERROR')
+  const row = raw as Record<string, unknown>
+  const reviewerId = requireNonEmptyString(row.reviewer_id)
+  const nickname = nicknames.get(reviewerId)
+  if (nickname === undefined) throw new AppError('INTERNAL_ERROR')
+  return {
+    id: requireNonEmptyString(row.id),
+    order_id: requireNonEmptyString(row.order_id),
+    reviewer_id: reviewerId,
+    reviewee_id: requireNonEmptyString(row.reviewee_id),
+    reviewer_nickname: nickname,
+    rating: parseRating(row.rating),
+    comment: parseNullableText(row.comment),
+    created_at: requireNonEmptyString(row.created_at),
+  }
 }
 
 function rpcError(error: { code: string, message: string }): AppError {
@@ -219,26 +288,15 @@ export class SupabaseAfterSalesRepository implements AfterSalesRepository, Revie
       .select('nickname').eq('id', params.reviewerId).maybeSingle()
     if (error) throw new AppError('INTERNAL_ERROR')
     if (!profile) throw new AppError('ACCOUNT_SUSPENDED')
-    const result = await this.rpcOne<ReviewRpcRow>('submit_review_atomic', {
+    const reviewerNickname = requireNonEmptyString(profile.nickname)
+    const result = await this.rpcOne<unknown>('submit_review_atomic', {
       p_order_id: params.orderId,
       p_reviewer_id: params.reviewerId,
       p_rating: params.rating,
       p_received_at: params.receivedAt.toISOString(),
       p_comment: params.comment ?? null,
     })
-    return {
-      review: {
-        id: result.review_id,
-        order_id: result.order_id,
-        reviewer_id: result.reviewer_id,
-        reviewee_id: result.reviewee_id,
-        reviewer_nickname: profile.nickname as string,
-        rating: result.rating,
-        comment: result.comment,
-        created_at: result.created_at,
-      },
-      averageRating: result.updated_average_rating,
-    }
+    return mapReviewRpcRow(result, reviewerNickname)
   }
 
   async findReviewsByOrderId(event: H3Event, orderId: string): Promise<ReviewViewRow[]> {
@@ -254,14 +312,10 @@ export class SupabaseAfterSalesRepository implements AfterSalesRepository, Revie
 
     const reviewerIds = [...new Set(reviews.map(row => row.reviewer_id))]
     const profiles = await client.from('public_user_profiles').select('id,nickname').in('id', reviewerIds)
-      .overrideTypes<{ id: string, nickname: string }[], { merge: false }>()
+      .overrideTypes<{ id: string, nickname: string | null }[], { merge: false }>()
     if (profiles.error) throw new AppError('INTERNAL_ERROR')
-    const nicknames = new Map(profiles.data.map(row => [row.id, row.nickname]))
-    return reviews.map((row) => {
-      const nickname = nicknames.get(row.reviewer_id)
-      if (nickname === undefined) throw new AppError('INTERNAL_ERROR')
-      return { ...row, reviewer_nickname: nickname }
-    })
+    const nicknames = new Map(profiles.data.map(row => [requireNonEmptyString(row.id), requireNonEmptyString(row.nickname)]))
+    return reviews.map(row => mapOrderReviewRow(row, nicknames))
   }
 
   async findReviewsByReviewee(event: H3Event, userId: string, { page, pageSize }: PageQuery) {
@@ -270,7 +324,7 @@ export class SupabaseAfterSalesRepository implements AfterSalesRepository, Revie
     const profile = await client.from('public_user_profiles').select('average_rating').eq('id', userId).maybeSingle()
     if (profile.error) throw new AppError('INTERNAL_ERROR')
     if (!profile.data) throw new AppError('NOT_FOUND')
-    const averageRating = profile.data.average_rating as number | null
+    const averageRating = parseNullableAverageRating(profile.data.average_rating)
 
     const { data, error, count } = await client.from('public_reviews')
       .select(publicReviewColumns, { count: 'exact' }).eq('reviewee_id', userId)
@@ -283,7 +337,7 @@ export class SupabaseAfterSalesRepository implements AfterSalesRepository, Revie
       return { items: [], averageRating, total: total.count }
     }
     if (error || count === null) throw new AppError('INTERNAL_ERROR')
-    return { items: data as PublicReviewRow[], averageRating, total: count }
+    return { items: (data ?? []).map(mapPublicReviewRow), averageRating, total: count }
   }
 
   private async findDispute(event: H3Event, column: 'id' | 'order_id', id: string): Promise<DisputeRow | null> {

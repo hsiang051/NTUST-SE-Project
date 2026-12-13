@@ -2,18 +2,17 @@ import type { H3Event } from 'h3'
 import type { z } from 'zod'
 import type { PublicReviewDto, PublicReviewListDto, ReviewDto } from '#shared/types/after-sales'
 import type { AuthContext } from '#shared/types/auth'
+import type { OrderAfterSalesContext } from '#shared/types/order'
+import type { IOrderService } from '../order/order.service'
 import type { DeadlineClock } from '../shared-infra/deadline-clock'
 import type { PublicReviewRow, ReviewRepository, ReviewViewRow } from './after-sales.repository'
-import type { OrderAfterSalesContext } from './dispute.service'
 import { AppError } from '#shared/constants/error-codes'
 import { CreateReviewSchema } from '#shared/schemas/after-sales.schema'
 import { AfterSalesPolicy } from './after-sales.policy'
 
 interface ReviewServiceDependencies {
   repo: ReviewRepository
-  orderService: {
-    getOrderContextForAfterSales(orderId: string): Promise<OrderAfterSalesContext | null>
-  }
+  orderService: Pick<IOrderService, 'getOrderContextForAfterSales'>
   clock: DeadlineClock
 }
 
