@@ -73,7 +73,7 @@ describe('[FR-001][NFR-008][UT-ACC-01] 註冊信箱與暱稱', () => {
 })
 
 describe('[FR-001][UT-ACC-02] 密碼強度', () => {
-  it.each([8, 128])('[FR-001][UT-ACC-02] 接受 %i 字的英數組合', (length) => {
+  it.each([8, 72])('[FR-001][UT-ACC-02] 接受 %i 字的英數組合', (length) => {
     const password = mixedPassword(length)
     expect(PasswordSchema.safeParse(password).success).toBe(true)
     expect(RegisterSchema.safeParse({ ...registration(), password }).success).toBe(true)
@@ -82,7 +82,7 @@ describe('[FR-001][UT-ACC-02] 密碼強度', () => {
 
   it.each([
     ['過短', () => mixedPassword(7), '密碼長度至少須為 8 個字元'],
-    ['過長', () => mixedPassword(129), '密碼長度不可超過 128 個字元'],
+    ['過長', () => mixedPassword(73), '密碼長度不可超過 72 個 UTF-8 位元組'],
     ['純英文字母', () => 'A'.repeat(8), '密碼須包含至少一個數字'],
     ['純數字', () => '1'.repeat(8), '密碼須包含至少一個英文字母'],
   ] as const)('[FR-001][UT-ACC-02] 拒絕%s並指出密碼欄的原因', (_, generate, message) => {
