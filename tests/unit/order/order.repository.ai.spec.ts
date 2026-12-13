@@ -1,5 +1,6 @@
 /**
  * [FR-013][FR-014][NFR-009][UT-ORD-19] Shipment projection and recipient PII visibility in SupabaseOrderRepository.
+ * [FR-022][NFR-005][NFR-009][UT-ORD-20] Ordinary admin reads enforce request-scoped User Client without Service Role fallback.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { H3Event } from 'h3'
@@ -14,6 +15,7 @@ import {
 
 const BUYER_ID = '11111111-1111-4111-8111-111111111111'
 const SELLER_ID = '22222222-2222-4222-8222-222222222222'
+const ADMIN_ID = '44444444-4444-4444-8444-444444444444'
 const LISTING_ID = '55555555-5555-4555-8555-555555555555'
 const ORDER_ID = '66666666-6666-4666-8666-666666666666'
 const SHIPMENT_ID = '88888888-8888-4888-8888-888888888888'
@@ -24,11 +26,11 @@ const SHIPPED_AT = '2026-12-13T10:00:00.000Z'
 const PICKED_UP_AT = '2026-12-15T06:00:00.000Z'
 const CONFIRM_DEADLINE = '2026-12-18T06:00:00.000Z'
 
-function makeActor(userId: string): AuthContext {
+function makeActor(userId: string, role: AuthContext['role'] = 'MEMBER'): AuthContext {
   return {
     userId,
     email: `${userId}@example.test`,
-    role: 'MEMBER',
+    role,
     isEmailVerified: true,
     isActive: true,
   }
@@ -284,5 +286,131 @@ describe('[FR-013][FR-014][NFR-009][UT-ORD-19] SupabaseOrderRepository 出貨與
       httpStatus: 500,
       code: ERROR_CODES.INTERNAL_ERROR,
     })
+  })
+})
+
+interface AdminReadSetupOptions {
+  requestEvent?: H3Event
+  listResult?: { data: unknown, error: unknown, count?: number | null }
+  detailResult?: { data: unknown, error: unknown }
+}
+
+function setupAdminReadRepository(options: AdminReadSetupOptions = {}) {
+  const range = vi.fn().mockResolvedValue(options.listResult ?? { data: [], error: null, count: 0 })
+  const order = vi.fn().mockReturnValue({ range })
+  const maybeSingle = vi.fn().mockResolvedValue(options.detailResult ?? { data: null, error: null })
+  const eq = vi.fn().mockReturnValue({ maybeSingle })
+  const select = vi.fn().mockImplementation((_columns: string, selectOptions?: { count?: string }) => {
+    if (selectOptions?.count === 'exact') {
+      return { order }
+    }
+    return { eq }
+  })
+  const userFrom = vi.fn().mockReturnValue({ select })
+  const userClient = { from: userFrom, rpc: vi.fn() } as unknown as SupabaseClient
+  const serviceFrom = vi.fn()
+  const serviceClient = { from: serviceFrom, rpc: vi.fn() } as unknown as SupabaseClient
+
+  const getUserClient = vi.fn(async (_event: H3Event) => userClient)
+  const getServiceRoleClient = vi.fn(() => serviceClient)
+  const clients: SupabaseClientProvider = { getUserClient, getServiceRoleClient }
+
+  const repository = createOrderRepository(clients, options.requestEvent)
+  return { repository, getUserClient, getServiceRoleClient, userFrom, select }
+}
+
+describe('[FR-022][NFR-005][NFR-009][UT-ORD-20] SupabaseOrderRepository 後台普通查詢強制使用 User Client 與 RLS', () => {
+  it('[FR-022][NFR-005][NFR-009][UT-ORD-20] 未提供 requestEvent 時，findOrdersForAdmin 與 findMaskedOrderForAdmin 拒絕執行且不得退回 Service Role Client', async () => {
+    const { repository, getUserClient, getServiceRoleClient } = setupAdminReadRepository()
+    const admin = makeActor(ADMIN_ID, 'ADMIN')
+
+    await expect(
+      repository.findOrdersForAdmin(admin, { page: 1, pageSize: 20 }),
+    ).rejects.toMatchObject({
+      httpStatus: 500,
+      code: ERROR_CODES.INTERNAL_ERROR,
+    })
+
+    await expect(
+      repository.findMaskedOrderForAdmin(admin, ORDER_ID),
+    ).rejects.toMatchObject({
+      httpStatus: 500,
+      code: ERROR_CODES.INTERNAL_ERROR,
+    })
+
+    expect(getServiceRoleClient).not.toHaveBeenCalled()
+    expect(getUserClient).not.toHaveBeenCalled()
+  })
+
+  it('[FR-022][NFR-005][NFR-009][UT-ORD-20] 提供 requestEvent 時，findOrdersForAdmin 與 findMaskedOrderForAdmin 僅透過 User Client 讀取且固定遮罩', async () => {
+    const requestEvent = {} as H3Event
+    const admin = makeActor(ADMIN_ID, 'ADMIN')
+    const {
+      shipment_id: _sid,
+      shipment_order_id: _soid,
+      shipping_method: _sm,
+      tracking_number: _tn,
+      shipment_status: _ss,
+      shipped_at: _sa,
+      picked_up_at: _pa,
+      ...safeOrderFields
+    } = makeFulfillmentRow({
+      status: 'COMPLETED',
+      updated_at: PICKED_UP_AT,
+      confirm_deadline: CONFIRM_DEADLINE,
+    })
+
+    const { repository, getUserClient, getServiceRoleClient } = setupAdminReadRepository({
+      requestEvent,
+      listResult: {
+        data: [{
+          id: ORDER_ID,
+          listing_id: LISTING_ID,
+          buyer_id: BUYER_ID,
+          seller_id: SELLER_ID,
+          status: 'COMPLETED',
+          closing_price: 250,
+          created_at: CREATED_AT,
+        }],
+        error: null,
+        count: 1,
+      },
+      detailResult: {
+        data: {
+          ...safeOrderFields,
+          shipments: null,
+        },
+        error: null,
+      },
+    })
+
+    const listPage = await repository.findOrdersForAdmin(admin, { page: 1, pageSize: 20 })
+    expect(listPage).toStrictEqual({
+      items: [{
+        id: ORDER_ID,
+        listingId: LISTING_ID,
+        buyerId: BUYER_ID,
+        sellerId: SELLER_ID,
+        status: 'COMPLETED',
+        closingPrice: 250,
+        createdAt: CREATED_AT,
+      }],
+      total: 1,
+    })
+
+    const maskedDetail = await repository.findMaskedOrderForAdmin(admin, ORDER_ID)
+    expect(maskedDetail).toMatchObject({
+      id: ORDER_ID,
+      status: 'COMPLETED',
+      recipientPii: null,
+      isRecipientPiiMasked: true,
+      shipment: null,
+      bookSnapshot: { title: '測試書甲' },
+    })
+
+    expect(getUserClient).toHaveBeenCalledTimes(2)
+    expect(getUserClient).toHaveBeenNthCalledWith(1, requestEvent)
+    expect(getUserClient).toHaveBeenNthCalledWith(2, requestEvent)
+    expect(getServiceRoleClient).not.toHaveBeenCalled()
   })
 })
