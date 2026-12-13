@@ -501,7 +501,7 @@ API 入口擷取一次伺服器接收時間 `receivedAt`，用同一時點比較
    - 列表查詢（`GET /api/orders`）與買賣家單筆詳情（`GET /api/orders/:id`）先以 `User Client`（受 RLS 約束）讀取訂單基本欄位、書目／書況快照與物流紀錄；因資料庫對 `authenticated` 角色已執行欄層 `REVOKE SELECT` 封鎖收件欄位，一般查詢絕不會意外帶出收件個資。當無關第三人受 `orders_participant_or_admin_select` RLS 過濾而查無資料（`null`）時，`OrderService.getOrderDetail` 回傳 `404 NOT_FOUND`（避免洩漏訂單 ID 是否存在）；同時於服務層保留 `403 FORBIDDEN` 作為非參與者資料列（如管理員誤呼會員端點）之縱深防禦。
    - 僅當 `OrderPolicy.canViewRecipientPii(...) === true`（例如買家本人，或該筆賣家且狀態在 `PENDING_SHIPMENT` / `SHIPPING` / `PENDING_CONFIRMATION`）時，始由 `OrderRepository.findRecipientPiiByOrderId(actor, orderId)` 透過 `Service Role Client` 帶入可信 `actor.userId`，在同一查詢中再次核對買／賣家身分與賣家可見狀態條件，補充載入收件欄位並組裝 `recipientPii`；其餘情況一律回傳 `recipientPii: null` 與 `isRecipientPiiMasked: true`。
    - 後台普通列表與普通詳情（`listOrdersForAdmin`、`getOrderDetailForAdmin`）嚴格規定使用當次請求之 `User Client`（`getUserClient(event)`）與 ADMIN RLS，只投影 §6.1 授權的訂單欄位及物流欄位，固定附上 `recipientPii: null`、`isRecipientPiiMasked: true`，不執行敏感查詢或顯式查閱稽核；若缺少請求上下文（`requestEvent`）必須直接拒絕執行，絕不得退回 `Service Role Client`。
-   - Admin 的顯式查閱流程驗證輸入並組成伺服器內部的 `VerifiedRecipientPiiContext`（見 [Admin §3.3](../admin/SDS_admin.md)），再委派 `getRecipientPiiForAdmin`。Order 核對情境的訂單 ID 與目標相同，並在敏感資料查詢中以伺服器取得的 `actor.userId` 重驗 `role = 'ADMIN' AND is_active AND deleted_at IS NULL`。無權、訂單不存在或情境不符均不交付資料。
+   - Admin 的顯式查閱流程驗證輸入並組成伺服器內部的 `VerifiedRecipientPiiContext`（見 [Admin §3.3](../admin/SDS_admin.md)），再委派 `getRecipientPiiForAdmin`。Order 核對情境的訂單 ID 與目標相同，並在敏感資料查詢中以伺服器取得的 `actor.userId` 重驗 `role = 'ADMIN' AND is_active AND deleted_at IS NULL`；為消除兩次獨立查詢之間的權限變更競態（TOCTOU），第二批 Migration（`0007_order_rpcs.sql`）將整合為單一原子 `SECURITY DEFINER` PostgreSQL RPC 鎖定並重驗管理員身分後同交易讀取 PII，並納入安全整合驗收。無權、訂單不存在或情境不符均不交付資料。
    - 讀取成功後，Order 依情境產生固定稽核備註 `ORDER` 或 `DISPUTE:<disputeId>`，等待 `AuditLogService.record` 寫入一筆 `RECIPIENT_PII_VIEW`（`ORDER`／目標訂單 ID、前後狀態為 `null`）。只有稽核成功才交付 `RecipientPiiDto`。稽核失敗回 `500 INTERNAL_ERROR`，回應和日誌不含收件資料（`NFR-006`, `NFR-009`）。
 
 ---
@@ -760,7 +760,7 @@ interface OrderRepository {
 }
 ```
 
-查詢 Adapter 使用當次請求的 Client（管理員普通查詢僅限當次請求之 `User Client`，缺少請求上下文即拒絕執行，不得退回 `Service Role Client`）。`findRecipientPiiByOrderId(actor, orderId)` 以伺服器驗證取得的可信 `actor.userId` 在敏感查詢內重新核對買家本人身分，或賣家本人身分且訂單處於 `PENDING_SHIPMENT`／`SHIPPING`／`PENDING_CONFIRMATION`，條件不符時回傳 `null`。顯式查閱查詢重驗目前管理員，無權時拋出共用 `403`，管理員有權但查無訂單時拋出 `404 NOT_FOUND`。UUID 參數中的賣家／買家 ID 來自 `actor.userId`。兩支履約 RPC 以相同的 snake_case 欄位契約回傳單筆 `order_fulfillment_result`，見 §6.2。Repository 依欄名映射訂單欄位及 7 項快照，組裝 `shipment` 的 `id`、`orderId`、`shippingMethod`、`trackingNumber`、`status`、`shippedAt`、`pickedUpAt`。RPC 失敗，或結果缺少物流欄位、物流與訂單不匹配、取貨結果缺 `picked_up_at`，均不得組裝成功 DTO；結果契約異常回 `500 INTERNAL_ERROR`。
+查詢 Adapter 使用當次請求的 Client（管理員普通查詢僅限當次請求之 `User Client`，缺少請求上下文即拒絕執行，不得退回 `Service Role Client`）。`findRecipientPiiByOrderId(actor, orderId)` 以伺服器驗證取得的可信 `actor.userId` 在敏感查詢內重新核對買家本人身分，或賣家本人身分且訂單處於 `PENDING_SHIPMENT`／`SHIPPING`／`PENDING_CONFIRMATION`，條件不符時回傳 `null`。顯式查閱查詢重驗目前管理員，無權時拋出共用 `403`，管理員有權但查無訂單時拋出 `404 NOT_FOUND`（第一批 Repository 介面先以伺服器端重驗與讀取對齊契約，第二批 Migration `0007_order_rpcs.sql` 將整合為單一原子 `SECURITY DEFINER` RPC 於同交易鎖帳號重驗後讀取 PII，納入安全整合驗收以消除 TOCTOU 競態）。UUID 參數中的賣家／買家 ID 來自 `actor.userId`。兩支履約 RPC 以相同的 snake_case 欄位契約回傳單筆 `order_fulfillment_result`，見 §6.2。Repository 依欄名映射訂單欄位及 7 項快照，組裝 `shipment` 的 `id`、`orderId`、`shippingMethod`、`trackingNumber`、`status`、`shippedAt`、`pickedUpAt`。RPC 失敗，或結果缺少物流欄位、物流與訂單不匹配、取貨結果缺 `picked_up_at`，均不得組裝成功 DTO；結果契約異常回 `500 INTERNAL_ERROR`。
 
 ### 4.4 錯誤碼與訊息清單（對齊 `SDS_shared_infra.md` 註冊表）
 
@@ -817,7 +817,7 @@ interface OrderRepository {
 ### 5.4 並發鎖定與 TOCTOU 防護
 
 - **列鎖定互斥（`NFR-003`）**：下單 RPC 對 `public.listings` 取得 `FOR UPDATE` 列鎖，並配合 `public.orders` 的部分唯一索引 `uq_orders_active_listing` 形成資料庫雙重防重複下單保險。
-- **交易內複驗期限與狀態**。履約 RPC 先鎖定並重驗當前帳號，再鎖定訂單及核對參與關係、合法狀態。適用期限的操作使用伺服器傳入的 `p_received_at` 複驗。取消與完成再鎖刊登，限定由 `LOCKED` 轉移。
+- **交易內複驗期限與狀態**。履約 RPC 先鎖定並重驗當前帳號，再鎖定訂單及核對參與關係、合法狀態。適用期限的操作使用伺服器傳入的 `p_received_at` 複驗。取消與完成再鎖刊登，限定由 `LOCKED` 轉移。第二批 `0007_order_rpcs.sql` 亦將補齊管理員顯式查閱個資之單一原子 RPC（同交易鎖帳號重驗有效管理員後讀取收件欄位），並納入安全整合驗收，避免權限檢查與讀取分開查詢之 TOCTOU 競態。
 
 ### 5.5 非適用標準聲明
 
