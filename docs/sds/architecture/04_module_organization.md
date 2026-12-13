@@ -64,7 +64,7 @@
 │
 ├── supabase/                              # Supabase 資料庫版控資產
 │   ├── migrations/                        # SQL Migrations（資料表、索引、RLS Policy、Atomic RPC、pg_cron）
-│   └── seed.sql                           # 預設管理員帳號（NFR-005）
+│   └── seed.sql                           # 本地測試資料與首位管理員部署流程說明（NFR-005）
 │
 ├── tests/                                 # Vitest 自動化測試（對接 #35 STS 與正式實作驗證）
 │   ├── unit/                              # 依 7 模組拆分之高速單元測試（使用 Fake/Stub，不依賴外部網路或 DB）
@@ -210,7 +210,7 @@ flowchart LR
 
 ## 4.6 Migration 相依順序
 
-以下為實作交接順序。先建立參照資料表，之後套用依賴其他模組的 RPC 和排程。
+以下為 Migration 執行順序。各模組可以平行撰寫、測試及審查，並集中於單一 PR 交付。套用時先建立被參照的資料表，再部署依賴其他模組的 RPC 和排程。
 
 | 順序 | 主責與相依契約 |
 | :--- | :--- |
@@ -220,9 +220,9 @@ flowchart LR
 | `0003_system_settings.sql` | Admin 建立並初始化唯一設定列，預設為 72／72／336 小時。期限更新 RPC 使用共用稽核函式。 |
 | `0004_immutable_auth_email.sql` | Account 部署 Email 不可修改的 Auth Trigger。 |
 | `0005_listing.sql` | Listing 建立書目、刊登、照片、公開投影及寫入 RPC。 |
-| `0006_orders_and_shipments.sql` → `0007_order_rpcs.sql` | Order 建表後部署履約 RPC，讀取既有 Listing 和期限設定。 |
+| `0006_orders_and_shipments.sql` → `0007_order_rpcs.sql` | Order 建表後部署履約與管理員個資查閱 RPC。履約讀取既有 Listing 和期限設定，個資查閱在爭議情境呼叫時查驗 `0008` 的案件關聯。 |
 | `0008_disputes_and_reviews.sql` → `0009_after_sales_rpcs.sql` | After-Sales 建表及公開評價投影，之後部署依賴 Order、Listing、Account、設定及稽核的 RPC。 |
 | `0010_account_lifecycle.sql` | Account 部署使用者生命週期 RPC，包括驗證 Token 消耗與重寄換發、刪帳及後台帳號管理。自助刪帳、停用／恢復與指定管理員沿用 Admin §6.3 的同一集合鎖。 |
-| `0011_cron_expiry.sql` | Shared Infra 在刊登、訂單與期限設定就緒後部署並啟用排程。 |
+| `0011_cron_expiry.sql` | Shared Infra 在平台 `pg_cron` 擴充套件、刊登、訂單與期限設定就緒後部署並啟用排程。 |
 
 全系統寫入 RPC 對每個實際簽章明確撤銷瀏覽器角色權限。共用期限列缺失視為初始化失敗。

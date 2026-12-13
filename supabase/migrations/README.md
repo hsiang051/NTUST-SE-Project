@@ -27,7 +27,7 @@ pnpm db:types
 
 ## Migration 相依順序（對齊 SDS §4.6）
 
-各業務模組實作時，請嚴格依照 [04_module_organization.md §4.6](../../docs/sds/architecture/04_module_organization.md#46-migration-相依順序) 的順序建立並合併 Migration，避免參照尚未建立的資料表或函式：
+各模組可以平行撰寫、測試與審查 Migration，也可以集中於單一 PR 交付。套用時依 [04_module_organization.md §4.6](../../docs/sds/architecture/04_module_organization.md#46-migration-相依順序) 由小至大執行。平行測試使用獨立 Supabase，載入待測檔案及其正式前置 Migration。整合驗收從空白 Supabase 依序重放全組檔案。
 
 1. `0000_account_schema.sql`（Account）
 2. `0001_baseline_security.sql`（Shared Infra + Account RLS）
@@ -40,7 +40,13 @@ pnpm db:types
 9. `0010_account_lifecycle.sql`（Account）
 10. `0011_cron_expiry.sql`（Shared Infra）
 
-合併 `0004` 前，請先確認 `0001`、`0002`、`0003` 已依序合併。INT-ACC-03 的隔離測試只驗證 Account 與 GoTrue 的行為，正式環境仍需依上表完整遷移。
+§4.6 保留原始檔名、順序及主責。`0004`、`0008`、`0009` 分別沿用 [Account PR #61](https://github.com/hsiang051/NTUST-SE-Project/pull/61) 與 [After-Sales PR #63](https://github.com/hsiang051/NTUST-SE-Project/pull/63)。功能分支整合最新 main 後，使用共同基線與產生的型別完成應用層驗收。
+
+### 資料庫初始設定
+
+- Supabase 平台負責啟用 `pg_cron` 擴充套件。部署前確認目標專案已啟用 Supabase Cron。Supabase CLI 會以平台管理角色初始化擴充套件，隔離 PostgreSQL 測試容器採相同前置步驟。`0011` 安裝並啟用每 30 秒的訂單排程。
+- `0003` 建立唯一的期限設定列，初始出貨、確認與評價期限分別為 72、72、336 小時。
+- 首位管理員由有權限的部署人員透過 Supabase Auth 建立身分，完成對應的應用程式帳號建檔，再以同一 UUID 在部署操作中指定 `public.users.role = 'ADMIN'`。確認該列有效且未刪除後，後續授權由現任有效管理員經 `grant_user_admin` 執行。
 
 ## 安全檢核原則
 
