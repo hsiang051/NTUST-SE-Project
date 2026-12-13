@@ -123,7 +123,7 @@ classDiagram
 2. Account 的交易重驗操作者為有效管理員，鎖定並檢查目標使用者。目標已刪除或不存在回 `404`。停用自己，或停用後將無有效管理員，回 `409 CONFLICT`。對已處於目標活躍狀態的帳號重送停用或恢復，回成功並維持原異動紀錄。
 3. 停用時，Account 在同一筆交易更新 `users.is_active`，協調 Listing 將該使用者的 `ACTIVE` 刊登轉為 `INACTIVE`，追加一筆 `USER_SUSPEND`。該筆紀錄的對象為使用者，前後狀態記錄活躍旗標，備註或後狀態另記下架數量。與下單競爭時，先完成帳號與刊登鎖內異動的一方決定結果。已鎖定與已售出的刊登及既有訂單遵循原有流程。
 4. 恢復時只切回 `is_active`，寫入 `USER_RESTORE`。賣家透過既有 Listing 流程手動確認在庫、更新書況並重上架。登入與各端點對停用帳號的處置沿用 `requireAuth`。
-5. 系統初始管理員由 seed 建立。現任有效管理員可指定有效 `MEMBER` 成為 `ADMIN`；Account 在同一筆交易寫入角色變更與 `USER_ADMIN_GRANT`。重送至已有效的 `ADMIN` 回成功，停用中的目標須先恢復。角色授權只提供這個單向操作。
+5. 系統初始管理員由有權限的部署人員依 Migration README 完成 Auth 身分及應用程式帳號初始化後指定。現任有效管理員可指定有效 `MEMBER` 成為 `ADMIN`；Account 在同一筆交易寫入角色變更與 `USER_ADMIN_GRANT`。重送至已有效的 `ADMIN` 回成功，停用中的目標須先恢復。角色授權只提供這個單向操作。
 
 Account／Listing 的交易順序與有效管理員檢核見 §6.3。上述異動均於業務與稽核提交後回應。
 
@@ -137,7 +137,7 @@ Account／Listing 的交易順序與有效管理員檢核見 §6.3。上述異�
 
 1. 管理員可分頁查看所有訂單。普通詳情呼叫 `OrderService.getOrderDetailForAdmin(actor, orderId)`，只讀取安全欄位並固定回傳 `recipientPii: null` 與 `isRecipientPiiMasked: true`。列表與爭議投影僅取各自需要的欄位。
 2. 管理員在訂單或爭議詳情點選「查閱收件資訊」，才發出專用 POST。若從爭議頁進入，Admin 由 After-Sales 取得該爭議的 `orderId` 並和路由 ID 比對。查無案件或連到其他訂單時回 `404`，流程止於關聯驗證。
-3. 訂單情境使用驗證過的路由訂單 ID，由 Order 在受限查詢中核對訂單存在。爭議情境使用伺服器查到並核對過的訂單 ID 及爭議 ID。Admin 組成必填的 `VerifiedRecipientPiiContext` 後呼叫 `getRecipientPiiForAdmin(actor, orderId, verifiedContext)`。Order 重驗有效管理員與目標，由情境產生稽核備註，透過 `AuditLogService.record` 寫入一筆 `RECIPIENT_PII_VIEW`（對象 `ORDER`、該筆訂單 ID，前後狀態為 `null`）。
+3. 訂單情境使用驗證過的路由訂單 ID，由 Order 在受限查詢中核對訂單存在。爭議情境使用伺服器查到並核對過的訂單 ID 及爭議 ID。Admin 組成必填的 `VerifiedRecipientPiiContext` 後呼叫 `getRecipientPiiForAdmin(actor, orderId, verifiedContext)`。Order 的 `read_order_recipient_pii_for_admin` 同交易鎖定並重驗有效管理員與目標，依情境產生備註並透過 `append_audit_log` 寫入一筆 `RECIPIENT_PII_VIEW`（對象 `ORDER`、該筆訂單 ID，前後狀態為 `null`）。
 4. Order 確認稽核寫入成功後，Admin 只回傳 `RecipientPiiDto`。稽核或讀取失敗回共用錯誤。宅配只帶姓名、電話、地址；超商取貨只帶姓名、電話、超商與門市名稱，未適用欄位依 Order DTO 為 `null`。個資回應採 `Cache-Control: private, no-store`。
 
 ### 3.4 爭議審閱與裁決
@@ -209,15 +209,16 @@ sequenceDiagram
                 API-->>Admin: 404
             else Admin 已核對情境及目標訂單
                 Svc->>Order: getRecipientPiiForAdmin(actor, orderId, verifiedContext)
-                Order->>Order: 重驗有效管理員及情境，讀取收件欄位
-                Order->>Audit: record(RECIPIENT_PII_VIEW，Order 產生備註)
-                alt 稽核成功
-                    Audit-->>Order: 已提交
+                Order->>DB: read_order_recipient_pii_for_admin（可信 actor 與情境）
+                DB->>DB: 鎖定並重驗管理員、訂單與適用的爭議關聯
+                DB->>Audit: append_audit_log（同交易）
+                alt 查閱與稽核皆成功
+                    DB-->>Order: 提交並回傳收件欄位
                     Order-->>Svc: RecipientPiiDto
                     Svc-->>API: RecipientPiiDto
                     API-->>Admin: 200，private／no-store
                 else 稽核失敗
-                    Audit-->>Order: 寫入失敗
+                    DB-->>Order: 回滾，無收件資訊
                     Order-->>Svc: AppError
                     Svc-->>API: AppError
                     API-->>Admin: 500，無收件資訊
@@ -363,7 +364,7 @@ IEC 62304、IEC 81001-5-1 與 ISO 14971 之醫療軟體條款為 `N/A`。
 
 ### 6.1 Admin 擁有的期限設定（`0003_system_settings.sql`）
 
-`system_settings` 為單列設定，UUID 可供 `audit_logs.target_id` 引用。單列主鍵支援既有 Order 與 `pg_cron` 的 `LIMIT 1` 契約。設定列於資料庫初始化提供，排程於其依賴的資料表可用後啟動。預設管理員依架構的 `supabase/seed.sql` 由 Account 與部署流程建立。
+`system_settings` 為單列設定，UUID 可供 `audit_logs.target_id` 引用。單列主鍵支援既有 Order 與 `pg_cron` 的 `LIMIT 1` 契約。設定列於資料庫初始化提供，排程於其依賴的資料表可用後啟動。首位管理員由部署人員依 Migration README 指定。
 
 ```sql
 CREATE TABLE public.system_settings (
@@ -435,7 +436,7 @@ BEGIN
   SET ship_deadline_hours = CASE WHEN p_kind = 'ship' THEN p_hours ELSE ship_deadline_hours END,
       confirm_deadline_hours = CASE WHEN p_kind = 'confirm' THEN p_hours ELSE confirm_deadline_hours END,
       review_deadline_hours = CASE WHEN p_kind = 'review' THEN p_hours ELSE review_deadline_hours END,
-      updated_at = now()
+      updated_at = clock_timestamp()
   WHERE id = v_settings.id
   RETURNING * INTO STRICT v_settings;
 
@@ -457,7 +458,7 @@ GRANT EXECUTE ON FUNCTION public.update_deadline_hours(uuid, text, integer)
 
 ### 6.3 跨模組寫入與稽核交易契約
 
-Shared Infra §6.2 擁有 `audit_logs`、受限查詢與 `append_audit_log(uuid, text, text, uuid, jsonb, jsonb, text)`。異動與同交易稽核一起提交，由主責 RPC 處理回滾。顯式收件資料查閱沿用 `AuditLogService.record`。一般 JWT 對稽核表與受限 RPC 皆無直讀授權，管理員透過後台端點與 RPC 驗證查詢。角色指定事件使用 `USER_ADMIN_GRANT`。
+Shared Infra §6.2 擁有 `audit_logs`、受限查詢與 `append_audit_log(uuid, text, text, uuid, jsonb, jsonb, text)`。異動與同交易稽核一起提交，由主責 RPC 處理回滾。顯式收件資料查閱在 Order 的同一個原子 RPC 內追加稽核。一般 JWT 對稽核表與受限 RPC 皆無直讀授權，管理員透過後台端點與 RPC 驗證查詢。角色指定事件使用 `USER_ADMIN_GRANT`。
 
 | 操作 | RPC 主責與交易要件 | 稽核 |
 | :--- | :--- | :--- |
@@ -466,7 +467,7 @@ Shared Infra §6.2 擁有 `audit_logs`、受限查詢與 `append_audit_log(uuid,
 | 強制下架 | Listing 的專用 RPC 鎖定該筆刊登並重驗 `ACTIVE`。 | `LISTING_FORCE_DELIST`，`LISTING`，前後狀態。 |
 | 裁決 | After-Sales 專用 RPC 先鎖有效管理員，再鎖訂單、爭議、刊登，按合法狀態與快照契約更新。 | `DISPUTE_ADJUDICATE`，`DISPUTE`，前後裁決、訂單及刊登狀態。 |
 | 期限調整 | Admin 的 `update_deadline_hours`。 | `DEADLINE_SETTING_UPDATE`，`SYSTEM_SETTING`，種類與前後小時值。 |
-| 收件資訊查閱 | Order 以既有 `AuditLogService.record` 寫入成功後才回傳資訊。 | `RECIPIENT_PII_VIEW`，`ORDER`，備註只含處理情境與適用的爭議 ID。 |
+| 收件資訊查閱 | Order 依序鎖定並重驗管理員、訂單及適用的爭議案件，在同一交易追加稽核後回傳資訊。 | `RECIPIENT_PII_VIEW`，`ORDER`，備註只含處理情境與適用的爭議 ID。 |
 
 有效管理員的資料庫判定為 `role = 'ADMIN' AND is_active AND deleted_at IS NULL`。Account 以 `pg_catalog.pg_advisory_xact_lock(2026, 1)` 定址這把集合鎖，採 PostgreSQL `READ COMMITTED`，在取得集合鎖及所需使用者列鎖後以新查詢重驗目前狀態。自助刪帳同樣先取集合鎖，再鎖本人帳號列。最後一位有效管理員的刪帳拒絕點及併發驗證見 [Account §6.3、§8](../account/SDS_account.md)。
 

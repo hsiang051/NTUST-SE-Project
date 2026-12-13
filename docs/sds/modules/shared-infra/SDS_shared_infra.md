@@ -38,7 +38,7 @@
 
 | 負責模組 | 擁有之資料表／資料庫資產 | 跨模組存取規範 |
 | :--- | :--- | :--- |
-| **`shared-infra`** | `public.audit_logs`、基準安全 Migration（`ALTER DEFAULT PRIVILEGES`、`public.is_admin()`）、`pg_cron` 排程與 `public.process_expired_orders()` | 後台異動 RPC 透過 `append_audit_log` 交易內寫入。顯式收件資料查閱用 `AuditLogService.record`。 |
+| **`shared-infra`** | `public.audit_logs`、基準安全 Migration（`ALTER DEFAULT PRIVILEGES`、`public.is_admin()`）、`pg_cron` 排程與 `public.process_expired_orders()` | 後台異動 RPC 透過 `append_audit_log` 交易內寫入。顯式收件資料查閱由 Order 在同一個原子 RPC 內透過 `append_audit_log` 記錄。 |
 | **`account`** | `public.users`、`public.email_verification_tokens`、`auth.users` `BEFORE UPDATE` Trigger | `shared-infra` 守衛唯讀查詢 `public.users` 之 `role`, `is_email_verified`, `is_active` |
 | **`listing`** | `public.books`、`public.listings`、`public.listing_photos` | `browse` 透過 `User Client` 與 Listing 的 `browse_active_listings` 投影唯讀查詢；`order` 經原子 RPC 更新刊登狀態 |
 | **`browse`** | （無獨立寫入表，可對 `books`/`listings` 提出檢索索引需求） | 純唯讀模組 |
@@ -655,6 +655,8 @@ export interface DeadlineClock {
 -- 1. 防止未來於 public schema 新增的 RPC 預設開放給 PUBLIC / anon / authenticated
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres
   REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+  REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
 
 -- 2. 管理員角色判斷輔助函式（供各表 RLS SELECT Policy 共用）
 CREATE OR REPLACE FUNCTION public.is_admin()
@@ -687,7 +689,7 @@ GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated, service_role;
 ```sql
 CREATE TABLE public.audit_logs (
   id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  created_at     timestamptz NOT NULL DEFAULT NOW(),
+  created_at     timestamptz NOT NULL DEFAULT clock_timestamp(),
   operator_id    uuid NOT NULL REFERENCES public.users(id),
   action_type    text NOT NULL CHECK (action_type IN (
                    'USER_SUSPEND',
@@ -734,7 +736,7 @@ CREATE TRIGGER trg_audit_logs_immutable
   EXECUTE FUNCTION public.prevent_audit_log_mutation();
 ```
 
-交易內寫入依下列共用簽章。同交易的業務 RPC 呼叫此函式，任何錯誤一併回滾。`AuditLogService.record` 供顯式查閱收件資訊，在回應前完成追加。
+交易內寫入依下列共用簽章。同交易的業務 RPC 呼叫此函式，任何錯誤一併回滾。顯式收件資訊查閱同樣使用此函式。Order 在交易內完成授權重驗、個資讀取與追加後，才回傳結果。
 
 ```sql
 CREATE FUNCTION public.append_audit_log(
@@ -754,7 +756,7 @@ REVOKE EXECUTE ON FUNCTION public.append_audit_log(uuid, text, text, uuid, jsonb
   FROM PUBLIC, anon, authenticated;
 ```
 
-受控業務 RPC 的資料庫擁有者有執行與 INSERT 權限。稽核列表由 Shared Infra 的 `list_audit_logs_for_admin(p_actor_id uuid, p_page integer, p_page_size integer)` 提供。Admin 在 `requireAdmin` 後以 Service Role Client 呼叫；函式由受控 owner 持有、採 `SECURITY DEFINER`，以傳入 ID 重驗有效管理員，依 `created_at DESC, id DESC` 回傳 [Admin §4.2](../admin/SDS_admin.md#42-adminservice-公開方法與回應型別) 的分頁 DTO。此讀取 RPC 明確撤銷 `PUBLIC, anon, authenticated` 執行權，僅授予 `service_role`。資料表權限維持無 UPDATE、DELETE 及 TRUNCATE，並保留不可變 Trigger。
+受控業務 RPC 的資料庫擁有者有執行與 INSERT 權限。`append_audit_log` 也明確授予 `service_role` 執行。稽核列表由 Shared Infra 的 `list_audit_logs_for_admin(p_actor_id uuid, p_page integer, p_page_size integer)` 提供。Admin 在 `requireAdmin` 後以 Service Role Client 呼叫；函式由受控 owner 持有、採 `SECURITY DEFINER`，以傳入 ID 重驗有效管理員，依 `created_at DESC, id DESC` 排序。`p_page` 受 PostgreSQL `integer` 上限約束，`p_page_size` 為 1～50，位移以 `bigint` 計算。Repository 應先將超界頁碼轉為欄位驗證錯誤。RPC 回傳 `jsonb` 的 `{ items, total }`，包含空頁時依然有效的總數，使用 [Admin §4.2](../admin/SDS_admin.md#42-adminservice-公開方法與回應型別) 的分頁 DTO。此讀取 RPC 明確撤銷 `PUBLIC, anon, authenticated` 執行權，僅授予 `service_role`。資料表權限維持無 UPDATE、DELETE 及 TRUNCATE，並保留不可變 Trigger。
 
 ### 6.3 逾期訂單自動結轉排程（`supabase/migrations/0011_cron_expiry.sql`，對應 `BR-003`, `BR-005`, `BR-012`）
 

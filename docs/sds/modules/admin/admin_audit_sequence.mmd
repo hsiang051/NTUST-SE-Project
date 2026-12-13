@@ -49,15 +49,16 @@ sequenceDiagram
                 API-->>Admin: 404
             else Admin 已核對情境及目標訂單
                 Svc->>Order: getRecipientPiiForAdmin(actor, orderId, verifiedContext)
-                Order->>Order: 重驗有效管理員及情境，讀取收件欄位
-                Order->>Audit: record(RECIPIENT_PII_VIEW，Order 產生備註)
-                alt 稽核成功
-                    Audit-->>Order: 已提交
+                Order->>DB: read_order_recipient_pii_for_admin（可信 actor 與情境）
+                DB->>DB: 鎖定並重驗管理員、訂單與適用的爭議關聯
+                DB->>Audit: append_audit_log（同交易）
+                alt 查閱與稽核皆成功
+                    DB-->>Order: 提交並回傳收件欄位
                     Order-->>Svc: RecipientPiiDto
                     Svc-->>API: RecipientPiiDto
                     API-->>Admin: 200，private／no-store
                 else 稽核失敗
-                    Audit-->>Order: 寫入失敗
+                    DB-->>Order: 回滾，無收件資訊
                     Order-->>Svc: AppError
                     Svc-->>API: AppError
                     API-->>Admin: 500，無收件資訊

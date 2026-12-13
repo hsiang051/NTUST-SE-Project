@@ -741,24 +741,36 @@ REVOKE ALL ON public.reviews FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.reviews TO authenticated;
 GRANT SELECT, INSERT ON public.reviews TO service_role;
 
--- 爭議僅限該筆訂單買家、賣家與管理員可讀（FR-018）
-CREATE POLICY "disputes_participant_or_admin_select"
-  ON public.disputes
-  FOR SELECT
-  TO authenticated
+-- 私有爭議及評價只對有效參與者或授權管理員開放
+CREATE POLICY disputes_participant_or_admin_select
+  ON public.disputes FOR SELECT TO authenticated
   USING (
     public.is_admin()
-    OR EXISTS (
-      SELECT 1 FROM public.orders o
-      WHERE o.id = order_id
-        AND (o.buyer_id = auth.uid() OR o.seller_id = auth.uid())
+    OR (
+      EXISTS (
+        SELECT 1
+        FROM public.users AS actor
+        WHERE actor.id = (SELECT auth.uid()) AND actor.is_active AND actor.deleted_at IS NULL
+      )
+      AND EXISTS (
+        SELECT 1
+        FROM public.orders AS orders
+        WHERE orders.id = disputes.order_id
+          AND (orders.buyer_id = (SELECT auth.uid()) OR orders.seller_id = (SELECT auth.uid()))
+      )
     )
   );
 
--- 訂單關聯查詢僅供參與者，公開評價另走固定欄位投影
-CREATE POLICY reviews_participant_select ON public.reviews
-  FOR SELECT TO authenticated
-  USING (auth.uid() = reviewer_id OR auth.uid() = reviewee_id);
+CREATE POLICY reviews_participant_select
+  ON public.reviews FOR SELECT TO authenticated
+  USING (
+    ((SELECT auth.uid()) = reviewer_id OR (SELECT auth.uid()) = reviewee_id)
+    AND EXISTS (
+      SELECT 1
+      FROM public.users AS actor
+      WHERE actor.id = (SELECT auth.uid()) AND actor.is_active AND actor.deleted_at IS NULL
+    )
+  );
 
 -- 由受控 owner 暴露公開欄位，reviewee_id 用於公開查詢的篩選
 CREATE VIEW public.public_reviews AS
@@ -767,6 +779,8 @@ FROM public.reviews r JOIN public.public_user_profiles p ON p.id = r.reviewer_id
 REVOKE ALL ON public.public_reviews FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.public_reviews TO anon, authenticated;
 ```
+
+正式 `0008` 的爭議與私有評價政策同時重驗參與者仍有效且未刪除，公開評價仍由固定欄位的 `public_reviews` 提供。
 
 ### 6.2 核心原子寫入 PostgreSQL RPC Functions（`supabase/migrations/0009_after_sales_rpcs.sql`）
 
@@ -912,7 +926,7 @@ BEGIN
   SELECT * INTO v_order FROM public.orders WHERE id = v_order_id FOR UPDATE;
   SELECT * INTO v_dispute FROM public.disputes WHERE id = p_dispute_id FOR UPDATE;
   IF v_dispute.ruling <> 'PENDING' OR v_order.status <> 'DISPUTED' THEN
-    RAISE EXCEPTION 'INVALID_STATE_TRANSITION:DISPUTE_ALREADY_ADJUDICATED';
+    RAISE EXCEPTION 'INVALID_STATE_TRANSITION:DISPUTE_NOT_OPEN';
   END IF;
 
   PERFORM 1 FROM public.listings WHERE id = v_order.listing_id AND status = 'LOCKED' FOR UPDATE;
