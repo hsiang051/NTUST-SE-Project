@@ -16,6 +16,7 @@ import type {
   Page,
   PageQuery,
   RecipientPiiDto,
+  VerifiedRecipientPiiContext,
 } from '#shared/types/order'
 
 export interface OrderListingSummary {
@@ -60,7 +61,11 @@ export interface OrderRepository {
   findOrdersForAdmin(actor: AuthContext, page: PageQuery): Promise<Page<AdminOrderSummary>>
   findMaskedOrderForAdmin(actor: AuthContext, orderId: string): Promise<MaskedOrderDetail | null>
   findRecipientPiiByOrderId(actor: AuthContext, orderId: string): Promise<RecipientPiiDto | null>
-  findRecipientPiiForAdmin(actor: AuthContext, orderId: string): Promise<RecipientPiiDto>
+  findRecipientPiiForAdmin(
+    actor: AuthContext,
+    orderId: string,
+    context: VerifiedRecipientPiiContext,
+  ): Promise<RecipientPiiDto>
   findOrderContextForAfterSales(orderId: string): Promise<OrderAfterSalesContext | null>
   hasOpenOrdersForUser(userId: string, openStatuses: readonly OrderStatus[]): Promise<boolean>
 }
@@ -68,5 +73,5 @@ export interface OrderRepository {
 export interface OrderServiceDependencies {
   repository: OrderRepository
   clock: Pick<DeadlineClock, 'isBeforeDeadline'>
-  auditLog: AuditLogService
+  auditLog?: AuditLogService
 }
