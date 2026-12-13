@@ -1159,6 +1159,7 @@ AS $$
 DECLARE
   v_order public.orders;
   v_shipment public.shipments;
+  v_stage_started_at timestamptz;
 BEGIN
   PERFORM 1 FROM public.users WHERE id = p_seller_id AND is_active AND deleted_at IS NULL FOR SHARE;
   IF NOT FOUND THEN
@@ -1178,14 +1179,15 @@ BEGIN
   IF p_received_at IS NULL OR NOT isfinite(p_received_at) OR p_received_at >= v_order.ship_deadline THEN
     RAISE EXCEPTION 'DEADLINE_EXPIRED:SHIP_DEADLINE_PASSED';
   END IF;
+  v_stage_started_at := clock_timestamp();
 
   INSERT INTO public.shipments (order_id, shipping_method, tracking_number, status, shipped_at)
-  VALUES (v_order.id, btrim(p_shipping_method), btrim(p_tracking_number), 'SHIPPED', NOW())
+  VALUES (v_order.id, btrim(p_shipping_method), btrim(p_tracking_number), 'SHIPPED', v_stage_started_at)
   RETURNING * INTO v_shipment;
 
   UPDATE public.orders
      SET status = 'SHIPPING',
-         updated_at = NOW()
+         updated_at = v_stage_started_at
    WHERE id = v_order.id
   RETURNING * INTO v_order;
 
@@ -1343,6 +1345,7 @@ SET search_path = ''
 AS $$
 DECLARE
   v_order public.orders;
+  v_stage_started_at timestamptz;
 BEGIN
   PERFORM 1 FROM public.users WHERE id = p_actor_id AND is_active AND deleted_at IS NULL FOR SHARE;
   IF NOT FOUND THEN
@@ -1362,10 +1365,11 @@ BEGIN
   IF p_received_at IS NULL OR NOT isfinite(p_received_at) OR p_received_at >= v_order.ship_deadline THEN
     RAISE EXCEPTION 'DEADLINE_EXPIRED:SHIP_DEADLINE_PASSED';
   END IF;
+  v_stage_started_at := clock_timestamp();
 
   UPDATE public.listings
      SET status = 'INACTIVE',
-         updated_at = NOW()
+         updated_at = v_stage_started_at
    WHERE id = v_order.listing_id AND status = 'LOCKED';
   IF NOT FOUND THEN
     RAISE EXCEPTION 'INTERNAL_ERROR:LISTING_NOT_LOCKED';
@@ -1375,7 +1379,7 @@ BEGIN
      SET status = 'CANCELLED',
          cancelled_by = p_actor_id,
          cancel_reason = NULLIF(btrim(p_reason), ''),
-         updated_at = NOW()
+         updated_at = v_stage_started_at
    WHERE id = v_order.id
   RETURNING * INTO v_order;
 

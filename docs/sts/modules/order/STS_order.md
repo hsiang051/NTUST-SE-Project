@@ -300,13 +300,13 @@
 ### 4.17 UT-ORD-17　管理員收件查閱須先完成稽核
 
 - **測試項目**　`order.service` · Vitest 單元 · P0
-- **前置條件**　注入稽核替身
+- **前置條件**　注入 Order Repository 替身（模擬 `findRecipientPiiForAdmin` 呼叫同交易稽核 RPC）
 - **測試輸入**　已驗證訂單或爭議情境、錯誤 ID 及無效角色
 
 | 步驟 | 操作 | 預期結果與通過條件 | SRS ID |
 | --- | --- | --- | --- |
-| 1 | 分別讓 record 成功或失敗 | 成功先記一筆含系統情境備註的 RECIPIENT_PII_VIEW 才回收件 DTO，失敗 500 無個資 | NFR-006、NFR-009 |
-| 2 | 改為無效角色或情境不符 | 拒絕，無查閱稽核提交 | NFR-005、NFR-009 |
+| 1 | 有效管理員帶入已驗證情境呼叫 `getRecipientPiiForAdmin`，分別讓 `findRecipientPiiForAdmin` 成功或失敗 | 成功以對應驗證後情境委派 `findRecipientPiiForAdmin` 並只回收件 DTO；失敗回 500 且無收件個資 | NFR-006、NFR-009 |
+| 2 | 改為無效角色或情境不符 | 拒絕，不呼叫 `findRecipientPiiForAdmin`、無查閱稽核提交 | NFR-005、NFR-009 |
 
 <a id="ut-ord-18"></a>
 
