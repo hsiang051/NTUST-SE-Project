@@ -26,31 +26,13 @@ docker image inspect ntust-se-project:prod \
 
 ## 本地 HTTP 測試
 
-建置後在專案根目錄執行與 CI 相同的 Smoke Test。它會在容器內透過 loopback 測試 HTTP，並停用容器的外部網路。
+建置後在專案根目錄執行與 CI 相同的 Smoke Test。應用程式與臨時 Mock Supabase 容器共用隔離的 loopback。測試使用合成設定，無需對外連線或發布連接埠。
 
 ```bash
 bash .github/scripts/smoke-container.sh ntust-se-project:prod
 ```
 
-使用假值即可驗證啟動、SSR 首頁與健康路由。以下連接埠只綁定在本機 loopback，並在此測試容器內關閉 Secure Cookie。
-
-```bash
-docker run --rm --init --name ntust-se-http \
-  --platform linux/amd64 \
-  -p 127.0.0.1:3000:3000 \
-  -e NUXT_PUBLIC_APP_BASE_URL=http://127.0.0.1:3000 \
-  -e NUXT_PUBLIC_SUPABASE_URL=https://supabase-smoke.invalid \
-  -e NUXT_PUBLIC_SUPABASE_KEY=local-smoke-placeholder \
-  -e NUXT_PUBLIC_SUPABASE_COOKIE_OPTIONS_SECURE=false \
-  ntust-se-project:prod
-```
-
-在另一個終端執行，`/api/health` 應回傳 HTTP 200 與 `status: "ok"`。結束時在啟動容器的終端按 `Ctrl+C`。
-
-```bash
-curl -fsS http://127.0.0.1:3000/ -o /dev/null
-curl -fsS http://127.0.0.1:3000/api/health
-```
+Smoke Test 檢查非 root 啟動、`/api/health`、首頁 SSR 是否顯示測試書名和詳情連結，以及容器能否正常停止。Mock 只回應 Browse 預設第一頁的 PostgREST 查詢，測試時才掛載到獨立容器。真實查詢語意、分頁、Migration 與 RLS 由既有 Browse 整合測試驗證。
 
 若要測試登入、Storage 或郵件，請改用測試環境的設定。Supabase URL 必須同時可由容器與瀏覽器存取。容器內的 `127.0.0.1` 指向容器自身，請依本機 Docker 網路選擇可達的 Supabase 位址。[專案環境變數範本](../.env.example)
 
