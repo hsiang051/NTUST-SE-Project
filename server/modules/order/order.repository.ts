@@ -663,8 +663,8 @@ export class SupabaseOrderRepository implements OrderRepository {
     }
   }
 
-  async findOrdersForAdmin(actor: AuthContext, page: PageQuery): Promise<Page<AdminOrderSummary>> {
-    const client = await this.getAdminReadClient(actor)
+  async findOrdersForAdmin(_actor: AuthContext, page: PageQuery): Promise<Page<AdminOrderSummary>> {
+    const client = await this.getAdminReadClient()
     const from = (page.page - 1) * page.pageSize
     const to = from + page.pageSize - 1
 
@@ -695,8 +695,8 @@ export class SupabaseOrderRepository implements OrderRepository {
     }
   }
 
-  async findMaskedOrderForAdmin(actor: AuthContext, orderId: string): Promise<MaskedOrderDetail | null> {
-    const client = await this.getAdminReadClient(actor)
+  async findMaskedOrderForAdmin(_actor: AuthContext, orderId: string): Promise<MaskedOrderDetail | null> {
+    const client = await this.getAdminReadClient()
     const { data, error } = await client
       .from('orders')
       .select(SAFE_ORDER_WITH_SHIPMENT_SELECT)
@@ -809,12 +809,11 @@ export class SupabaseOrderRepository implements OrderRepository {
     return (count ?? 0) > 0
   }
 
-  private async getAdminReadClient(actor: AuthContext): Promise<SupabaseClient> {
-    if (this.requestEvent) {
-      return this.clients.getUserClient(this.requestEvent)
+  private async getAdminReadClient(): Promise<SupabaseClient> {
+    if (!this.requestEvent) {
+      throw new AppError(500, ERROR_CODES.INTERNAL_ERROR)
     }
-    await this.assertActiveAdminInDb(actor)
-    return this.clients.getServiceRoleClient()
+    return this.clients.getUserClient(this.requestEvent)
   }
 
   private async assertActiveAdminInDb(actor: AuthContext): Promise<void> {
