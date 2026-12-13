@@ -4,7 +4,7 @@
 -- 本檔案由 `pnpm db:reset` 在套用完 supabase/migrations/*.sql 後自動執行。
 --
 -- 0000 僅建立帳號資料表與公開檢視，不預先建立會員。
--- 待 Account / Admin 基礎 Migrations 合併後，再於此補充本地測試用假資料（例如預設本地管理員與系統期限）。
+-- 0003 初始化期限設定。各測試依情境建立合成帳號，首位部署管理員的設定流程見 migrations/README.md。
 --
 -- 安全規範（AGENTS.md §6）：
 -- 1. 禁止於本檔提交真實密碼、API Key、憑證或真實個資。

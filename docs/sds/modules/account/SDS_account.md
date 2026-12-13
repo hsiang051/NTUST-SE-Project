@@ -561,7 +561,7 @@ CREATE POLICY "users_select_own_or_admin"
   ON public.users
   FOR SELECT
   TO authenticated
-  USING (id = auth.uid() OR public.is_admin());
+  USING ((id = (SELECT auth.uid()) AND deleted_at IS NULL) OR (SELECT public.is_admin()));
 
 -- 公開唯讀檢視由受控 owner 提供 FR-004 的欄位，保留已刪帳顯示列
 CREATE VIEW public.public_user_profiles AS
@@ -574,6 +574,8 @@ GRANT SELECT ON public.public_user_profiles TO anon, authenticated;
 -- RLS：email_verification_tokens 完全禁止 anon / authenticated 直接存取（僅限 service_role）
 ALTER TABLE public.email_verification_tokens ENABLE ROW LEVEL SECURITY;
 ```
+
+本人分支排除已刪除帳號，停用帳號仍可讀取自己的帳號列，供 `requireAuth` 判斷 `403 ACCOUNT_SUSPENDED`。停用或刪除帳號的舊 JWT 無法藉本人身分讀取私有刊登、訂單、物流、爭議或評價。公開投影維持各模組原有契約。
 
 ### 6.2 `auth.users` Email 不可修改 Trigger（`supabase/migrations/0004_immutable_auth_email.sql`）
 
@@ -698,11 +700,14 @@ BEGIN
   WHERE u.id = p_user_id
   FOR UPDATE;
 
-  IF NOT FOUND OR NOT v_user.is_active OR v_user.deleted_at IS NOT NULL THEN
+  IF NOT FOUND OR NOT v_user.is_active OR v_user.deleted_at IS NOT NULL OR v_user.email IS NULL THEN
     RAISE EXCEPTION 'ACCOUNT_SUSPENDED';
   END IF;
   IF v_user.is_email_verified THEN
     RAISE EXCEPTION 'EMAIL_ALREADY_VERIFIED';
+  END IF;
+  IF p_token_hash IS NULL OR p_token_hash !~ '^[0-9a-f]{64}$' THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR:INVALID_TOKEN_HASH';
   END IF;
 
   SELECT max(t.created_at) INTO v_latest_at
@@ -817,8 +822,8 @@ GRANT EXECUTE ON FUNCTION public.delete_user_account_data(uuid) TO service_role;
 | 公開 Service | 資料庫契約 |
 | :--- | :--- |
 | `listUsersForAdmin(actor, page)`、`getUserForAdmin(actor, id)` | 有效管理員經 Nitro Route Handler 依請求組裝之 `User Client`（`SupabaseClientProvider.getUserClient(event)`）與既有 RLS 取得 [Admin §4.2](../admin/SDS_admin.md#42-adminservice-公開方法與回應型別) 白名單欄位。歷史使用者的 `email` 為 `null`；`getUserForAdmin`（與 `login`、`updateNickname`）另透過 `ListingService.countListingsBySeller` 取得 `listingCount`。 |
-| `setUserActiveStatus(operatorId, targetUserId, isActive): Promise<UserProfileDto>` | 呼叫 `set_user_active_status(uuid, uuid, boolean)`。授權、同值重送與是否可停用依 Admin §3.1。停用、在售下架及 `USER_SUSPEND` 同交易，恢復只更新活躍旗標並記 `USER_RESTORE`。 |
-| `grantAdmin(actor, id): Promise<void>` | 呼叫 `grant_user_admin(uuid, uuid)`。目標須為有效會員，已具有效管理員角色時同值回成功。首次指定同交易記 `USER_ADMIN_GRANT`。 |
+| `setUserActiveStatus(operatorId, targetUserId, isActive): Promise<UserProfileDto>` | 呼叫 `set_user_active_status(p_actor_id uuid, p_target_user_id uuid, p_is_active boolean)`，回傳更新後的 `public.users` 列，由 Repository 映射公開 Service DTO。授權、同值重送與是否可停用依 Admin §3.1。停用、在售下架及 `USER_SUSPEND` 同交易，恢復只更新活躍旗標並記 `USER_RESTORE`。 |
+| `grantAdmin(actor, id): Promise<void>` | 呼叫 `grant_user_admin(p_actor_id uuid, p_target_user_id uuid)`，回傳 `void`。目標須為有效會員，已具有效管理員角色時同值回成功。首次指定同交易記 `USER_ADMIN_GRANT`。 |
 
 兩支管理寫入 RPC 依 [Admin §6.3](../admin/SDS_admin.md#63-跨模組寫入與稽核交易契約) 共用有效管理員集合交易鎖，依 UUID 排序鎖住操作者與目標，再依刊登 ID 鎖定待下架列。交易內透過 Shared Infra 的 `append_audit_log` 寫入，異常一併回滾。撤銷 `PUBLIC, anon, authenticated` 的執行權，僅授予 `service_role`。指定、停用、恢復與 §6.3 自助刪帳使用同一交易鎖及有效管理員定義。
 
