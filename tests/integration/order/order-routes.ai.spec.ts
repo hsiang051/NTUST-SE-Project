@@ -520,8 +520,8 @@ describe('[FR-013][BR-003][NFR-002][NFR-005][INT-ORD-01][INT-ORD-04][INT-ORD-05]
     expect(await postShip(makeEvent(suspendedBuyer))).toMatchObject({ error: { code: ERROR_CODES.ACCOUNT_SUSPENDED } })
 
     getRouterParamMock.mockReturnValueOnce('bad-uuid')
-    readBodyMock.mockResolvedValueOnce(validShipBody)
     expect(await postShip(makeEvent(seller))).toMatchObject({ error: { code: ERROR_CODES.VALIDATION_ERROR } })
+    expect(readBodyMock).not.toHaveBeenCalled()
 
     readBodyMock.mockResolvedValueOnce({ shippingMethod: '   ', trackingNumber: 'TW-2026-001' })
     expect(await postShip(makeEvent(seller))).toMatchObject({ error: { code: ERROR_CODES.VALIDATION_ERROR } })
