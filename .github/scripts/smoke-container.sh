@@ -38,6 +38,7 @@ fi
 printf 'Container user verified (UID %s)\n' "$uid"
 
 docker exec -i "$container" node --input-type=module <<'JS'
+import { readFile, readdir } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 
 function request(path) {
@@ -62,12 +63,24 @@ while (true) {
 }
 console.log('/api/health returned HTTP 200 and status ok')
 
-const home = await request('/')
-const contentType = home.headers.get('content-type') ?? ''
-if (home.status !== 200 || !contentType.startsWith('text/html') || !(await home.text()).trim()) {
-  throw new Error(`Expected an HTML homepage, got HTTP ${home.status} (${contentType})`)
+const assetDir = '.output/public/_nuxt'
+const entries = await readdir(assetDir, { withFileTypes: true })
+const stylesheet = entries.find(entry => entry.isFile() && entry.name.endsWith('.css'))
+if (!stylesheet) throw new Error(`No built stylesheet in ${assetDir}`)
+
+const assetPath = `/_nuxt/${encodeURIComponent(stylesheet.name)}`
+const response = await request(assetPath)
+const contentType = response.headers.get('content-type') ?? ''
+if (response.status !== 200 || contentType.split(';', 1)[0] !== 'text/css') {
+  throw new Error(`Expected CSS from ${assetPath}, got HTTP ${response.status} (${contentType})`)
 }
-console.log('/ returned HTTP 200 and an HTML body')
+
+const expected = await readFile(`${assetDir}/${stylesheet.name}`)
+const body = Buffer.from(await response.arrayBuffer())
+if (expected.length === 0 || !body.equals(expected)) {
+  throw new Error(`Response from ${assetPath} did not match the non-empty build output`)
+}
+console.log(`${assetPath} returned HTTP 200 and matched the built stylesheet (${body.length} bytes)`)
 JS
 
 docker stop --time 35 "$container" >/dev/null
