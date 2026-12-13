@@ -14,7 +14,23 @@ docker image inspect ntust-se-project:prod \
 
 建置時不需提供環境變數檔或金鑰。Supabase 模組可能提示缺少 URL 與公開 Key，這兩項由啟動容器時注入。Runtime Image 從建置階段只複製 `.output`，以 `node` 使用者直接啟動 Nitro 並監聽 `0.0.0.0:3000`。[Nuxt Node.js 部署](https://nuxt.com/docs/4.x/getting-started/deployment) · [Sharp 安裝指南](https://sharp.pixelplumbing.com/install/)
 
+## 查詢 GHCR 發布版本
+
+推送至 `main` 後，`CI` 會執行 lint、型別檢查、測試、Production Build 與 Docker Smoke Test。兩個驗證 Job 都成功後，發布 Job 會從同一個 Actions Run 載入通過 Smoke Test 的 `linux/amd64` 映像並推送至 GHCR。以 `main` 為目標的 PR 與手動執行的 CI 只做驗證。
+
+- 版本標籤使用完整的 40 字元 Git Commit SHA，格式為 `ghcr.io/hsiang051/ntust-se-project:<完整CommitSHA>`。也可指定 `ghcr.io/hsiang051/ntust-se-project@sha256:<映像Digest>`。CI 保留既有版本，正式部署請使用上述其中一種格式。
+- 從 GitHub Repository 側欄 **Packages** 開啟 `ntust-se-project`，在版本列表找到 SHA Tag 並查看對應的 Digest。若從 Repository 側欄找不到套件，可從有權限的帳號開啟 `hsiang051` 個人頁的 **Packages**。[GitHub Packages 查詢說明](https://docs.github.com/en/packages/learn-github-packages/viewing-packages)
+- 將完整 SHA 貼到專案的 **Commits** 頁面查詢，或開啟 `https://github.com/hsiang051/NTUST-SE-Project/commit/<完整CommitSHA>`。也可到 [Actions 的 CI 頁面](https://github.com/hsiang051/NTUST-SE-Project/actions/workflows/ci.yml) 開啟該 `main` Commit 的 Run，在 **Publish Image to GHCR** 日誌核對 SHA Tag 與 Digest。映像內的 `org.opencontainers.image.source` 和 `org.opencontainers.image.revision` 分別記錄 Repository 與 Commit。
+
+若 GHCR 發布暫時失敗，可在映像 Artifact 的 7 天保留期內重跑失敗 Job，已發布的 SHA Tag 會保留。若 Artifact 已過期，對原本的 `main` Run 重跑所有 Job，讓該 Commit 重新通過完整驗證。若 GHCR 拒絕存取，請檢查套件 **Manage Actions access** 中的 Repository 權限，再重跑該 Run。首次發布的套件預設為私有，部署端需取得讀取權限。[GHCR 權限與驗證](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+
 ## 本地 HTTP 測試
+
+建置後在專案根目錄執行與 CI 相同的 Smoke Test。它會在容器內透過 loopback 測試 HTTP，並停用容器的外部網路。
+
+```bash
+bash .github/scripts/smoke-container.sh ntust-se-project:prod
+```
 
 使用假值即可驗證啟動、SSR 首頁與健康路由。以下連接埠只綁定在本機 loopback，並在此測試容器內關閉 Secure Cookie。
 
@@ -46,7 +62,7 @@ curl -fsS http://127.0.0.1:3000/api/health
 
 | 變數 | 正式環境設定 |
 | --- | --- |
-| `APP_IMAGE` | 預設 `ntust-se-project:prod`。未來可填入完整的 GHCR 映像及版本標籤。 |
+| `APP_IMAGE` | 正式部署請填入 GHCR 完整映像名稱與 SHA Tag 或 Digest。Compose 的 `ntust-se-project:prod` 預設值供本地映像使用。 |
 | `PROXY_NETWORK` | BunkerWeb 與此 Stack 所在 Docker Engine 上的既有共用 network 名稱，必填。 |
 | `NUXT_PUBLIC_APP_BASE_URL` | 預設 `https://books.hsiang051.com`。應與 BunkerWeb 對外提供的 HTTPS 網址一致，供應用程式組合驗證連結。 |
 | `NUXT_PUBLIC_SUPABASE_URL` | Supabase Cloud 專案 HTTPS URL，必填。 |
@@ -61,22 +77,51 @@ curl -fsS http://127.0.0.1:3000/api/health
 ### 啟動容器
 
 1. 從部署端確認 `PROXY_NETWORK` 已存在、BunkerWeb 已連上，且應用程式可透過該網路對外存取 Supabase 與 Resend。Stack 在該網路使用 `ntust-se-project` DNS 別名，請確認該別名可唯一解析到本應用程式。BunkerWeb 的 upstream 為 `http://ntust-se-project:3000`，對外保留原始 Host 與 HTTPS 轉送資訊。Compose 不將應用程式連接埠發布到主機。[Compose 共用既有網路](https://docs.docker.com/compose/how-tos/networking/#use-an-existing-external-network)
-2. 用 Compose CLI 執行下列指令，或在對應 Docker Standalone 環境的 Portainer Stack 貼上或上傳 `compose.prod.yml`，設定變數後部署。若 `APP_IMAGE` 使用本地映像，請先在同一台 Docker Engine 建置或載入映像。使用私有 GHCR 映像時，先在 Portainer 設定可拉取該映像的 Registry 憑證。[Portainer Stack](https://docs.portainer.io/user/docker/stacks/add)
+2. 在 Portainer 選擇對應的 **Docker Standalone** 環境。首次部署時，將 `compose.prod.yml` 貼上或上傳到新 Stack，在 **Environment variables** 設定 `APP_IMAGE` 與上表變數，再按 **Deploy the stack**。私有套件需先在 Portainer 設定可讀取該套件的 GHCR Registry 憑證，並在 Stack 選擇該 Registry。[Portainer Stack](https://docs.portainer.io/user/docker/stacks/add)
+3. 更新時先記下目前穩定版本的 Digest。進入 **Stacks** → 應用程式 Stack，在 **Environment variables** 將 `APP_IMAGE` 改為新的 SHA Tag 或 Digest，開啟 **Re-pull image** 後執行 **Update the stack**。若 Stack 由 Git 建立，使用 **Pull and redeploy**。Portainer 會拉取 `APP_IMAGE` 指定的版本。[Portainer Stack 更新](https://docs.portainer.io/user/docker/stacks/edit)
+
+使用 Compose CLI 時，先把 `APP_IMAGE` 設為所選 GHCR 版本。私有套件需先讓部署端 Docker CLI 完成 GHCR 登入。
 
 ```bash
 docker compose --env-file .env.production -f compose.prod.yml config --quiet
+docker compose --env-file .env.production -f compose.prod.yml pull app
 docker compose --env-file .env.production -f compose.prod.yml up -d --wait
 docker compose --env-file .env.production -f compose.prod.yml ps
 ```
 
 更新執行環境變數後，重新執行 `up -d --wait` 或在 Portainer 更新 Stack，讓新容器載入設定。
 
-### 健康檢查與故障排查
+### 確認目前部署版本
 
-Compose 定期在容器內檢查 `/api/health` 的 HTTP 回應與 JSON `status`。`healthy` 表示 Nitro 可以處理請求。Supabase、Resend 和公開 HTTPS 路徑需各自查驗。BunkerWeb 接上後，可從外部確認正式網址。
+在 Portainer 從 **Stacks** 點開實際執行的 `app` 容器，查看 **Image** 與 `org.opencontainers.image.revision` 標籤。也可在部署端使用 CLI 讀取執行中容器的映像 ID，再查映像標籤與 RepoDigest。確認它們對應 GHCR 上選定的版本。
 
 ```bash
-curl -fsS https://books.hsiang051.com/api/health
+container_id=$(docker compose --env-file .env.production -f compose.prod.yml ps -q app)
+image_id=$(docker inspect --format '{{.Image}}' "$container_id")
+docker image inspect "$image_id" \
+  --format 'Commit={{index .Config.Labels "org.opencontainers.image.revision"}} RepoDigests={{json .RepoDigests}}'
+```
+
+### 正式環境 Smoke Test
+
+先在 Portainer 確認 `app` 為 `healthy`。在部署主機外執行下列指令，確認首頁回 HTTP 200，`/api/health` 回 HTTP 200 且 JSON 的 `status` 為 `ok`。完成後用瀏覽器開啟首頁，依該版本的變更以測試帳號驗證相關功能。Compose 健康檢查只反映 Nitro 的回應，正式 HTTPS 路徑、Supabase 與 Resend 需各自驗證。
+
+```bash
+curl -fsS --max-time 10 -o /dev/null -w '%{http_code}\n' https://books.hsiang051.com/
+curl -fsS --max-time 10 -w '\n%{http_code}\n' https://books.hsiang051.com/api/health
+```
+
+### 手動回滾
+
+1. 在 GHCR 選擇上一次通過正式環境 Smoke Test 的版本，優先使用部署前記下的 Digest。若這次有執行 Migration，先確認舊版應用程式與目前資料庫 Schema 相容。
+2. 將 Stack 的 `APP_IMAGE` 改回該 Digest 或完整 SHA Tag，重新拉取並更新 Stack。使用 Compose CLI 時，更新 `.env.production` 後執行上面的 `pull app` 與 `up -d --wait`。
+3. 確認執行中的映像版本，並重跑正式環境 Smoke Test。
+
+應用程式回滾只會替換容器。Migration 成功但應用程式部署失敗時，保留已套用的資料庫 Schema，先查容器日誌、設定與相容性。舊版相容時可手動回滾映像。若舊版與新 Schema 不相容，優先修復相容的應用程式版本並重新經 CI 發布。若需要修復資料庫，應另行人工確認 Migration 歷史、備份與資料影響，再決定經審查的修復或還原步驟。
+
+### 故障排查
+
+```bash
 docker compose --env-file .env.production -f compose.prod.yml logs --tail=100 app
 ```
 
