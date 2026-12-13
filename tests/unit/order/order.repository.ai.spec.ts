@@ -1,6 +1,7 @@
 /**
  * [FR-013][FR-014][NFR-009][UT-ORD-19] Shipment projection and recipient PII visibility in SupabaseOrderRepository.
  * [FR-022][NFR-005][NFR-009][UT-ORD-20] Ordinary admin reads enforce request-scoped User Client without Service Role fallback.
+ * [FR-022][NFR-005][NFR-006][NFR-009][UT-ORD-17] Explicit admin recipient PII reads use atomic read_order_recipient_pii_for_admin RPC.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { H3Event } from 'h3'
@@ -18,6 +19,7 @@ const SELLER_ID = '22222222-2222-4222-8222-222222222222'
 const ADMIN_ID = '44444444-4444-4444-8444-444444444444'
 const LISTING_ID = '55555555-5555-4555-8555-555555555555'
 const ORDER_ID = '66666666-6666-4666-8666-666666666666'
+const DISPUTE_ID = '77777777-7777-4777-8777-777777777777'
 const SHIPMENT_ID = '88888888-8888-4888-8888-888888888888'
 
 const CREATED_AT = '2026-12-12T00:00:00.000Z'
@@ -412,5 +414,179 @@ describe('[FR-022][NFR-005][NFR-009][UT-ORD-20] SupabaseOrderRepository 後台�
     expect(getUserClient).toHaveBeenNthCalledWith(1, requestEvent)
     expect(getUserClient).toHaveBeenNthCalledWith(2, requestEvent)
     expect(getServiceRoleClient).not.toHaveBeenCalled()
+  })
+})
+
+describe('[FR-022][NFR-005][NFR-006][NFR-009][UT-ORD-17] SupabaseOrderRepository 管理員顯式查閱個資原子 RPC', () => {
+  it('[FR-022][NFR-006][NFR-009][UT-ORD-17] ORDER 情境呼叫 read_order_recipient_pii_for_admin（不含 p_dispute_id）並正確映射宅配欄位', async () => {
+    const { repository, rpc, from } = setupRepository()
+    const admin = makeActor(ADMIN_ID, 'ADMIN')
+
+    rpc.mockResolvedValueOnce({
+      data: [{
+        delivery_type: 'HOME_DELIVERY',
+        recipient_name: '測試收件人',
+        recipient_phone: '0000000',
+        recipient_address: '測試地址甲',
+        store_chain: null,
+        store_name: null,
+      }],
+      error: null,
+    })
+
+    const pii = await repository.findRecipientPiiForAdmin(admin, ORDER_ID, {
+      context: 'ORDER',
+      orderId: ORDER_ID,
+    })
+
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('read_order_recipient_pii_for_admin', {
+      p_actor_id: ADMIN_ID,
+      p_order_id: ORDER_ID,
+      p_context: 'ORDER',
+    })
+    expect(from).not.toHaveBeenCalled()
+    expect(pii).toStrictEqual({
+      deliveryType: 'HOME_DELIVERY',
+      recipientName: '測試收件人',
+      recipientPhone: '0000000',
+      recipientAddress: '測試地址甲',
+      storeChain: null,
+      storeName: null,
+    })
+  })
+
+  it('[FR-022][NFR-006][NFR-009][UT-ORD-17] DISPUTE 情境帶入 p_dispute_id 並正規化超商可空配送欄位', async () => {
+    const { repository, rpc, from } = setupRepository()
+    const admin = makeActor(ADMIN_ID, 'ADMIN')
+
+    rpc.mockResolvedValueOnce({
+      data: [{
+        delivery_type: 'CONVENIENCE_STORE',
+        recipient_name: '測試收件人',
+        recipient_phone: '0000000',
+        recipient_address: null,
+        store_chain: '測試超商',
+        store_name: '測試門市',
+      }],
+      error: null,
+    })
+
+    const pii = await repository.findRecipientPiiForAdmin(admin, ORDER_ID, {
+      context: 'DISPUTE',
+      orderId: ORDER_ID,
+      disputeId: DISPUTE_ID,
+    })
+
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('read_order_recipient_pii_for_admin', {
+      p_actor_id: ADMIN_ID,
+      p_order_id: ORDER_ID,
+      p_context: 'DISPUTE',
+      p_dispute_id: DISPUTE_ID,
+    })
+    expect(from).not.toHaveBeenCalled()
+    expect(pii).toStrictEqual({
+      deliveryType: 'CONVENIENCE_STORE',
+      recipientName: '測試收件人',
+      recipientPhone: '0000000',
+      recipientAddress: null,
+      storeChain: '測試超商',
+      storeName: '測試門市',
+    })
+  })
+
+  it.each([
+    {
+      label: '非管理員或停用管理員回 403',
+      message: 'FORBIDDEN:ADMIN_REQUIRED',
+      httpStatus: 403,
+      code: ERROR_CODES.FORBIDDEN,
+    },
+    {
+      label: '訂單不存在回 404',
+      message: 'NOT_FOUND:ORDER_NOT_FOUND',
+      httpStatus: 404,
+      code: ERROR_CODES.NOT_FOUND,
+    },
+    {
+      label: '爭議不存在或不屬於該訂單回 404',
+      message: 'NOT_FOUND:DISPUTE_NOT_FOUND',
+      httpStatus: 404,
+      code: ERROR_CODES.NOT_FOUND,
+    },
+    {
+      label: '情境參數不符契約回 400',
+      message: 'VALIDATION_ERROR:INVALID_RECIPIENT_CONTEXT',
+      httpStatus: 400,
+      code: ERROR_CODES.VALIDATION_ERROR,
+    },
+    {
+      label: '稽核失敗回 500 且不洩漏內部訊息與電話',
+      message: 'TEST_AUDIT_WRITE_FAILURE 0000000',
+      httpStatus: 500,
+      code: ERROR_CODES.INTERNAL_ERROR,
+    },
+  ])('[NFR-005][NFR-006][NFR-009][UT-ORD-17] RPC 錯誤映射：$label', async ({ message, httpStatus, code }) => {
+    const { repository, rpc, from } = setupRepository()
+    const admin = makeActor(ADMIN_ID, 'ADMIN')
+
+    rpc.mockResolvedValueOnce({ data: null, error: { message } })
+
+    let caught: unknown
+    try {
+      await repository.findRecipientPiiForAdmin(admin, ORDER_ID, {
+        context: 'ORDER',
+        orderId: ORDER_ID,
+      })
+    }
+    catch (err) {
+      caught = err
+    }
+
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('read_order_recipient_pii_for_admin', {
+      p_actor_id: ADMIN_ID,
+      p_order_id: ORDER_ID,
+      p_context: 'ORDER',
+    })
+    expect(from).not.toHaveBeenCalled()
+    expect(caught).toBeInstanceOf(AppError)
+    expect(caught).toMatchObject({ httpStatus, code })
+    expect(JSON.stringify(caught)).not.toContain('0000000')
+    expect(JSON.stringify(caught)).not.toContain('TEST_AUDIT_WRITE_FAILURE')
+  })
+
+  it.each([
+    { label: '空陣列', data: [] },
+    {
+      label: '無效配送類型與空收件人姓名',
+      data: [{
+        delivery_type: 'INVALID',
+        recipient_name: '',
+        recipient_phone: '0000000',
+        recipient_address: null,
+        store_chain: null,
+        store_name: null,
+      }],
+    },
+  ])('[FR-022][NFR-009][UT-ORD-17] RPC 回傳異常列（$label）回 500 INTERNAL_ERROR', async ({ data }) => {
+    const { repository, rpc, from } = setupRepository()
+    const admin = makeActor(ADMIN_ID, 'ADMIN')
+
+    rpc.mockResolvedValueOnce({ data, error: null })
+
+    await expect(
+      repository.findRecipientPiiForAdmin(admin, ORDER_ID, {
+        context: 'ORDER',
+        orderId: ORDER_ID,
+      }),
+    ).rejects.toMatchObject({
+      httpStatus: 500,
+      code: ERROR_CODES.INTERNAL_ERROR,
+    })
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('read_order_recipient_pii_for_admin', {
+      p_actor_id: ADMIN_ID,
+      p_order_id: ORDER_ID,
+      p_context: 'ORDER',
+    })
+    expect(from).not.toHaveBeenCalled()
   })
 })
