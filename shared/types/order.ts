@@ -125,3 +125,44 @@ export interface OrderPiiAccessSubject {
 export interface OrderPiiMaskSubject extends OrderPiiAccessSubject {
   recipientPii: RecipientPiiDto | null
 }
+
+export type OrderListRole = 'buyer' | 'seller' | 'all'
+
+export interface OrderIdInput {
+  id: string
+}
+
+export interface CreateHomeDeliveryOrderInput {
+  listingId: string
+  deliveryType: 'HOME_DELIVERY'
+  recipientName: string
+  recipientPhone: string
+  recipientAddress: string
+}
+
+export interface CreateConvenienceStoreOrderInput {
+  listingId: string
+  deliveryType: 'CONVENIENCE_STORE'
+  recipientName: string
+  recipientPhone: string
+  storeChain: string
+  storeName: string
+}
+
+export type CreateOrderInput = CreateHomeDeliveryOrderInput | CreateConvenienceStoreOrderInput
+
+export interface ShipOrderInput {
+  shippingMethod: string
+  trackingNumber: string
+}
+
+export interface CancelOrderInput {
+  reason?: string
+}
+
+export interface ListOrdersQueryInput {
+  role: OrderListRole
+  status?: OrderStatus
+  page: number
+  pageSize: number
+}
