@@ -425,13 +425,13 @@ describe('[FR-002][FR-003][FR-004][NFR-004][NFR-005][INT-ACC-03][INT-ACC-05] 正
     await loginHandler(loginEvent)
     expect(responseStatuses.get(loginEvent)).toBe(200)
 
-    const tooLongPassword = '🎉'.repeat(17) + 'Aa12'
+    const tooLongPassword = '🎉'.repeat(17) + 'Aa123'
     expect(Buffer.byteLength(tooLongPassword, 'utf8')).toBe(73)
     const rejectedChange = browser.newEvent({ body: { currentPassword: member.password, newPassword: tooLongPassword } })
     await expect(passwordHandler(rejectedChange)).resolves.toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
     expect(responseStatuses.get(rejectedChange)).toBe(400)
 
-    const valid72BytePassword = '🎉'.repeat(17) + 'Aa1'
+    const valid72BytePassword = '🎉'.repeat(17) + 'Aa12'
     expect(Buffer.byteLength(valid72BytePassword, 'utf8')).toBe(72)
     const acceptedChange = browser.newEvent({ body: { currentPassword: member.password, newPassword: valid72BytePassword } })
     await expect(passwordHandler(acceptedChange)).resolves.toStrictEqual({ updated: true })
