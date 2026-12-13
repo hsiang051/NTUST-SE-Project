@@ -293,13 +293,13 @@ interface BookDetailDto {
 
 ### 4.4 錯誤碼
 
-沿用 Shared Infra PR #13 的 `toHttpError`，格式為 `{ error: { code, message, details?, requestId } }`。驗證錯誤的 `details` 僅列使用者可修正的欄位及原因。
+沿用 [Shared Infra #60](https://github.com/hsiang051/NTUST-SE-Project/pull/60) 的 `sendHttpError` 與 `toHttpError`，格式為 `{ error: { code, message, details, requestId } }`。驗證錯誤的 `details.fields` 列出可公開的欄位名稱。#50 實作審查確認 400 與 500 採共用訊息，500 由共用映射隱藏內部錯誤細節。
 
 | 錯誤碼 | HTTP | 對外訊息 | 觸發情境 |
 | :--- | :---: | :--- | :--- |
-| `VALIDATION_ERROR` | 400 | 請確認搜尋條件或書籍網址 | 查詢字串、價格區間或路徑 UUID 不合法。 |
+| `VALIDATION_ERROR` | 400 | 請檢查輸入資料 | 查詢字串、價格區間或路徑 UUID 不合法。 |
 | `NOT_FOUND` | 404 | 找不到可瀏覽的書籍 | UUID 合法但無對應書目或可見的在售刊登。 |
-| `INTERNAL_ERROR` | 500 | 暫時無法載入書籍資料，請稍後再試 | 讀取失敗或跨模組資料契約異常。 |
+| `INTERNAL_ERROR` | 500 | 系統發生錯誤，請稍後再試 | 讀取失敗或跨模組資料契約異常。 |
 
 ## 5. 安全與存取控制設計（Component & Interface Secure Design）
 

@@ -149,6 +149,12 @@ CI 流程定義於 [`.github/workflows/ci.yml`](./.github/workflows/ci.yml)，�
 
 ---
 
+## Docker 正式部署
+
+Debian 13（x86-64）上的 Docker Image 建置、本地 HTTP 測試與 Portainer 正式 HTTPS 部署，請見 [Docker 部署指南](./docs/deployment.md)。
+
+---
+
 ## 專案規格與決策文件導覽
 
 | 階段／類別 | 文件 | 說明 |
