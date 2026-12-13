@@ -1,0 +1,39 @@
+services:
+  app:
+    image: "${APP_IMAGE:-ntust-se-project:prod}"
+    platform: linux/amd64
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 35s
+    environment:
+      NUXT_PUBLIC_APP_BASE_URL: "${NUXT_PUBLIC_APP_BASE_URL:-https://books.hsiang051.com}"
+      NUXT_PUBLIC_SUPABASE_URL: "${NUXT_PUBLIC_SUPABASE_URL:?Set the Supabase project URL}"
+      NUXT_PUBLIC_SUPABASE_KEY: "${NUXT_PUBLIC_SUPABASE_KEY:?Set the Supabase publishable key}"
+      NUXT_PUBLIC_SUPABASE_COOKIE_OPTIONS_SECURE: "true"
+      NUXT_SUPABASE_SECRET_KEY: "${NUXT_SUPABASE_SECRET_KEY:?Set the Supabase server key}"
+      NUXT_EMAIL_PROVIDER: "resend"
+      NUXT_RESEND_API_KEY: "${NUXT_RESEND_API_KEY:?Set the Resend API key}"
+      NUXT_EMAIL_FROM: "${NUXT_EMAIL_FROM:?Set a verified Resend sender address}"
+      NUXT_GOOGLE_BOOKS_API_KEY: "${NUXT_GOOGLE_BOOKS_API_KEY:-}"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:3000/api/health', { signal: AbortSignal.timeout(3000) })
+            .then(async response => { if (!response.ok || (await response.json()).status !== 'ok') process.exitCode = 1 })
+            .catch(() => { process.exitCode = 1 })
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    networks:
+      proxy:
+        aliases:
+          - ntust-se-project
+
+networks:
+  proxy:
+    external: true
+    name: "${PROXY_NETWORK:?Set the existing network shared with BunkerWeb}"
