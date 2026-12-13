@@ -5,7 +5,6 @@
  */
 import { mockNuxtImport, mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
-import { getQuery, readBody, setResponseStatus, type H3Event } from 'h3'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UserProfileDto } from '#shared/types/account'
 import type {
@@ -45,26 +44,51 @@ const PICKED_UP_AT = '2026-12-15T06:00:00.000Z'
 const CONFIRM_DEADLINE = '2026-12-18T06:00:00.000Z'
 const REVIEW_DEADLINE = '2027-01-01T06:00:00.000Z'
 
+interface EndpointTestEvent {
+  path: string
+  web?: { request?: Request }
+  _requestBody?: unknown
+  node: { res: { statusCode: number } }
+}
+
+function readEventQuery(event: EndpointTestEvent): Record<string, string> {
+  return Object.fromEntries(new URL(event.path, 'http://localhost').searchParams.entries())
+}
+
+async function readEventJsonBody(event: EndpointTestEvent): Promise<unknown> {
+  if (event.web?.request) {
+    return await event.web.request.clone().json()
+  }
+  if (event._requestBody !== undefined) {
+    return await new Response(event._requestBody as BodyInit).json()
+  }
+  return undefined
+}
+
+function setEventStatus(event: EndpointTestEvent, statusCode: number): void {
+  event.node.res.statusCode = statusCode
+}
+
 const handlers = {
-  authMe: vi.fn<(event: H3Event) => unknown>(),
-  listOrders: vi.fn<(event: H3Event) => unknown>(),
-  createOrder: vi.fn<(event: H3Event) => unknown>(),
-  getOrder: vi.fn<(event: H3Event) => unknown>(),
-  shipOrder: vi.fn<(event: H3Event) => unknown>(),
-  pickupOrder: vi.fn<(event: H3Event) => unknown>(),
-  confirmOrder: vi.fn<(event: H3Event) => unknown>(),
-  cancelOrder: vi.fn<(event: H3Event) => unknown>(),
+  authMe: vi.fn<(event: EndpointTestEvent) => unknown>(),
+  listOrders: vi.fn<(event: EndpointTestEvent) => unknown>(),
+  createOrder: vi.fn<(event: EndpointTestEvent) => unknown>(),
+  getOrder: vi.fn<(event: EndpointTestEvent) => unknown>(),
+  shipOrder: vi.fn<(event: EndpointTestEvent) => unknown>(),
+  pickupOrder: vi.fn<(event: EndpointTestEvent) => unknown>(),
+  confirmOrder: vi.fn<(event: EndpointTestEvent) => unknown>(),
+  cancelOrder: vi.fn<(event: EndpointTestEvent) => unknown>(),
 }
 
 beforeAll(() => {
-  registerEndpoint('/api/auth/me', { method: 'GET', handler: event => handlers.authMe(event) })
-  registerEndpoint('/api/orders', { method: 'GET', handler: event => handlers.listOrders(event) })
-  registerEndpoint('/api/orders', { method: 'POST', handler: event => handlers.createOrder(event) })
-  registerEndpoint(`/api/orders/${ORDER_ID}`, { method: 'GET', handler: event => handlers.getOrder(event) })
-  registerEndpoint(`/api/orders/${ORDER_ID}/ship`, { method: 'POST', handler: event => handlers.shipOrder(event) })
-  registerEndpoint(`/api/orders/${ORDER_ID}/pickup`, { method: 'POST', handler: event => handlers.pickupOrder(event) })
-  registerEndpoint(`/api/orders/${ORDER_ID}/confirm`, { method: 'POST', handler: event => handlers.confirmOrder(event) })
-  registerEndpoint(`/api/orders/${ORDER_ID}/cancel`, { method: 'POST', handler: event => handlers.cancelOrder(event) })
+  registerEndpoint('/api/auth/me', { method: 'GET', handler: event => handlers.authMe(event as unknown as EndpointTestEvent) })
+  registerEndpoint('/api/orders', { method: 'GET', handler: event => handlers.listOrders(event as unknown as EndpointTestEvent) })
+  registerEndpoint('/api/orders', { method: 'POST', handler: event => handlers.createOrder(event as unknown as EndpointTestEvent) })
+  registerEndpoint(`/api/orders/${ORDER_ID}`, { method: 'GET', handler: event => handlers.getOrder(event as unknown as EndpointTestEvent) })
+  registerEndpoint(`/api/orders/${ORDER_ID}/ship`, { method: 'POST', handler: event => handlers.shipOrder(event as unknown as EndpointTestEvent) })
+  registerEndpoint(`/api/orders/${ORDER_ID}/pickup`, { method: 'POST', handler: event => handlers.pickupOrder(event as unknown as EndpointTestEvent) })
+  registerEndpoint(`/api/orders/${ORDER_ID}/confirm`, { method: 'POST', handler: event => handlers.confirmOrder(event as unknown as EndpointTestEvent) })
+  registerEndpoint(`/api/orders/${ORDER_ID}/cancel`, { method: 'POST', handler: event => handlers.cancelOrder(event as unknown as EndpointTestEvent) })
 })
 
 beforeEach(() => {
@@ -340,7 +364,7 @@ describe('[FR-012][FR-013][FR-014][FR-015][FR-016][BR-002][BR-011][NFR-003][NFR-
   it('[NFR-009] /orders 顯示摘要、台北時間與詳情連結且零收件個資，切換篩選重查 API', async () => {
     const queries: Record<string, unknown>[] = []
     handlers.listOrders.mockImplementation((event) => {
-      const q = getQuery(event)
+      const q = readEventQuery(event)
       queries.push(q)
       if (q.status === 'SHIPPING') {
         return { items: [makeSummary({ status: 'SHIPPING' })], total: 1 }
@@ -374,7 +398,7 @@ describe('[FR-012][FR-013][FR-014][FR-015][FR-016][BR-002][BR-011][NFR-003][NFR-
     expect(missingWrapper.find('input[name="recipientName"]').exists()).toBe(false)
 
     handlers.createOrder.mockImplementationOnce((event) => {
-      setResponseStatus(event, 409)
+      setEventStatus(event, 409)
       return {
         error: {
           code: 'LISTING_ALREADY_ORDERED',
@@ -398,7 +422,7 @@ describe('[FR-012][FR-013][FR-014][FR-015][FR-016][BR-002][BR-011][NFR-003][NFR-
     expect(navigateToMock).not.toHaveBeenCalled()
 
     handlers.createOrder.mockImplementationOnce((event) => {
-      setResponseStatus(event, 201)
+      setEventStatus(event, 201)
       return makeDetail()
     })
 
@@ -412,7 +436,7 @@ describe('[FR-012][FR-013][FR-014][FR-015][FR-016][BR-002][BR-011][NFR-003][NFR-
     handlers.authMe.mockImplementation(() => makeProfile(SELLER_ID))
     handlers.getOrder.mockImplementation(() => makeDetail({ status: 'PENDING_SHIPMENT' }))
     handlers.shipOrder.mockImplementation(async (event) => {
-      const body = await readBody(event)
+      const body = await readEventJsonBody(event)
       expect(body).toStrictEqual({ shippingMethod: '宅配測試', trackingNumber: 'TW-2026-001' })
       return makeDetail({ status: 'SHIPPING' })
     })
@@ -435,7 +459,7 @@ describe('[FR-012][FR-013][FR-014][FR-015][FR-016][BR-002][BR-011][NFR-003][NFR-
 
     handlers.getOrder.mockImplementation(() => makeDetail({ status: 'PENDING_SHIPMENT' }))
     handlers.cancelOrder.mockImplementation(async (event) => {
-      const body = await readBody(event)
+      const body = await readEventJsonBody(event)
       expect(body).toStrictEqual({ reason: '缺貨取消' })
       return makeDetail({
         status: 'CANCELLED',
