@@ -249,6 +249,7 @@ classDiagram
 
 - **前端版型分工**：
   - `app/layouts/default.vue`：前台共用響應式版型（採用 `@nuxt/ui` v4 `UHeader`、`UContainer`、`UFooter` 與 Tailwind 斷點 `sm/md/lg`），手機版收合導覽列為抽屜選單，確保主要表單、卡片與按鈕無錯位遮擋。
+  - 前台桌面導覽與行動抽屜共用 `SiteNav` 的 Session 查詢結果。SSR 以當前請求 Cookie 呼叫 `GET /api/auth/me`，由 Nuxt 將結果交給瀏覽器。跨頁及瀏覽器 Auth 狀態變更後重新查詢。回 `200` 時顯示會員項目，回 `401` 或 `403` 時顯示訪客項目，查詢暫時失敗時沿用最近一次確認的狀態。受保護操作由 §3.4 的伺服器守衛授權。
   - `app/layouts/admin.vue`：管理後台專屬版型，結合 `app/middleware/admin.ts` 前端路由守衛（僅改善 UX，實際存取控制一律以伺服器端 `requireAdmin` 為準），表格區塊於行動裝置支援水平捲動（`overflow-x-auto`）。
 - **時間顯示統一規範**：所有前後端傳輸一律使用 ISO-8601 UTC 字串，前端透過 `shared/utils/date.ts` 之 `formatTaipeiDateTime(isoUtc)` 統一以 `Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', hour12: false })` 呈現台灣時間。
 
