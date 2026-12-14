@@ -37,17 +37,21 @@ describe('[NFR-002][UT-ORD-02] OrderStateMachine', () => {
 
 初始化驗證保留 `INIT-UT-*` 與 `INIT-INT-*`，不計入正式案例。業務模組使用核准的案例 ID，經人類確認測試與預期失敗結果後，先提交測試基線再實作。
 
-`tests/integration/<module>/` 內的 INT、UI 與 E2E 測試均由 `nuxt` 環境搭配 `happy-dom` 載入。跨角色流程用 `@nuxt/test-utils` 隔離 Session 與 Cookie，檢查路由、頁面狀態及資料庫結果。手機與電腦實機驗收另行記錄。
+`tests/integration/<module>/` 的元件與頁面測試使用 `nuxt` 環境及 `happy-dom`。需要真實 HTTP 的整合流程由 Node 測試環境啟動獨立 Nitro 伺服器。跨角色流程分開保存 Session Cookie，核對路由、頁面狀態與資料庫結果。手機與電腦實機驗收另行記錄。
 
 ## Account 資料庫整合測試
 
 `pnpm test`、`pnpm test:ai` 與 `pnpm test:integration` 包含 [0000 整合測試](./integration/account/account-schema.ai.spec.ts)，須先啟動 Docker。首次執行會下載 Supabase PostgreSQL 17 映像。測試使用無對外網路的獨立容器，結束後移除，不需開啟本機 Supabase 或提供憑證。
 
-單獨執行可用 `pnpm test:integration tests/integration/account/account-schema.ai.spec.ts`。這批測試只套用 `0000`，驗證 `INT-ACC-04`、`INT-ACC-05`、`INT-INF-04` 的資料庫部分。完整流程仍需後續遷移和 API 測試。
+單獨執行可用 `pnpm test:integration tests/integration/account/account-schema.ai.spec.ts`。這批測試只套用 `0000`，驗證 `INT-ACC-04`、`INT-ACC-05`、`INT-INF-04` 的資料庫部分。
+
+[`verification-flow.ai.spec.ts`](./integration/account/verification-flow.ai.spec.ts) 使用獨立的 PostgreSQL、GoTrue、PostgREST 和 Mailpit，以及真實 Nitro HTTP 入口。它驗證 `INT-ACC-04` 的註冊、登入、瀏覽、信箱驗證與下單，並在 Listing 的 SQL RPC 層驗證建刊權限切換。可單獨執行 `pnpm test:integration tests/integration/account/verification-flow.ai.spec.ts`。Listing HTTP 路由已隨 [PR #74](https://github.com/hsiang051/NTUST-SE-Project/pull/74) 進入 `main`。Account 與 Listing 整合驗收以同一登入 Session 呼叫 `POST /api/listings` 與 `POST /api/orders`，確認信箱驗證前皆回 `403 EMAIL_NOT_VERIFIED`，驗證後皆回 `201`。驗收證據見 [PR #73](https://github.com/hsiang051/NTUST-SE-Project/pull/73)。
+
+[`verification-review-http.ai.spec.ts`](./integration/account/verification-review-http.ai.spec.ts) 涵蓋註冊 HTTP 輸入、`0012` RPC 錯誤與 Repository 映射，以及驗證頁 GET 預載保護。[`verification-review-pages.ai.spec.ts`](./integration/account/verification-review-pages.ai.spec.ts) 涵蓋 Token 從網址與路由移除，以及重寄時已驗證的個人檔案同步。
 
 ## 共用資料庫基線整合測試
 
-下列測試使用專案鎖定的 Supabase PostgreSQL 17 映像與獨立 Docker 容器，每組在空白業務 schema 套用可用的正式 Migration。平台測試另要求 `0000`～`0011` 各有唯一的正式檔案。開發初期缺少檔案、資料表、RPC 或權限時，測試回報 RED。容器結束後移除，無需連線到共用資料庫。
+下列測試使用專案鎖定的 Supabase PostgreSQL 17 映像與獨立 Docker 容器，每組在空白業務 schema 套用可用的正式 Migration。平台測試另要求 `0000`～`0012` 各有唯一的正式檔案。開發初期缺少檔案、資料表、RPC 或權限時，測試回報 RED。容器結束後移除，無需連線到共用資料庫。
 
 | 需求範圍 | 測試 |
 | --- | --- |

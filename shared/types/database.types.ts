@@ -656,6 +656,25 @@ isOneToOne: false
               "delivery_type": string,"recipient_address": string,"recipient_name": string,"recipient_phone": string,"store_chain": string,"store_name": string
             }[]
                            },
+"register_user_with_verification_token":
+{ Args: { "p_email": string,"p_expires_at": string,"p_nickname": string,"p_token_hash": string,"p_user_id": string }; Returns: {
+              "average_rating": number | null,
+"deleted_at": string | null,
+"email": string | null,
+"id": string,
+"is_active": boolean,
+"is_email_verified": boolean,
+"nickname": string,
+"registered_at": string,
+"role": string,
+"updated_at": string
+            }
+                          SetofOptions: {
+        from: "*"
+        to: "users"
+        isOneToOne: true
+        isSetofReturn: false
+      } },
 "respond_dispute_atomic":
 { Args: { "p_dispute_id": string,"p_evidence_paths"?: (string)[],"p_response": string,"p_seller_id": string }; Returns: {
               "buyer_description": string,

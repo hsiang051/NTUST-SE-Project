@@ -38,7 +38,7 @@
 
 ### 1.2 資料表擁有權與跨模組互動
 
-- **本模組擁有之資料庫資產**：`public.users`、`public.email_verification_tokens`、`auth.users` `BEFORE UPDATE` Trigger（封鎖 Email 變更）、`public.consume_email_verification_token`、`public.rotate_email_verification_token` RPC、`public.delete_user_account_data` RPC。
+- **本模組擁有之資料庫資產**：`public.users`、`public.email_verification_tokens`、`auth.users` `BEFORE UPDATE` Trigger（封鎖 Email 變更）、`public.register_user_with_verification_token` RPC（`0012_account_registration.sql`）、`public.consume_email_verification_token` RPC、`public.rotate_email_verification_token` RPC、`public.delete_user_account_data` RPC。
 - **跨模組介面**：
   - 依賴 `shared-infra`：`EmailGateway`（寄送驗證信）、`DeadlineClock`（初次核發 Token 的 24h 效期）、`SupabaseClientProvider`（雙 Client 分流）、`ServerGuards`、`AppError`。
   - 對 Admin 公開 `setUserActiveStatus(operatorId, targetUserId, isActive)`、`grantAdmin(actor, id)`、`listUsersForAdmin(actor, page)` 和 `getUserForAdmin(actor, id)`。回應型別沿用 [Admin §4.2、§4.4](../admin/SDS_admin.md)，交易見 §6.4。
@@ -608,6 +608,8 @@ CREATE TRIGGER trg_auth_users_immutable_email
 ```
 
 ### 6.3 原子 RPC 函式（`service_role` 專用，`REVOKE EXECUTE` 封鎖前端直呼）
+
+`0012_account_registration.sql` 新增 `register_user_with_verification_token`。Repository 在 Auth 建立登入身分後，以單次 RPC 將 `public.users` 與首枚驗證 Token 摘要寫入同一筆交易。Email 唯一索引衝突回 `409`，其他寫入失敗回 `500`。兩種失敗都由 Account Service 嘗試撤銷本次新建的 Auth 身分。此為既有註冊交易契約的部署補充，接續已套用的 `0010`、`0011`。
 
 #### (1) 單次驗證 Token 原子消耗（`public.consume_email_verification_token`）
 

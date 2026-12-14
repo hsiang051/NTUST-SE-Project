@@ -18,9 +18,9 @@ export function browser(statement: string, actor?: string) {
     ${statement}`
 }
 
-export function databaseBaseline() {
-  const [firstMissing] = missingMigrations(11)
-  const last = firstMissing === undefined ? 11 : Number(firstMissing) - 1
+export function databaseBaseline(lastMigration = 11) {
+  const [firstMissing] = missingMigrations(lastMigration)
+  const last = firstMissing === undefined ? lastMigration : Number(firstMissing) - 1
   // Run against the available official prefix so missing contracts produce a database RED.
   // The platform suite independently requires the exact complete sequence.
   const db = isolatedDatabase(last)
