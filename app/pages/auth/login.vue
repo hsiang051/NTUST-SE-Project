@@ -45,7 +45,7 @@ async function onSubmit() {
         </p>
       </div>
 
-      <form class="space-y-4" @submit.prevent="onSubmit">
+      <form method="post" class="space-y-4" @submit.prevent="onSubmit">
         <div class="space-y-1.5">
           <label for="login-email" class="block text-sm font-medium">
             Email

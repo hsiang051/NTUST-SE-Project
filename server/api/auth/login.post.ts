@@ -1,3 +1,4 @@
+import type { SupabaseClientProvider } from '../../modules/shared-infra/supabase.client'
 import { AppError } from '#shared/constants/error-codes'
 import { SupabaseAccountRepository } from '../../modules/account/account.repository'
 import { AccountService } from '../../modules/account/account.service'
@@ -12,10 +13,13 @@ export default defineEventHandler(async (event) => {
       throw new AppError('VALIDATION_ERROR', '請提供有效的請求內容')
     })
     const { clients } = event.context.authSource
-    const auth = new SupabaseAuthAdminAdapter(clients, useRuntimeConfig(event).public.supabase)
-    const repo = new SupabaseAccountRepository(clients)
-    const listingService = createListingCountService(event, clients)
-    return await new AccountService({ auth, repo, listingService }).login(event, input)
+    const login = (loginClients: SupabaseClientProvider) => {
+      const auth = new SupabaseAuthAdminAdapter(loginClients, useRuntimeConfig(event).public.supabase)
+      const repo = new SupabaseAccountRepository(loginClients)
+      const listingService = createListingCountService(event, loginClients)
+      return new AccountService({ auth, repo, listingService }).login(event, input)
+    }
+    return await (clients.withDeferredCookies?.(login) ?? login(clients))
   }
   catch (error) {
     return sendHttpError(event, error)

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { UserProfileDto } from '#shared/types/account'
+import { NicknameSchema } from '#shared/schemas/account.schema'
 import { formatTaipeiDateTime } from '#shared/utils/date'
 
 definePageMeta({ middleware: ['auth'] })
@@ -37,11 +38,17 @@ async function onUpdateNickname() {
   if (nicknameSubmitting.value) return
   nicknameMessage.value = ''
   nicknameError.value = ''
+  const nickname = NicknameSchema.safeParse(nicknameInput.value)
+  if (!nickname.success) {
+    nicknameError.value = nickname.error.issues[0]!.message
+    return
+  }
+
   nicknameSubmitting.value = true
   try {
     const updated = await $fetch<UserProfileDto>('/api/auth/profile', {
       method: 'PATCH',
-      body: { nickname: nicknameInput.value },
+      body: { nickname: nickname.data },
     })
     profile.value = updated
     nicknameInput.value = updated.nickname
@@ -239,7 +246,6 @@ async function onLogout() {
             v-model="nicknameInput"
             name="nickname"
             type="text"
-            maxlength="50"
             required
             class="min-h-11 w-full rounded-md border border-default bg-default px-3 py-2 text-sm focus-visible:outline-primary"
           >
@@ -261,6 +267,7 @@ async function onLogout() {
 
       <form
         data-testid="password-form"
+        method="post"
         class="space-y-4 rounded-lg border border-default bg-default p-6"
         @submit.prevent="onChangePassword"
       >

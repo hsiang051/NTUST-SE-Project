@@ -102,7 +102,7 @@ export class AccountService<Deps extends AccountDependencies> {
       throw new AppError('INTERNAL_ERROR')
     }
 
-    // Auth has set the session. Fail closed if the account or its private profile cannot be loaded.
+    // The request-scoped Auth session authorizes profile queries. Revoke it if those checks fail.
     try {
       const account = await repo.findById(event, userId)
       if (!account || account.deletedAt !== null) throw invalidCredentials()
