@@ -135,6 +135,7 @@ describe('[FR-011][NFR-001][UI-BRW-01] 書籍詳情互動', () => {
       listings: [
         {
           id: '20000000-0000-4000-8000-000000000001',
+          sellerId: '30000000-0000-4000-8000-000000000001',
           price: 100,
           conditionDescription: '封面微磨損',
           photoUrls: [firstPhoto, secondPhoto],
@@ -142,6 +143,7 @@ describe('[FR-011][NFR-001][UI-BRW-01] 書籍詳情互動', () => {
         },
         {
           id: '20000000-0000-4000-8000-000000000002',
+          sellerId: '30000000-0000-4000-8000-000000000002',
           price: 200,
           conditionDescription: '內頁無劃記',
           photoUrls: [],

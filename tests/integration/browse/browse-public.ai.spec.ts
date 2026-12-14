@@ -143,6 +143,7 @@ describe('[FR-004][FR-011][NFR-005][INT-BRW-02] 公開詳情路由的離線驗�
       book: { ...bookDto, isbn: null, publisher: null, edition: null },
       listings: [{
         id: listingId,
+        sellerId,
         price: 150,
         conditionDescription: '書角有折痕',
         photoUrls: [`${supabaseUrl}/storage/v1/object/public/listing-photos/${photoPath}`],
