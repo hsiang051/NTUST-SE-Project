@@ -1,9 +1,7 @@
-import type { ErrorCode } from '#shared/constants/error-codes'
+import { AppError, type ErrorCode } from '#shared/constants/error-codes'
 
-export interface ListingDomainError extends Error {
+export interface ListingDomainError extends AppError {
   statusCode: number
-  code: ErrorCode
-  details?: Record<string, unknown>
 }
 
 export function createListingError(
@@ -12,10 +10,8 @@ export function createListingError(
   message: string,
   details?: Record<string, unknown>,
 ): ListingDomainError {
-  return Object.assign(new Error(message), {
-    name: 'ListingDomainError',
-    statusCode,
-    code,
-    ...(details !== undefined ? { details } : {}),
-  })
+  return Object.assign(
+    new AppError(statusCode, code, message, details ?? null),
+    { statusCode },
+  )
 }
