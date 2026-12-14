@@ -398,7 +398,20 @@ export class SupabaseListingRepository implements ListingRepository {
       .order('id', { ascending: false })
       .range(from, to)
 
-    if (error || !data || count === null) {
+    if (error) {
+      if ((error as { code?: unknown }).code === 'PGRST103') {
+        const { count: fallbackCount, error: countError } = await (client as SupabaseClient)
+          .from('listings')
+          .select('id', { count: 'exact', head: true })
+        if (countError || fallbackCount === null) {
+          internalListingError()
+        }
+        return { items: [], total: fallbackCount }
+      }
+      internalListingError()
+    }
+
+    if (!data || count === null) {
       internalListingError()
     }
 

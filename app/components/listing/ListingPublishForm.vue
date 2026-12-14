@@ -44,11 +44,12 @@ const photos = ref<ListingPhotoDto[]>([])
 const initialPhotoPaths = ref<string[]>([])
 const photoDeclaration = ref(false)
 const inStockConfirmed = ref(false)
+const photosUploading = ref(false)
 const validationError = ref<string | null>(null)
 
 watch(
-  [() => props.mode, () => props.initialListing],
-  ([, listing]) => {
+  () => props.initialListing,
+  (listing) => {
     const book = listing?.book
     isbn.value = book?.isbn ?? ''
     title.value = book?.title ?? ''
@@ -68,7 +69,16 @@ watch(
   { immediate: true },
 )
 
+watch(
+  () => props.mode,
+  () => {
+    validationError.value = null
+    inStockConfirmed.value = false
+  },
+)
+
 const displayError = computed(() => validationError.value ?? props.errorMessage ?? null)
+const submitDisabled = computed(() => Boolean(props.pending) || photosUploading.value)
 
 const submitLabel = computed(() => {
   if (props.mode === 'create') {
@@ -89,6 +99,11 @@ function handleIsbnFound(payload: { isbn: string, book: IsbnLookupBookCandidate 
   validationError.value = null
 }
 
+function handleIsbnNotFound(normalizedIsbn: string) {
+  isbn.value = normalizedIsbn
+  validationError.value = null
+}
+
 function parsePriceValue(raw: string | number): number {
   const trimmed = String(raw).trim()
   if (!trimmed) {
@@ -98,7 +113,7 @@ function parsePriceValue(raw: string | number): number {
 }
 
 function handleSubmit() {
-  if (props.pending) {
+  if (submitDisabled.value) {
     return
   }
 
@@ -175,7 +190,12 @@ function handleSubmit() {
 
 <template>
   <div class="space-y-5">
-    <IsbnLookupBar v-if="mode === 'create'" :pending="pending" @found="handleIsbnFound" />
+    <IsbnLookupBar
+      v-if="mode === 'create'"
+      :pending="pending"
+      @found="handleIsbnFound"
+      @not-found="handleIsbnNotFound"
+    />
 
     <form class="space-y-5" novalidate @submit.prevent="handleSubmit">
       <div v-if="mode === 'create'" class="grid gap-4 sm:grid-cols-2">
@@ -376,6 +396,7 @@ function handleSubmit() {
         v-model="photos"
         v-model:declaration="photoDeclaration"
         :disabled="pending"
+        @update:uploading="photosUploading = $event"
       />
 
       <div v-if="mode === 'relist'" class="rounded-md border border-warning/40 bg-warning/5 p-3">
@@ -394,7 +415,7 @@ function handleSubmit() {
         {{ displayError }}
       </p>
 
-      <UButton type="submit" color="primary" :loading="pending" :disabled="pending">
+      <UButton type="submit" color="primary" :loading="pending" :disabled="submitDisabled">
         {{ submitLabel }}
       </UButton>
     </form>

@@ -15,14 +15,23 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:modelValue': [photos: ListingPhotoDto[]]
   'update:declaration': [value: boolean]
+  'update:uploading': [value: boolean]
 }>()
 
 const uploading = ref(false)
 const uploadError = ref<string | null>(null)
 let latestUploadId = 0
 
+watch(uploading, (value) => {
+  emit('update:uploading', value)
+})
+
 onBeforeUnmount(() => {
   latestUploadId += 1
+  if (uploading.value) {
+    uploading.value = false
+    emit('update:uploading', false)
+  }
 })
 
 const displayError = computed(() => uploadError.value ?? props.errorMessage ?? null)
