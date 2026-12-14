@@ -29,7 +29,8 @@ Browse 提供公開唯讀的書籍搜尋、分類與價格篩選，以及書目�
 | 主責 | Browse 使用的公開契約 |
 | :--- | :--- |
 | [Listing](../listing/SDS_listing.md) | 書目欄位、12 類別、`ACTIVE` 刊登與依序排列的實拍照片，以 §6 的唯讀投影提供。 |
-| [Account](../account/SDS_account.md) | `public.public_user_profiles` 提供 `id`、`nickname`、`average_rating`。以 `id` 關聯賣家；Browse 回應的賣家欄位限暱稱與平均評價。 |
+| [Account](../account/SDS_account.md) | `public.public_user_profiles` 提供 `id`、`nickname`、`average_rating`。刊登頂層的 `sellerId` 用於關聯與導向公開檔案 `/users/:id`。詳情頁透過 `GET /api/auth/me` 取得目前的登入與 Email 驗證狀態。 |
+| [Order](../order/SDS_order.md) | 購買連結使用 `/orders/new?listingId=...`。Order 結帳頁沿用既有路由守衛，建單 API 依 `FR-012` 查驗身分及刊登可購買性。 |
 | [Shared Infra](../shared-infra/SDS_shared_infra.md) | `getUserClient(event)`、`toHttpError`、公開 `listing-photos` 儲存桶及前台響應式版型。 |
 
 ## 2. 元件設計說明（Component Design Description）
@@ -135,6 +136,7 @@ classDiagram
 2. 讀取該書目下的 `browse_active_listings`，依 `listing_id ASC` 分批查詢，每批最多 100 筆，續批取嚴格大於前一批最後 ID 的資料，讀到空批才結束，避免資料 API 的單次列數上限截斷結果。詳情使用該書目的全部在售刊登，搜尋頁的分類與價格條件只影響搜尋結果。若開始讀取明細時已全數離開 `ACTIVE`，回同樣的 `404`。
 3. 將明細的賣家 ID 去重，按最多 100 筆的 ID 集合向 Account 公開檢視批次取值。以 ID 回配暱稱與平均評價，`null` 在 UI 顯示「尚無評價」。找不到明細所對應的 Account 公開列屬契約異常，與查詢失敗同樣回 `500 INTERNAL_ERROR`。
 4. 依照片 `position` 順序將可信 Storage 路徑轉成 `listing-photos` 公開 URL。回應明列可公開欄位，組成 `BookDetailDto`。分批讀取反映各查詢當下的資料，跨批次允許刊登狀態變動；重新開啟頁面再查最新狀態，下單由 Order 依 `FR-012` 重新查驗。
+5. 卡片的賣家暱稱連至 `/users/:id`。詳情頁把 Account 的使用者 ID 與 Email 驗證狀態共用給各卡片，向訪客提供登入連結，向瀏覽他人刊登的已驗證會員提供購買連結。未驗證會員、刊登本人、停用帳號及身分暫時無法確認時，呈現公開詳情。
 
 循序圖原始檔見 [browse_search_sequence.mmd](./browse_search_sequence.mmd)。
 
@@ -253,6 +255,7 @@ interface BrowseSearchDto {
 
 interface ActiveListingDto {
   id: string
+  sellerId: string
   price: number
   conditionDescription: string
   photoUrls: string[]
@@ -269,7 +272,7 @@ interface BookDetailDto {
 }
 ```
 
-`BookCategory` 採共用分類型別。`PublicUserProfileDto` 採 Account 型別，平均評價為 `number | null`，有值時沿用其 1.0～5.0、至小數一位的規則。刊登價格為新臺幣整數。缺少封面、ISBN、出版社或版次以 `null` 呈現。詳細刊登 DTO 的 `id` 為刊登本身的 UUID。
+`BookCategory` 採共用分類型別。`PublicUserProfileDto` 採 Account 型別，平均評價為 `number | null`，有值時沿用其 1.0～5.0、至小數一位的規則。刊登價格為新臺幣整數。缺少封面、ISBN、出版社或版次以 `null` 呈現。詳細刊登 DTO 的 `id` 為刊登本身的 UUID。頂層 `sellerId` 為 Account 公開檔案的 UUID，取自已關聯的在售刊登。
 
 ### 4.3 Zod Schema 欄位規則
 
@@ -308,7 +311,7 @@ interface BookDetailDto {
 | Nitro 權限 | 公開 GET 支援匿名與有 Session 請求；權限守衛 `requireAuth`、`requireVerifiedUser`、`requireAdmin` 於此為 `N/A`。 |
 | 雙 Client 分層 | 採 `getUserClient(event)` 封裝的 `serverSupabaseClient(event)`，以 `anon` 或請求 JWT 在 PostgreSQL RLS 下讀取。Service Role Client 與特權 RPC 於 Browse 為 `N/A`。 |
 | 狀態隔離 | Listing RLS 也允許賣家讀取自己的非在售刊登。Browse 的查詢一律經帶固定 `ACTIVE` 條件的 Listing 投影，以統一各角色的公開可見性。 |
-| 資料最小化 | SELECT 欄位與 DTO 採白名單。賣家子物件只回暱稱及平均評價。賣家 UUID 僅用於關聯，Email、註冊時間、角色、驗證狀態、帳號狀態和收件個資均排除於 Browse 查詢及回應。 |
+| 資料最小化 | SELECT 欄位與 DTO 採白名單。賣家子物件只回暱稱及平均評價。明細頂層的 `sellerId` 供公開檔案導覽與本人刊登的介面判斷，照片網址亦可含該 UUID。Browse 查詢及回應排除 Email、註冊時間、角色、驗證狀態、帳號狀態及收件個資。 |
 | 搜尋、畫面與錯誤 | 依 §3.1 驗證並跳脫 PostgREST 值；PostgREST 依固定運算子繫結 SQL 值。以 Vue 純文字插值呈現書目、暱稱及書況。封面僅顯示 Listing 驗證的 HTTP(S) URL，由瀏覽器讀取。錯誤回應省略 SQL、堆疊和憑證。 |
 | 照片公開性 | 照片網址限可信的 `listing-photos` 路徑，不接受請求指定 bucket 或物件路徑。依核准的 Shared Infra／Listing 契約，公開 URL 可含作為路徑片段的賣家 UUID；下架後 Browse 停止回傳該刊登與照片網址，先前已取得的公開網址仍能讀取保留照片。 |
 | 非適用規範 | IEC 81001-5-1、ISO 14971 的醫療器材資安與風險條款為 `N/A`。 |
@@ -344,7 +347,8 @@ Listing §6.2 定義投影、依序聚合照片與底層欄位授權。PostgREST
 | `FR-010` | 首頁篩選表單、`GET /api/books`、Listing 公開投影 | UT-BRW-01、02、04；INT-BRW-01 驗證分類、同一刊登價格交集及分頁。 |
 | `FR-011` | 書籍頁、`GET /api/books/:id`、Listing 與 Account 公開投影、照片桶 | UT-BRW-05～10；INT-BRW-02～04 驗證公開角色一致、多批結果及狀態變動。 |
 | `NFR-001` | 首頁、書籍頁、Browse 顯示元件及共用前台版型 | UI-BRW-01 於展示手機與電腦操作。 |
-| `FR-004`（協作） | Account `public_user_profiles`、`ActiveListingDto.seller` | UT-BRW-07、08；INT-BRW-02 驗證公開投影與欄位最小化。 |
+| `FR-004`（協作） | Account `public_user_profiles`、`ActiveListingDto.sellerId` 與 `seller` | UT-BRW-07、08；INT-BRW-02 驗證公開投影與欄位最小化；UI-BRW-01 驗證檔案導覽。 |
+| `FR-003`、`FR-012`（協作） | 書籍頁、刊登卡片、Account Session 與 Order 結帳 | UI-BRW-01 驗證登入與結帳入口。 |
 
 ## 8. 單元測試規劃（Unit Test Plan）
 

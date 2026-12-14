@@ -123,6 +123,7 @@ export class SupabaseBrowseRepository implements BrowseRepository {
 
         return {
           id: listing.listing_id,
+          sellerId: listing.seller_id,
           price: listing.price,
           conditionDescription: listing.condition_description,
           photoUrls: listing.photo_paths.map(path => photos.getPublicUrl(path).data.publicUrl),

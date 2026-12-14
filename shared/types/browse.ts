@@ -25,6 +25,7 @@ export interface BrowseSearchDto {
 
 export interface ActiveListingDto {
   id: string
+  sellerId: string
   price: number
   conditionDescription: string
   photoUrls: string[]
