@@ -1,3 +1,5 @@
+import type { SystemRole } from './auth'
+
 export interface PublicUserProfileDto {
   id: string
   nickname: string
@@ -6,7 +8,7 @@ export interface PublicUserProfileDto {
 
 export interface UserProfileDto extends PublicUserProfileDto {
   email: string
-  role: 'MEMBER' | 'ADMIN'
+  role: SystemRole
   isEmailVerified: boolean
   listingCount: number
   registeredAt: string

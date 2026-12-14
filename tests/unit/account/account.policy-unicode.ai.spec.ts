@@ -26,8 +26,8 @@ describe('[FR-001][UT-ACC-02] 含非 BMP 字元的密碼', () => {
   it.each([
     [7, false],
     [8, true],
-    [128, true],
-    [129, false],
+    [69, true],
+    [70, false],
   ] as const)('[FR-001][UT-ACC-02] 含 📚 且有英數的 %i 字密碼，預期通過為 %s', (length, valid) => {
     const input = 'a'.repeat(length - 2) + '1📚'
     expect(PasswordSchema.safeParse(input).success).toBe(valid)

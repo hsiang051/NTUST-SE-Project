@@ -296,10 +296,11 @@ sequenceDiagram
 ### 3.2 登入認證、防枚舉與停用帳號攔截（`FR-002`, `FR-003`, `FR-020`）
 
 1. 前端送出 `POST /api/auth/login`，經 `LoginSchema` 正規化 Email（trim + 小寫）。
-2. 呼叫 `AuthAdminAdapter.signInWithPassword(event, email, password)`（透過 `serverSupabaseClient` 寫入 SSR Session Cookie）；凡帳號不存在、已刪帳或密碼錯誤，一律拋出 `401 UNAUTHORIZED`（「Email 或密碼不正確」），不透露該 Email 是否存在。
+2. 呼叫 `AuthAdminAdapter.signInWithPassword(event, email, password)`（透過 `serverSupabaseClient` 建立供本次查詢使用的 Session，暫存 SSR Session Cookie）；凡帳號不存在、已刪帳或密碼錯誤，一律拋出 `401 UNAUTHORIZED`（「Email 或密碼不正確」），不透露該 Email 是否存在。
 3. 驗證通過後讀取 `public.users`：
-   - 若 `is_active === false`（已被管理員停用或已刪除），立即呼叫 `signOut(event)` 清除 Session 並回傳 `403 ACCOUNT_SUSPENDED`。
+   - 帳號列不存在或已標記刪除時，清除 Session 並回傳步驟 2 的統一 `401 UNAUTHORIZED`，避免透露帳號歷史。尚未刪除但 `is_active === false` 時，呼叫 `signOut(event)` 清除 Session 並回傳 `403 ACCOUNT_SUSPENDED`。
    - 若 `is_email_verified === false`，**允許登入成功**（`200 OK`），回傳 `UserProfileDto`（`isEmailVerified: false`），前端可正常瀏覽並在頁首提示完成 Email 驗證。
+4. 完成帳號檢查與刊登數查詢、組成 `UserProfileDto` 後，才把暫存的所有 Session Cookie 分片寫入 HTTP Response。登入失敗時捨棄暫存的 Cookie。若已取得 Session，沿用 `signOut(event)` 撤銷；刊登數查詢失敗回傳 `500 INTERNAL_ERROR`。
 
 ---
 
@@ -403,7 +404,9 @@ import { z } from 'zod'
 export const PasswordSchema = z
   .string()
   .min(8, '密碼長度至少須為 8 個字元')
-  .max(128, '密碼長度不可超過 128 個字元')
+  .refine(password => new TextEncoder().encode(password).byteLength <= 72, {
+    message: '密碼長度不可超過 72 個 UTF-8 位元組',
+  })
   .regex(/[A-Za-z]/, '密碼須包含至少一個英文字母')
   .regex(/[0-9]/, '密碼須包含至少一個數字')
 
@@ -483,6 +486,7 @@ export interface UserProfileDto extends PublicUserProfileDto {
 
 ### 5.1 密碼安全與雜湊合規（`NFR-004`）
 - 密碼驗證與儲存全權交由 Supabase Auth（GoTrue）以 `bcrypt`（預設 cost factor = 10）雜湊後保存於 `auth.users.encrypted_password`；應用層 `public` schema **絕不儲存**任何明文或自製雜湊密碼，伺服器 Log 與錯誤回應亦嚴禁印出密碼欄位。
+- 註冊與修改密碼的**新密碼**至少 8 個 Unicode 字元（按碼點計算），最多 72 個 UTF-8 位元組，且至少含一個英文字母與一個數字。72 位元組為 GoTrue bcrypt 可接受的輸入上限，包含多位元組字元時依實際編碼長度判定。保留原始密碼，登入和目前密碼由 Auth 驗證。
 - 修改密碼（`PUT /api/auth/password`）與申請刪帳（`POST /api/auth/account/delete`）皆強制要求重驗 `currentPassword`，防止裝置暫離或 Session 遭竊時被靜默接管或刪帳。
 
 ### 5.2 Email 驗證 Token 安全設計（`FR-003`）
@@ -854,7 +858,7 @@ GRANT EXECUTE ON FUNCTION public.delete_user_account_data(uuid) TO service_role;
 | 測試編號 | 目標元件 | 測試情境 | 預期結果 |
 | :--- | :--- | :--- | :--- |
 | **`UT-ACC-01`** | `AccountPolicy` | `normalizeEmail("  User@Example.COM ")` 與 `validateNickname("  王小明  ")` | 正規化為 `"user@example.com"` 與 `"王小明"`；純空白暱稱拋出 `VALIDATION_ERROR` |
-| **`UT-ACC-02`** | `AccountPolicy` | `validatePasswordStrength` 測試 7 碼、純英文字母、純數字、8 碼含英數 | 前三者回傳 `false`，8 碼含英數回傳 `true` |
+| **`UT-ACC-02`** | `AccountPolicy` | `validatePasswordStrength` 測試 7／8 個 Unicode 字元、72／73 個 UTF-8 位元組的 ASCII 與多位元組密碼，以及缺英文字母或數字 | 合法 8 字元與 72 位元組邊界通過。7 字元、73 位元組及缺少英數者拒絕 |
 | **`UT-ACC-03`** | `AccountService` | 註冊新帳號成功（含驗證 Email 重複回 409） | 建立 GoTrue 帳號、儲存 SHA-256 `tokenHash`、寄驗證信並回傳 `isEmailVerified: false`；重複 Email 拋出 `409 CONFLICT` |
 | **`UT-ACC-04`** | `AccountService` | 註冊時 GoTrue 成功但 `AccountRepository.createUserWithToken` 失敗 | 自動觸發補償呼叫 `authAdapter.deleteAuthUser(authUserId)` 並拋出 `500 INTERNAL_ERROR` |
 | **`UT-ACC-05`** | `AccountService` | 以有效 `rawToken` 呼叫 `verifyEmail`；以及以過期或已使用 Token 呼叫 | 有效 Token 轉 SHA-256 呼叫 RPC 成功；無效／過期／重複使用拋出 `409 CONFLICT` |
