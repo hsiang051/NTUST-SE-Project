@@ -4,6 +4,8 @@ import type {
   LISTING_ACTIONS,
   LISTING_STATUSES,
 } from '../constants/listing'
+import type { Page, PageQuery } from './admin'
+import type { AuthContext } from './auth'
 
 export type BookCategory = (typeof BOOK_CATEGORIES)[number]
 export type ListingStatus = (typeof LISTING_STATUSES)[number]
@@ -54,38 +56,9 @@ export interface ListingActor {
   isEmailVerified: boolean
 }
 
-export interface ListingAuthContext extends ListingActor {
-  email: string
-  role: 'MEMBER' | 'ADMIN'
-}
-
-export interface ListingPageQuery {
-  page: number
-  pageSize: number
-}
-
-export interface ListingPage<T> {
-  items: T[]
-  total: number
-}
-
-export interface AdminListingSummary {
-  id: string
-  bookId: string
-  title: string
-  sellerId: string
-  price: number
-  status: ListingStatus
-  createdAt: string
-}
-
-export interface AdminListingDetail extends AdminListingSummary {
-  book: BookDto
-  conditionDescription: string
-  photoDeclaration: boolean
-  photoUrls: string[]
-  updatedAt: string
-}
+export type ListingAuthContext = AuthContext
+export type ListingPageQuery = PageQuery
+export type ListingPage<T> = Page<T>
 
 export interface ListingIdInput {
   id: string
