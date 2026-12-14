@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 
@@ -20,14 +21,30 @@ function localOrigin(name: string) {
 export function liveSupabaseFixture() {
   const app = localOrigin('NTUST_AFS_APP_URL')
   const supabase = localOrigin('NTUST_AFS_SUPABASE_URL')
+  const dbContainer = required('NTUST_AFS_SUPABASE_DB_CONTAINER')
+  if (!/^[a-z0-9][a-z0-9_.-]*$/i.test(dbContainer)) {
+    throw new Error('NTUST_AFS_SUPABASE_DB_CONTAINER must name the isolated PostgreSQL container')
+  }
   const auth = { persistSession: false, autoRefreshToken: false }
   const service = createClient(supabase, required('NTUST_AFS_SUPABASE_SECRET_KEY'), { auth })
   const anon = createClient(supabase, required('NTUST_AFS_SUPABASE_KEY'), { auth })
 
-  function request(path: string, init?: RequestInit, cookie?: string) {
+  async function request(path: string, init?: RequestInit, cookie?: string) {
+    const url = new URL(path, app)
     const headers = new Headers(init?.headers)
     if (cookie) headers.set('Cookie', cookie)
-    return fetch(new URL(path, app), { ...init, headers, redirect: 'error' })
+    if (init?.body instanceof FormData) {
+      // Serialize happy-dom FormData with Nuxt's compatible Request before using Node fetch.
+      const multipart = new Request(url, { method: init.method, body: init.body })
+      const contentType = multipart.headers.get('Content-Type')
+      if (!contentType?.startsWith('multipart/form-data;')) {
+        throw new Error('The live test could not serialize multipart FormData')
+      }
+      headers.set('Content-Type', contentType)
+      const body = Buffer.from(await multipart.arrayBuffer())
+      return fetch(url, { ...init, headers, body, redirect: 'error' })
+    }
+    return fetch(url, { ...init, headers, redirect: 'error' })
   }
 
   async function json<T>(path: string, expectedStatus: number, init?: RequestInit, cookie?: string): Promise<T> {
@@ -57,25 +74,35 @@ export function liveSupabaseFixture() {
     return { id, cookie }
   }
 
-  async function book() {
+  function seedCatalog(statement: string, values: Record<string, string>) {
+    // The listing migration permits service_role to read these tables. Seed directly as the fixture owner.
+    const variables = Object.entries(values).flatMap(([name, value]) => ['-v', `${name}=${value}`])
+    execFileSync('docker', [
+      'exec', '-i', dbContainer,
+      'psql', '-Xq', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', ...variables,
+    ], { input: statement, encoding: 'utf8', stdio: 'pipe', timeout: 15_000 })
+  }
+
+  function book() {
     const id = randomUUID()
-    const { error } = await service.from('books').insert({ id, title: '合成書目', author: '合成作者', category: 'OTHER' })
-    if (error) throw new Error(`Failed to seed a synthetic book: ${error.code}`)
+    seedCatalog(`
+      INSERT INTO public.books (id, title, author, category)
+      VALUES (:'id', '合成書目', '合成作者', 'OTHER');
+    `, { id })
     return id
   }
 
-  async function listing(bookId: string, sellerId: string, status: 'ACTIVE' | 'SOLD' | 'LOCKED') {
+  function listing(bookId: string, sellerId: string, status: 'ACTIVE' | 'SOLD' | 'LOCKED') {
     const id = randomUUID()
-    const { error } = await service.from('listings').insert({
-      id, book_id: bookId, seller_id: sellerId, price: 100, status,
-      condition_description: '合成書況', photo_declaration: true,
-    })
-    if (error) throw new Error(`Failed to seed a synthetic listing: ${error.code}`)
+    seedCatalog(`
+      INSERT INTO public.listings (id, book_id, seller_id, price, status, condition_description, photo_declaration)
+      VALUES (:'id', :'bookId', :'sellerId', 100, :'status', '合成書況', true);
+    `, { id, bookId, sellerId, status })
     return id
   }
 
   async function order(bookId: string, buyerId: string, sellerId: string, status: 'COMPLETED' | 'PENDING_CONFIRMATION') {
-    const listingId = await listing(bookId, sellerId, status === 'COMPLETED' ? 'SOLD' : 'LOCKED')
+    const listingId = listing(bookId, sellerId, status === 'COMPLETED' ? 'SOLD' : 'LOCKED')
     const id = randomUUID()
     const now = Date.now()
     const tomorrow = new Date(now + 86_400_000).toISOString()

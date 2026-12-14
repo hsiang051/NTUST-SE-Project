@@ -69,12 +69,13 @@ describe('[NFR-002][UT-ORD-02] OrderStateMachine', () => {
 | `NTUST_AFS_SUPABASE_URL` | 隔離 Supabase 的 loopback HTTP URL |
 | `NTUST_AFS_SUPABASE_KEY` | 該隔離環境的公開 Supabase 金鑰 |
 | `NTUST_AFS_SUPABASE_SECRET_KEY` | 該隔離環境的伺服器 Supabase 金鑰 |
+| `NTUST_AFS_SUPABASE_DB_CONTAINER` | 同一隔離環境的 PostgreSQL 容器名稱，例如 `supabase_db_<project_id>` |
 
 ```bash
 NTUST_AFS_LIVE=1 pnpm test:integration tests/integration/after-sales
 ```
 
-測試會建立合成帳號、書目、訂單、評價與私有圖片。請在一輪測試後重建隔離環境，以清除含有不可刪除評價的測資。
+測試會建立合成帳號、書目、訂單、評價與私有圖片。書目與刊登透過 `docker exec` 在指定的 PostgreSQL 容器預置，讓正式 API 沿用 migration 的資料表權限。請在一輪測試後重建隔離環境，以清除含有不可刪除評價的測資。
 
 ## 常用測試指令
 
