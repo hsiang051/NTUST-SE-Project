@@ -5,6 +5,7 @@ import type { PublicUserProfileDto, UserProfileDto } from '#shared/types/account
 import type { Database, Tables } from '#shared/types/database.types'
 import { ACCOUNT_VERIFICATION_MESSAGES } from '#shared/constants/account'
 import { AppError } from '#shared/constants/error-codes'
+import { isAccountDataDeleted } from './account-auth-cleanup'
 
 export interface AccountRow extends Omit<UserProfileDto, 'listingCount'> {
   isActive: boolean
@@ -32,6 +33,8 @@ export interface AccountRepository {
 
   findPublicById(event: H3Event, userId: string): Promise<PublicUserProfileDto | null>
   updateNickname(userId: string, nickname: string): Promise<AccountRow>
+  deleteAccountDataRpc(userId: string): Promise<void>
+  isAccountDataDeleted(userId: string): Promise<boolean>
 
   /** Invalid, expired and previously consumed tokens all reject with CONFLICT. */
   consumeVerificationTokenRpc(tokenHash: string): Promise<string>
@@ -138,6 +141,24 @@ export class SupabaseAccountRepository implements AccountRepository {
     if (error) throw new AppError('INTERNAL_ERROR')
     if (!data) throw new AppError('ACCOUNT_SUSPENDED')
     return toAccountRow(data)
+  }
+
+  async deleteAccountDataRpc(userId: string): Promise<void> {
+    const { error } = await this.serviceClient().rpc('delete_user_account_data', { p_user_id: userId })
+    if (error?.code === 'P0001') {
+      if (error.message === 'USER_NOT_FOUND') throw new AppError('ACCOUNT_SUSPENDED')
+      if (error.message === 'ACCOUNT_HAS_ACTIVE_TRANSACTIONS') {
+        throw new AppError('CONFLICT', '尚有未結束訂單或爭議，請處理完成後再申請刪除帳號')
+      }
+      if (error.message === 'LAST_ACTIVE_ADMIN') {
+        throw new AppError('CONFLICT', '請先指定另一位有效管理員，再申請刪除帳號')
+      }
+    }
+    if (error) throw new AppError('INTERNAL_ERROR')
+  }
+
+  async isAccountDataDeleted(userId: string): Promise<boolean> {
+    return isAccountDataDeleted(this.serviceClient(), userId)
   }
 
   private serviceClient() {

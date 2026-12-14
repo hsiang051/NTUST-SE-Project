@@ -18,3 +18,13 @@ pnpm db:reset                 # 重設資料庫並套用全部 Migrations + seed
 pnpm db:types                 # 依本地 Schema 產生 shared/types/database.types.ts
 pnpm db:stop                  # 停止本地容器
 ```
+
+## 本機重試 Auth 清理
+
+刪帳已在資料庫提交、GoTrue 暫時無法移除憑證時，維運人員可用錯誤回應的請求 ID 對照伺服器日誌，取得待清理的使用者 UUID。在專案根目錄設定本機 `NUXT_PUBLIC_SUPABASE_URL` 和 `NUXT_SUPABASE_SECRET_KEY`，再執行以下指令。
+
+```bash
+pnpm account:retry-auth-cleanup <使用者 UUID>
+```
+
+指令使用本機位址，核對帳號已停用且完成去識別化後才清理 GoTrue 憑證。同一 UUID 可安全重試，歷史交易、評價和去識別化時間均會保留。

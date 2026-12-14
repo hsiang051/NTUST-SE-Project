@@ -31,6 +31,12 @@ const resendError = ref('')
 const logoutSubmitting = ref(false)
 const logoutError = ref('')
 
+const showDeletionForm = ref(false)
+const deletionPassword = ref('')
+const deletionSubmitting = ref(false)
+const deletionCompleted = ref(false)
+const deletionError = ref('')
+
 function readApiError(err: unknown, fallback: string) {
   return (err as { data?: { error?: { message?: string } } })?.data?.error?.message ?? fallback
 }
@@ -129,16 +135,54 @@ async function onLogout() {
         return
       }
     }
-    try {
-      await useSupabaseClient().auth.signOut({ scope: 'local' })
-    }
-    catch {
-      // Ignore client sign-out failure; Nitro or GoTrue has already invalidated the session.
-    }
-    await navigateTo('/auth/login')
+    await returnToLogin()
   }
   finally {
     logoutSubmitting.value = false
+  }
+}
+
+async function returnToLogin() {
+  try {
+    await useSupabaseClient().auth.signOut({ scope: 'local' })
+  }
+  catch {
+    // Nitro or GoTrue has already invalidated the session.
+  }
+  await navigateTo('/auth/login')
+}
+
+function cancelDeletion() {
+  showDeletionForm.value = false
+  deletionPassword.value = ''
+  deletionError.value = ''
+}
+
+async function onDeleteAccount() {
+  if (deletionSubmitting.value || deletionCompleted.value) return
+  deletionError.value = ''
+  deletionSubmitting.value = true
+  try {
+    try {
+      await $fetch('/api/auth/account/delete', {
+        method: 'POST',
+        body: { currentPassword: deletionPassword.value },
+      })
+    }
+    catch (error) {
+      deletionError.value = readApiError(error, '刪除帳號失敗，請稍後再試')
+      return
+    }
+    finally {
+      deletionPassword.value = ''
+    }
+
+    deletionCompleted.value = true
+    // The completed state provides a sign-in link if client navigation fails.
+    await returnToLogin().catch(() => undefined)
+  }
+  finally {
+    deletionSubmitting.value = false
   }
 }
 </script>
@@ -360,6 +404,67 @@ async function onLogout() {
           {{ passwordSubmitting ? '更新中…' : '更新密碼' }}
         </button>
       </form>
+
+      <section aria-labelledby="delete-account-heading" class="space-y-4 rounded-lg border border-error/40 bg-default p-6">
+        <h2 id="delete-account-heading" class="text-lg font-semibold">
+          刪除帳號
+        </h2>
+        <p class="text-sm text-muted">
+          刪除後無法恢復登入，在售刊登會下架。歷史交易和評價仍會保留，公開署名將改為「已刪除使用者」。
+        </p>
+        <div v-if="deletionCompleted && !deletionSubmitting" class="space-y-2">
+          <p role="status" class="text-sm">
+            帳號已刪除。
+          </p>
+          <NuxtLink to="/auth/login" class="inline-flex min-h-11 items-center text-sm text-primary hover:underline">
+            前往登入
+          </NuxtLink>
+        </div>
+        <button
+          v-else-if="!showDeletionForm"
+          type="button"
+          class="min-h-11 rounded-md border border-error px-4 py-2 text-sm font-medium text-error hover:bg-elevated"
+          @click="showDeletionForm = true"
+        >
+          刪除帳號
+        </button>
+        <form v-else method="post" class="space-y-4" @submit.prevent="onDeleteAccount">
+          <div class="space-y-1.5">
+            <label for="deletion-password" class="block text-sm font-medium">
+              目前密碼
+            </label>
+            <input
+              id="deletion-password"
+              v-model="deletionPassword"
+              name="currentPassword"
+              type="password"
+              autocomplete="current-password"
+              required
+              class="min-h-11 w-full rounded-md border border-default bg-default px-3 py-2 text-sm focus-visible:outline-primary"
+            >
+          </div>
+          <p v-if="deletionError" role="alert" class="text-sm text-error">
+            {{ deletionError }}
+          </p>
+          <div class="flex flex-wrap gap-3">
+            <button
+              type="submit"
+              :disabled="deletionSubmitting"
+              class="min-h-11 rounded-md bg-error px-4 py-2 text-sm font-medium text-inverted hover:opacity-90 disabled:opacity-50"
+            >
+              {{ deletionSubmitting ? '刪除中…' : '確認刪除帳號' }}
+            </button>
+            <button
+              type="button"
+              :disabled="deletionSubmitting"
+              class="min-h-11 rounded-md border border-default px-4 py-2 text-sm font-medium hover:bg-elevated disabled:opacity-50"
+              @click="cancelDeletion"
+            >
+              取消
+            </button>
+          </div>
+        </form>
+      </section>
     </div>
   </section>
 </template>

@@ -372,7 +372,7 @@ sequenceDiagram
 #### 防競態鎖定順序與外鍵完整性設計說明
 - **交易順序**。刪帳先取得 [Admin §6.3](../admin/SDS_admin.md#63-跨模組寫入與稽核交易契約) 的有效管理員集合交易鎖，再鎖定 `public.users` 帳號列；若這是最後一位有效管理員，在下架、刪除 Token、去識別化或呼叫 Auth 前回 `409 CONFLICT`。通過後才鎖定在售刊登並下架，然後檢核訂單與爭議。下單先依 UUID 順序鎖定買賣雙方帳號，再鎖定刊登。若下單先提交，刪帳會查到未結訂單並回滾。若刪帳先提交，下單會查到帳號不可用或刊登已下架。刪帳者作為買家或賣家均適用。
 - **歷史資料**。`auth.users` 的登入憑證在去識別化交易完成後刪除。`public.users` 保留主鍵、清除 `email`、將 `nickname` 改為「已刪除使用者」並標記停用、已刪除。刊登的 `seller_id` 和訂單、爭議、評價及稽核關聯均保留。歷史核對可關聯同一已刪除帳號，評價署名及後台賣家顯示採去識別化暱稱。
-- **跨服務失敗**。僅在 Auth 憑證刪除成功後回報刪帳成功。若 Auth 刪除失敗，應用層維持已停用的去識別化狀態並回 `500 INTERNAL_ERROR`，以 UUID 交由受控維運重試 Auth 刪除。此情境列入實作驗證。
+- **跨服務失敗**。僅在 Auth 憑證刪除成功後回報刪帳成功。若 Auth 刪除失敗，應用層維持已停用的去識別化狀態並回 `500 INTERNAL_ERROR`。伺服器紀錄請求 ID 和待清理的 UUID 供維運核對。受控重試只接受已停用、已清除 Email 且有 `deleted_at` 的帳號。重試僅清理 GoTrue 身分，憑證已移除時仍可安全重試。操作方式見[本機 Supabase 指南](../../../../supabase/README.md#本機重試-auth-清理)。
 
 ---
 
@@ -441,7 +441,7 @@ export const ChangePasswordSchema = z.object({
   newPassword: PasswordSchema,
 })
 
-export const DeleteAccountSchema = z.object({
+export const DeleteAccountSchema = z.strictObject({
   currentPassword: z.string().min(1, '請輸入目前密碼以確認刪除帳號'),
 })
 ```
