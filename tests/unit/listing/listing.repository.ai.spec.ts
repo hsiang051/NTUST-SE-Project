@@ -115,16 +115,25 @@ interface QueryResult {
   error: unknown
 }
 
-function setupRepository(userResult: QueryResult = { data: null, error: null }) {
+function setupRepository(
+  userResultOrQueue: QueryResult | QueryResult[] = { data: null, error: null },
+) {
+  const queue = Array.isArray(userResultOrQueue) ? [...userResultOrQueue] : null
+  const nextResult = (): QueryResult => {
+    if (!queue) {
+      return userResultOrQueue as QueryResult
+    }
+    return queue.shift() ?? { data: null, error: null }
+  }
   const event = { context: {} } as H3Event
   const userQuery = {
     select: vi.fn(),
     eq: vi.fn(),
     order: vi.fn(),
     range: vi.fn(),
-    maybeSingle: vi.fn(async () => userResult),
+    maybeSingle: vi.fn(async () => nextResult()),
     then: (onFulfilled?: (value: QueryResult) => unknown, onRejected?: (reason: unknown) => unknown) =>
-      Promise.resolve(userResult).then(onFulfilled, onRejected),
+      Promise.resolve(nextResult()).then(onFulfilled, onRejected),
   }
   userQuery.select.mockReturnValue(userQuery)
   userQuery.eq.mockReturnValue(userQuery)
@@ -310,6 +319,51 @@ describe('[FR-004][FR-005][FR-021][NFR-005][INT-LST-02] SupabaseListingRepositor
       ],
       total: 23,
     })
+  })
+
+  it('[FR-021][NFR-005] listListingsForAdmin 遇到 PostgREST 416（PGRST103）超出範圍空頁時，以 User Client head count 回傳空陣列與正確 total；其餘錯誤仍脫敏回 500', async () => {
+    const emptyNonZero = setupRepository([
+      { data: null, count: null, error: { code: 'PGRST103', message: 'Requested range not satisfiable' } },
+      { data: null, count: 5, error: null },
+    ])
+    const pageNonZero = await emptyNonZero.repository.listListingsForAdmin({ page: 2, pageSize: 10 })
+    expect(pageNonZero).toStrictEqual({ items: [], total: 5 })
+    expect(emptyNonZero.clients.getUserClient).toHaveBeenCalled()
+    expect(emptyNonZero.clients.getServiceRoleClient).not.toHaveBeenCalled()
+    expect(emptyNonZero.userFrom).toHaveBeenCalledTimes(2)
+    expect(emptyNonZero.userFrom).toHaveBeenNthCalledWith(1, 'listings')
+    expect(emptyNonZero.userFrom).toHaveBeenNthCalledWith(2, 'listings')
+    expect(emptyNonZero.userQuery.range).toHaveBeenCalledExactlyOnceWith(10, 19)
+    expect(emptyNonZero.userQuery.select).toHaveBeenNthCalledWith(2, 'id', { count: 'exact', head: true })
+
+    const emptyZero = setupRepository([
+      { data: null, count: null, error: { code: 'PGRST103', message: 'Requested range not satisfiable' } },
+      { data: null, count: 0, error: null },
+    ])
+    await expect(emptyZero.repository.listListingsForAdmin({ page: 2, pageSize: 10 })).resolves.toStrictEqual({
+      items: [],
+      total: 0,
+    })
+
+    const countFailed = setupRepository([
+      { data: null, count: null, error: { code: 'PGRST103', message: 'Requested range not satisfiable' } },
+      { data: null, count: null, error: { message: 'secret count failure' } },
+    ])
+    const countPromise = countFailed.repository.listListingsForAdmin({ page: 2, pageSize: 10 })
+    await expect(countPromise).rejects.toBeInstanceOf(AppError)
+    await expect(countPromise).rejects.toMatchObject({ httpStatus: 500, code: ERROR_CODES.INTERNAL_ERROR })
+    await expect(countPromise).rejects.not.toThrow('secret count failure')
+
+    const nonRangeError = setupRepository({
+      data: null,
+      count: null,
+      error: { code: '42501', message: 'permission denied secret' },
+    })
+    const errorPromise = nonRangeError.repository.listListingsForAdmin({ page: 2, pageSize: 10 })
+    await expect(errorPromise).rejects.toBeInstanceOf(AppError)
+    await expect(errorPromise).rejects.toMatchObject({ httpStatus: 500, code: ERROR_CODES.INTERNAL_ERROR })
+    await expect(errorPromise).rejects.not.toThrow('permission denied secret')
+    expect(nonRangeError.userFrom).toHaveBeenCalledTimes(1)
   })
 
   it('[FR-021][NFR-005] findListingForAdmin 僅用 User Client 依 listingId 查詢詳細記錄，無資料回傳 null', async () => {

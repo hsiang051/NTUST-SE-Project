@@ -1,3 +1,8 @@
+/**
+ * [FR-005][FR-006][FR-007][FR-008][BR-010][BR-013][NFR-001][NFR-007]
+ * Listing UI components (ListingStatusBadge, IsbnLookupBar, ListingPhotoUploader, ListingPublishForm)
+ * and seller pages (/listings, /listings/new, /listings/[id]) integration specs.
+ */
 import { mockNuxtImport, mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -225,20 +230,20 @@ beforeEach(() => {
   handlers.relistListing.mockImplementation(() => makeListing({ status: 'ACTIVE' }))
 })
 
-describe('[FR-006][NFR-002] ListingStatusBadge 元件', () => {
+describe('[FR-005][NFR-001] ListingStatusBadge 元件', () => {
   it.each([
     ['ACTIVE', '上架中'],
     ['LOCKED', '交易進行中'],
     ['SOLD', '已售出'],
     ['INACTIVE', '已下架'],
-  ] as const satisfies readonly [ListingStatus, string][])('[NFR-002] 顯示刊登狀態 %s 中文標籤「%s」', async (status, label) => {
+  ] as const satisfies readonly [ListingStatus, string][])('[FR-005][NFR-001] 顯示刊登狀態 %s 中文標籤「%s」', async (status, label) => {
     const wrapper = await mountSuspended(ListingStatusBadge, { props: { status } })
     expect(wrapper.text()).toContain(label)
   })
 })
 
-describe('[FR-004][FR-005][NFR-002][NFR-008] IsbnLookupBar 元件', () => {
-  it('[FR-004][NFR-008] 無效 ISBN 不得呼叫 API，顯示錯誤訊息且不觸發查詢事件', async () => {
+describe('[FR-006][FR-007][BR-010][NFR-001] IsbnLookupBar 元件', () => {
+  it('[FR-006][BR-010] 無效 ISBN 不得呼叫 API，顯示錯誤訊息且不觸發查詢事件', async () => {
     const wrapper = await mountSuspended(IsbnLookupBar)
 
     await wrapper.get('input[name="lookupIsbn"]').setValue('12345')
@@ -251,7 +256,7 @@ describe('[FR-004][FR-005][NFR-002][NFR-008] IsbnLookupBar 元件', () => {
     expect(wrapper.emitted('notFound')).toBeUndefined()
   })
 
-  it('[FR-004][FR-005] 合法 ISBN 命中時發出 found 事件；未命中時顯示「查無資料，請手動填寫」並保留輸入', async () => {
+  it('[FR-006][FR-007] 合法 ISBN 命中時發出 found 事件；未命中時顯示「查無資料，請手動填寫」並保留輸入', async () => {
     let seenIsbn: string | undefined
     handlers.lookupIsbn.mockImplementationOnce((event) => {
       seenIsbn = readEventQuery(event).isbn
@@ -299,8 +304,8 @@ describe('[FR-004][FR-005][NFR-002][NFR-008] IsbnLookupBar 元件', () => {
   })
 })
 
-describe('[FR-003][NFR-008] ListingPhotoUploader 元件', () => {
-  it('[FR-003][NFR-008] 阻擋不允許的檔案類型、上傳合法圖片並發出 update:modelValue', async () => {
+describe('[FR-008][NFR-007] ListingPhotoUploader 元件', () => {
+  it('[FR-008][NFR-007] 阻擋不允許的檔案類型、上傳合法圖片並發出 update:modelValue', async () => {
     let seenPurpose: FormDataEntryValue | null = null
     let seenFileName: string | null = null
     handlers.uploadImage.mockImplementationOnce(async (event) => {
@@ -343,7 +348,7 @@ describe('[FR-003][NFR-008] ListingPhotoUploader 元件', () => {
     expect(seenFileName).toBe('front.jpg')
   })
 
-  it('[FR-003] 支援上移／下移／移除實拍照片、聲明勾選與最多 5 張上限鎖定', async () => {
+  it('[FR-008] 支援上移／下移／移除實拍照片、聲明勾選與最多 5 張上限鎖定', async () => {
     const photos: ListingPhotoDto[] = [PHOTO_1, PHOTO_2]
     const wrapper = await mountSuspended(ListingPhotoUploader, {
       props: { modelValue: photos, declaration: false },
@@ -379,8 +384,8 @@ describe('[FR-003][NFR-008] ListingPhotoUploader 元件', () => {
   })
 })
 
-describe('[FR-003][FR-004][FR-005][FR-006][BR-013][NFR-008] ListingPublishForm 元件（create / edit / relist）', () => {
-  it('[FR-003][FR-004][FR-005][NFR-008] create 模式阻擋未填／未聲明、支援 ISBN 自動回填並送出嚴格 CreateListingInput', async () => {
+describe('[FR-005][FR-006][FR-007][FR-008][BR-010][BR-013][NFR-001][NFR-007] ListingPublishForm 元件（create / edit / relist）', () => {
+  it('[FR-005][FR-006][FR-007][FR-008] create 模式阻擋未填／未聲明、支援 ISBN 自動回填並送出嚴格 CreateListingInput', async () => {
     const wrapper = await mountSuspended(ListingPublishForm, {
       props: { mode: 'create' },
     })
@@ -430,7 +435,51 @@ describe('[FR-003][FR-004][FR-005][FR-006][BR-013][NFR-008] ListingPublishForm �
     })
   })
 
-  it('[FR-006][NFR-008] edit 模式唯讀書目、未異動照片省略 photo 欄位，異動照片時必須重新勾選實拍聲明', async () => {
+  it('[FR-006][FR-007][BR-010] create 模式 ISBN 查無資料時仍帶入合法 ISBN 至表單，手動補填送出保留 isbn', async () => {
+    handlers.lookupIsbn.mockImplementationOnce(() => ({
+      found: false,
+      message: ISBN_NOT_FOUND_MESSAGE,
+    }))
+
+    const wrapper = await mountSuspended(ListingPublishForm, {
+      props: { mode: 'create' },
+    })
+
+    await wrapper.get('input[name="lookupIsbn"]').setValue('978-986-1234-56-4')
+    await button(wrapper, '查詢 ISBN').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(ISBN_NOT_FOUND_MESSAGE)
+    expect((wrapper.get('input[name="isbn"]').element as HTMLInputElement).value).toBe('9789861234564')
+
+    await wrapper.get('input[name="title"]').setValue('手動補填書名')
+    await wrapper.get('input[name="author"]').setValue('手動作者')
+    await wrapper.get('select[name="category"]').setValue('SCIENCE')
+    await wrapper.get('input[name="price"]').setValue('260')
+    await wrapper.get('textarea[name="conditionDescription"]').setValue('八成新')
+    await selectInputFile(wrapper, new File(['img'], 'manual.jpg', { type: 'image/jpeg' }))
+    await flushPromises()
+    await wrapper.get('input[name="photoDeclaration"]').setValue(true)
+    await wrapper.get('form').trigger('submit')
+
+    expect(wrapper.emitted('submitCreate')?.[0]?.[0]).toStrictEqual({
+      book: {
+        isbn: '9789861234564',
+        title: '手動補填書名',
+        author: '手動作者',
+        publisher: null,
+        edition: null,
+        category: 'SCIENCE',
+        coverUrl: null,
+      },
+      conditionDescription: '八成新',
+      price: 260,
+      photoPaths: [uploadedPhotoPath(1)],
+      photoDeclaration: true,
+    })
+  })
+
+  it('[FR-005][FR-008] edit 模式唯讀書目、未異動照片省略 photo 欄位，異動照片時必須重新勾選實拍聲明', async () => {
     const wrapper = await mountSuspended(ListingPublishForm, {
       props: {
         mode: 'edit',
@@ -478,7 +527,7 @@ describe('[FR-003][FR-004][FR-005][FR-006][BR-013][NFR-008] ListingPublishForm �
     })
   })
 
-  it('[FR-006][BR-013] relist 模式必須同時勾選庫存確認與實拍聲明才發出 submitRelist', async () => {
+  it('[FR-005][FR-008][BR-013] relist 模式必須同時勾選庫存確認與實拍聲明才發出 submitRelist', async () => {
     const wrapper = await mountSuspended(ListingPublishForm, {
       props: {
         mode: 'relist',
@@ -508,10 +557,79 @@ describe('[FR-003][FR-004][FR-005][FR-006][BR-013][NFR-008] ListingPublishForm �
       photoDeclaration: true,
     })
   })
+
+  it('[FR-005][FR-008][BR-013][NFR-001] 切換 edit／relist 保留未送出草稿與已上傳照片，且照片上傳中停用表單送出', async () => {
+    const draftWrapper = await mountSuspended(ListingPublishForm, {
+      props: {
+        mode: 'edit',
+        initialListing: makeListing({ status: 'INACTIVE' }),
+      },
+    })
+
+    await draftWrapper.get('input[name="price"]').setValue('275')
+    await draftWrapper.get('textarea[name="conditionDescription"]').setValue('尚未送出的草稿書況')
+    await selectInputFile(draftWrapper, new File(['draft'], 'draft.jpg', { type: 'image/jpeg' }))
+    await flushPromises()
+
+    await draftWrapper.setProps({ mode: 'relist' })
+    expect((draftWrapper.get('input[name="price"]').element as HTMLInputElement).value).toBe('275')
+    expect((draftWrapper.get('textarea[name="conditionDescription"]').element as HTMLTextAreaElement).value).toBe('尚未送出的草稿書況')
+    expect((draftWrapper.get('input[name="inStockConfirmed"]').element as HTMLInputElement).checked).toBe(false)
+
+    await draftWrapper.get('input[name="inStockConfirmed"]').setValue(true)
+    await draftWrapper.get('input[name="photoDeclaration"]').setValue(true)
+    await draftWrapper.get('form').trigger('submit')
+
+    expect(draftWrapper.emitted('submitRelist')?.[0]?.[0]).toStrictEqual({
+      inStockConfirmed: true,
+      price: 275,
+      conditionDescription: '尚未送出的草稿書況',
+      photoPaths: [PHOTO_1.path, PHOTO_2.path, uploadedPhotoPath(1)],
+      photoDeclaration: true,
+    })
+
+    let resolveUpload!: (value: UploadedImageDto) => void
+    handlers.uploadImage.mockImplementationOnce((event) => {
+      setEventStatus(event, 201)
+      return new Promise<UploadedImageDto>((resolve) => {
+        resolveUpload = resolve
+      })
+    })
+
+    const uploadWrapper = await mountSuspended(ListingPublishForm, {
+      props: {
+        mode: 'edit',
+        initialListing: makeListing(),
+      },
+    })
+
+    await selectInputFile(uploadWrapper, new File(['pending'], 'pending.jpg', { type: 'image/jpeg' }))
+    await vi.waitFor(() => {
+      expect((uploadWrapper.get('button[type="submit"]').element as HTMLButtonElement).disabled).toBe(true)
+    })
+
+    await uploadWrapper.get('form').trigger('submit')
+    expect(uploadWrapper.emitted('submitEdit')).toBeUndefined()
+
+    resolveUpload(makeUploadedImage(2))
+    await vi.waitFor(() => {
+      expect((uploadWrapper.get('button[type="submit"]').element as HTMLButtonElement).disabled).toBe(false)
+    })
+
+    await uploadWrapper.get('input[name="photoDeclaration"]').setValue(true)
+    await uploadWrapper.get('form').trigger('submit')
+
+    expect(uploadWrapper.emitted('submitEdit')?.[0]?.[0]).toStrictEqual({
+      price: 350,
+      conditionDescription: '九成新，無劃記',
+      photoPaths: [PHOTO_1.path, PHOTO_2.path, uploadedPhotoPath(2)],
+      photoDeclaration: true,
+    })
+  })
 })
 
-describe('[FR-003][FR-005][FR-006][BR-010][BR-013][NFR-002] /listings、/listings/new 與 /listings/[id] 頁面整合', () => {
-  it('[FR-006][NFR-002] /listings 顯示刊登列表、狀態篩選、兩段式下架與載入失敗提示', async () => {
+describe('[FR-005][FR-007][FR-008][BR-010][BR-013][NFR-001] /listings、/listings/new 與 /listings/[id] 頁面整合', () => {
+  it('[FR-005][NFR-001] /listings 顯示刊登列表、狀態篩選、兩段式下架與載入失敗提示', async () => {
     const activeListing = makeListing({ id: LISTING_ID, status: 'ACTIVE' })
     const inactiveListing = makeListing({
       id: LISTING_ID_2,
@@ -576,7 +694,7 @@ describe('[FR-003][FR-005][FR-006][BR-010][BR-013][NFR-002] /listings、/listing
     expect(errWrapper.get('[role="alert"]').text()).toContain('無法載入刊登列表')
   })
 
-  it('[FR-003][FR-005][BR-010] /listings/new 顯示 409 重複書目提示，於 201 成功後跳轉 /listings/:id', async () => {
+  it('[FR-005][FR-007][FR-008][BR-010] /listings/new 顯示 409 重複書目提示，於 201 成功後跳轉 /listings/:id', async () => {
     handlers.createListing.mockImplementationOnce((event) => {
       setEventStatus(event, 409)
       return {
@@ -619,7 +737,7 @@ describe('[FR-003][FR-005][FR-006][BR-010][BR-013][NFR-002] /listings、/listing
     expect(navigateToMock).toHaveBeenCalledWith(`/listings/${LISTING_ID}`)
   })
 
-  it('[FR-006] /listings/:id ACTIVE 狀態可編輯並可兩段式下架轉為 INACTIVE', async () => {
+  it('[FR-005] /listings/:id ACTIVE 狀態可編輯並可兩段式下架轉為 INACTIVE', async () => {
     let seenEditBody: unknown
     handlers.getListing.mockImplementation(() => makeListing({ status: 'ACTIVE' }))
     handlers.editListing.mockImplementation(async (event) => {
@@ -660,7 +778,7 @@ describe('[FR-003][FR-005][FR-006][BR-010][BR-013][NFR-002] /listings、/listing
     })
   })
 
-  it('[FR-006][BR-013] /listings/:id INACTIVE 可編輯並可切換重新上架恢復 ACTIVE；LOCKED 與 SOLD 僅呈現唯讀資訊', async () => {
+  it('[FR-005][BR-013] /listings/:id INACTIVE 可編輯並可切換重新上架恢復 ACTIVE；LOCKED 與 SOLD 僅呈現唯讀資訊', async () => {
     let seenEditBody: unknown
     let seenRelistBody: unknown
     handlers.getListing.mockImplementation(() => makeListing({ status: 'INACTIVE' }))
