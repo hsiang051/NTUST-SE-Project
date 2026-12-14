@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import type { UserProfileDto } from '#shared/types/account'
+import { ACCOUNT_VERIFICATION_MESSAGES } from '#shared/constants/account'
+import { ERROR_CODES } from '#shared/constants/error-codes'
 import { NicknameSchema } from '#shared/schemas/account.schema'
 import { formatTaipeiDateTime } from '#shared/utils/date'
 
 definePageMeta({ middleware: ['auth'] })
 
-const { data: profile, error, status } = await useFetch<UserProfileDto>('/api/auth/me', { retry: 0 })
+const { data: profile, error, status, refresh } = await useFetch<UserProfileDto>('/api/auth/me', { retry: 0 })
 
 const nicknameInput = ref(profile.value?.nickname ?? '')
-watch(profile, (value) => {
-  if (value) nicknameInput.value = value.nickname
+watch(() => profile.value?.nickname, (nickname) => {
+  if (nickname !== undefined) nicknameInput.value = nickname
 })
 
 const nicknameSubmitting = ref(false)
@@ -33,9 +35,9 @@ function readApiError(err: unknown, fallback: string) {
   return (err as { data?: { error?: { message?: string } } })?.data?.error?.message ?? fallback
 }
 
-function isUnauthorizedError(err: unknown) {
+function hasHttpStatus(err: unknown, status: number) {
   const e = err as { statusCode?: number, status?: number, response?: { status?: number } }
-  return e?.statusCode === 401 || e?.status === 401 || e?.response?.status === 401
+  return e?.statusCode === status || e?.status === status || e?.response?.status === status
 }
 
 async function onUpdateNickname() {
@@ -101,7 +103,12 @@ async function onResendVerification() {
     resendMessage.value = '驗證信已寄出，請查看註冊信箱。'
   }
   catch (error) {
+    const { code } = (error as { data?: { error?: { code?: string } } })?.data?.error ?? {}
     resendError.value = readApiError(error, '暫時無法重新寄送驗證信，請稍後再試')
+    if (hasHttpStatus(error, 409) && code === ERROR_CODES.CONFLICT
+      && resendError.value === ACCOUNT_VERIFICATION_MESSAGES.alreadyVerified) {
+      await refresh()
+    }
   }
   finally {
     resendSubmitting.value = false
@@ -117,7 +124,7 @@ async function onLogout() {
       await $fetch('/api/auth/logout', { method: 'POST' })
     }
     catch (err) {
-      if (!isUnauthorizedError(err)) {
+      if (!hasHttpStatus(err, 401)) {
         logoutError.value = readApiError(err, '登出失敗，請稍後再試')
         return
       }

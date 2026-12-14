@@ -45,7 +45,9 @@ describe('[NFR-002][UT-ORD-02] OrderStateMachine', () => {
 
 單獨執行可用 `pnpm test:integration tests/integration/account/account-schema.ai.spec.ts`。這批測試只套用 `0000`，驗證 `INT-ACC-04`、`INT-ACC-05`、`INT-INF-04` 的資料庫部分。
 
-[`verification-flow.ai.spec.ts`](./integration/account/verification-flow.ai.spec.ts) 使用獨立的 PostgreSQL、GoTrue、PostgREST 和 Mailpit，以及真實 Nitro HTTP 入口。它驗證 `INT-ACC-04` 的註冊、登入、瀏覽、信箱驗證與下單，並在 Listing 的 SQL RPC 層驗證建刊權限切換。Listing 建刊的 HTTP 驗收由 [#49](https://github.com/hsiang051/NTUST-SE-Project/issues/49) 追蹤。可單獨執行 `pnpm test:integration tests/integration/account/verification-flow.ai.spec.ts`。
+[`verification-flow.ai.spec.ts`](./integration/account/verification-flow.ai.spec.ts) 使用獨立的 PostgreSQL、GoTrue、PostgREST 和 Mailpit，以及真實 Nitro HTTP 入口。它驗證 `INT-ACC-04` 的註冊、登入、瀏覽、信箱驗證與下單，並在 Listing 的 SQL RPC 層驗證建刊權限切換。可單獨執行 `pnpm test:integration tests/integration/account/verification-flow.ai.spec.ts`。Listing HTTP 路由已隨 [PR #74](https://github.com/hsiang051/NTUST-SE-Project/pull/74) 進入 `main`。Account 與 Listing 整合驗收以同一登入 Session 呼叫 `POST /api/listings` 與 `POST /api/orders`，確認信箱驗證前皆回 `403 EMAIL_NOT_VERIFIED`，驗證後皆回 `201`。驗收證據見 [PR #73](https://github.com/hsiang051/NTUST-SE-Project/pull/73)。
+
+[`verification-review-http.ai.spec.ts`](./integration/account/verification-review-http.ai.spec.ts) 涵蓋註冊 HTTP 輸入、`0012` RPC 錯誤與 Repository 映射，以及驗證頁 GET 預載保護。[`verification-review-pages.ai.spec.ts`](./integration/account/verification-review-pages.ai.spec.ts) 涵蓋 Token 從網址與路由移除，以及重寄時已驗證的個人檔案同步。
 
 ## 共用資料庫基線整合測試
 

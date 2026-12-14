@@ -3,15 +3,25 @@ import { ACCOUNT_VERIFICATION_MESSAGES } from '#shared/constants/account'
 import { VerifyEmailSchema } from '#shared/schemas/account.schema'
 
 const route = useRoute()
+const router = useRouter()
 const result = ref<'checking' | 'success' | 'error'>('checking')
 const message = ref('')
 
-useResponseHeader('Cache-Control').value = 'no-store'
-useResponseHeader('Referrer-Policy').value = 'no-referrer'
+if (import.meta.server) {
+  useResponseHeader('Cache-Control').value = 'no-store'
+  useResponseHeader('Referrer-Policy').value = 'no-referrer'
+}
 useHead({ meta: [{ name: 'referrer', content: 'no-referrer' }] })
 
 onMounted(async () => {
-  const input = VerifyEmailSchema.safeParse({ token: route.query.token })
+  const { token, ...query } = route.query
+  const input = VerifyEmailSchema.safeParse({ token })
+  if (token !== undefined) {
+    void router.replace({ path: route.path, query, hash: route.hash }).catch(() => {
+      // Keep verification independent of navigation failures.
+    })
+  }
+
   if (!input.success) {
     result.value = 'error'
     message.value = ACCOUNT_VERIFICATION_MESSAGES.invalidLink

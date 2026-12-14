@@ -38,7 +38,7 @@
 
 ### 1.2 資料表擁有權與跨模組互動
 
-- **本模組擁有之資料庫資產**：`public.users`、`public.email_verification_tokens`、`auth.users` `BEFORE UPDATE` Trigger（封鎖 Email 變更）、`public.consume_email_verification_token`、`public.rotate_email_verification_token` RPC、`public.delete_user_account_data` RPC。
+- **本模組擁有之資料庫資產**：`public.users`、`public.email_verification_tokens`、`auth.users` `BEFORE UPDATE` Trigger（封鎖 Email 變更）、`public.register_user_with_verification_token` RPC（`0012_account_registration.sql`）、`public.consume_email_verification_token` RPC、`public.rotate_email_verification_token` RPC、`public.delete_user_account_data` RPC。
 - **跨模組介面**：
   - 依賴 `shared-infra`：`EmailGateway`（寄送驗證信）、`DeadlineClock`（初次核發 Token 的 24h 效期）、`SupabaseClientProvider`（雙 Client 分流）、`ServerGuards`、`AppError`。
   - 對 Admin 公開 `setUserActiveStatus(operatorId, targetUserId, isActive)`、`grantAdmin(actor, id)`、`listUsersForAdmin(actor, page)` 和 `getUserForAdmin(actor, id)`。回應型別沿用 [Admin §4.2、§4.4](../admin/SDS_admin.md)，交易見 §6.4。

@@ -8,9 +8,11 @@ import { sendHttpError } from '../../utils/http-error'
 export default defineEventHandler(async (event) => {
   setResponseHeader(event, 'Cache-Control', 'no-store')
   try {
-    const input = await readBody(event).catch(() => {
+    const input = await readBody(event).catch(() => undefined)
+    const prototype = input !== null && typeof input === 'object' ? Object.getPrototypeOf(input) : undefined
+    if (prototype !== Object.prototype && prototype !== null) {
       throw new AppError('VALIDATION_ERROR', '請提供有效的請求內容')
-    })
+    }
     const { clients, clock, emailGateway } = await getInfra(event)
     const config = useRuntimeConfig(event).public
     const repo = new SupabaseAccountRepository(clients)
