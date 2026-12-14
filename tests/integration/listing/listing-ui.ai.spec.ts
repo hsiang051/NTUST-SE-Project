@@ -43,16 +43,6 @@ async function readEventJsonBody(event: EndpointTestEvent): Promise<unknown> {
   return undefined
 }
 
-async function readEventFormData(event: EndpointTestEvent): Promise<FormData | null> {
-  if (event._requestBody instanceof FormData) {
-    return event._requestBody
-  }
-  if (event.web?.request) {
-    return await event.web.request.formData()
-  }
-  return null
-}
-
 function setEventStatus(event: EndpointTestEvent, statusCode: number): void {
   event.node.res.statusCode = statusCode
 }
@@ -311,47 +301,56 @@ describe('[FR-004][FR-005][NFR-002][NFR-008] IsbnLookupBar 元件', () => {
 
 describe('[FR-003][NFR-008] ListingPhotoUploader 元件', () => {
   it('[FR-003][NFR-008] 阻擋不允許的檔案類型、上傳合法圖片並發出 update:modelValue', async () => {
-    let seenPurpose: FormDataEntryValue | null = null
-    let seenFileName: string | null = null
-    handlers.uploadImage.mockImplementationOnce(async (event) => {
-      const formData = await readEventFormData(event)
-      if (formData) {
-        seenPurpose = formData.get('purpose')
-        const uploaded = formData.get('file')
-        seenFileName = uploaded instanceof File ? uploaded.name : null
-      }
-      setEventStatus(event, 201)
-      return makeUploadedImage(1)
-    })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    try {
+      handlers.uploadImage.mockImplementationOnce((event) => {
+        setEventStatus(event, 201)
+        return makeUploadedImage(1)
+      })
 
-    const wrapper = await mountSuspended(ListingPhotoUploader, {
-      props: { modelValue: [], declaration: false },
-    })
+      const wrapper = await mountSuspended(ListingPhotoUploader, {
+        props: { modelValue: [], declaration: false },
+      })
 
-    const invalidFile = new File(['gif-bytes'], 'bad.gif', { type: 'image/gif' })
-    await selectInputFile(wrapper, invalidFile)
-    await flushPromises()
+      const invalidFile = new File(['gif-bytes'], 'bad.gif', { type: 'image/gif' })
+      await selectInputFile(wrapper, invalidFile)
+      await flushPromises()
 
-    expect(handlers.uploadImage).not.toHaveBeenCalled()
-    expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+      expect(handlers.uploadImage).not.toHaveBeenCalled()
+      expect(wrapper.find('[role="alert"]').exists()).toBe(true)
 
-    const validFile = new File(['jpeg-bytes'], 'front.jpg', { type: 'image/jpeg' })
-    await selectInputFile(wrapper, validFile)
-    await flushPromises()
+      const validFile = new File(['jpeg-bytes'], 'front.jpg', { type: 'image/jpeg' })
+      await selectInputFile(wrapper, validFile)
 
-    expect(handlers.uploadImage).toHaveBeenCalledTimes(1)
-    if (seenPurpose !== null) {
-      expect(seenPurpose).toBe('listing_photo')
+      await vi.waitFor(() => {
+        expect(wrapper.emitted('update:modelValue')?.[0]?.[0]).toStrictEqual([
+          {
+            path: uploadedPhotoPath(1),
+            url: `https://example.invalid/storage/v1/object/public/listing-photos/${uploadedPhotoPath(1)}`,
+          },
+        ])
+      })
+
+      expect(handlers.uploadImage).toHaveBeenCalledTimes(1)
+      const uploadCall = fetchSpy.mock.calls.find(([input]) => {
+        const rawUrl = typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url
+        return rawUrl.startsWith('/api/uploads/images')
+      })
+      expect(uploadCall).toBeDefined()
+      const body = (uploadCall![1] as RequestInit | undefined)?.body
+      expect(body).toBeInstanceOf(FormData)
+      expect((body as FormData).get('purpose')).toBe('listing_photo')
+      const uploadedFile = (body as FormData).get('file')
+      expect(uploadedFile).toBeInstanceOf(File)
+      expect((uploadedFile as File).name).toBe('front.jpg')
     }
-    if (seenFileName !== null) {
-      expect(seenFileName).toBe('front.jpg')
+    finally {
+      fetchSpy.mockRestore()
     }
-    expect(wrapper.emitted('update:modelValue')?.[0]?.[0]).toStrictEqual([
-      {
-        path: uploadedPhotoPath(1),
-        url: `https://example.invalid/storage/v1/object/public/listing-photos/${uploadedPhotoPath(1)}`,
-      },
-    ])
   })
 
   it('[FR-003] 支援上移／下移／移除實拍照片、聲明勾選與最多 5 張上限鎖定', async () => {
@@ -559,12 +558,17 @@ describe('[FR-003][FR-005][FR-006][BR-010][BR-013][NFR-002] /listings、/listing
     await button(wrapper, '確認下架').trigger('click')
     await vi.waitFor(() => {
       expect(handlers.delistListing).toHaveBeenCalledTimes(1)
+      expect(wrapper.text()).not.toContain('確認下架')
     })
 
     // Switch back to all and ensure updated listing shows INACTIVE
     await wrapper.get('select[name="status"]').setValue('')
-    expect(wrapper.text()).toContain('已下架')
-    expect(wrapper.text()).not.toContain('上架中')
+    await vi.waitFor(() => {
+      const listText = wrapper.get('ul').text()
+      expect(listText).toContain('軟體工程導論')
+      expect(listText).toContain('已下架')
+      expect(listText).not.toContain('上架中')
+    })
 
     handlers.listListings.mockImplementationOnce((event) => {
       setEventStatus(event, 500)
