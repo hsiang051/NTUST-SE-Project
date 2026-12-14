@@ -1,42 +1,19 @@
+import type { AdminListingSummary, Page, PageQuery } from '#shared/types/admin'
 import type {
-  AdminListingSummary,
   BookDto,
   CreateListingInput,
   EditListingInput,
-  ListingPage,
-  ListingPageQuery,
   ListingStatus,
   RelistListingInput,
 } from '#shared/types/listing'
+import type { UploadPurpose, VerifiedImageRef } from '#shared/types/upload'
+import type { ExternalBookClient, ExternalBookMetadata } from '../shared-infra/external-book.client'
+import type { ImageUploadService } from '../shared-infra/image-upload.service'
 
-export interface ExternalBookMetadata {
-  isbn: string
-  title: string
-  author: string
-  publisher: string | null
-  coverUrl: string | null
-  source: 'GOOGLE_BOOKS' | 'OPEN_LIBRARY'
-}
-
-export interface ListingExternalBookClient {
-  lookupByIsbn(isbn13: string): Promise<ExternalBookMetadata | null>
-}
-
-export type ListingUploadPurpose = 'listing_photo' | 'dispute_evidence'
-
-export interface VerifiedImageRef {
-  bucket: 'listing-photos' | 'dispute-evidence'
-  path: string
-  publicUrl: string | null
-}
-
-export interface ListingImageUploadPort {
-  verifyOwnedImages(params: {
-    actorId: string
-    purpose: ListingUploadPurpose
-    paths: string[]
-  }): Promise<VerifiedImageRef[]>
-}
+export type { ExternalBookMetadata, VerifiedImageRef }
+export type ListingExternalBookClient = ExternalBookClient
+export type ListingUploadPurpose = UploadPurpose
+export type ListingImageUploadPort = Pick<ImageUploadService, 'verifyOwnedImages'>
 
 export interface ListingRecord {
   id: string
@@ -61,7 +38,7 @@ export interface ListingRepository {
   delistListing(actorId: string, listingId: string): Promise<ListingRecord>
   relistListing(actorId: string, listingId: string, input: RelistListingInput): Promise<ListingRecord>
   countListingsBySeller(sellerId: string): Promise<number>
-  listListingsForAdmin(page: ListingPageQuery): Promise<ListingPage<AdminListingSummary>>
+  listListingsForAdmin(page: PageQuery): Promise<Page<AdminListingSummary>>
   findListingForAdmin(listingId: string): Promise<AdminListingRecord | null>
   forceDelistForAdmin(actorId: string, listingId: string): Promise<void>
 }

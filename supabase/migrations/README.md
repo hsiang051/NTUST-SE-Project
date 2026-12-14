@@ -39,6 +39,7 @@ pnpm db:types
 8. `0008_disputes_and_reviews.sql` → `0009_after_sales_rpcs.sql`（After-Sales）
 9. `0010_account_lifecycle.sql`（Account）
 10. `0011_cron_expiry.sql`（Shared Infra）
+11. `0012_account_registration.sql`（Account 註冊交易）
 
 §4.6 保留原始檔名、順序及主責。`0004`、`0008`、`0009` 分別沿用 [Account PR #61](https://github.com/hsiang051/NTUST-SE-Project/pull/61) 與 [After-Sales PR #63](https://github.com/hsiang051/NTUST-SE-Project/pull/63)。功能分支整合最新 main 後，使用共同基線與產生的型別完成應用層驗收。
 

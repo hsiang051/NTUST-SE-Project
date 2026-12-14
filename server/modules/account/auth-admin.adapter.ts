@@ -24,11 +24,27 @@ function deniedCredentials(error: AuthError | null) {
     || error?.code === 'email_not_confirmed'
 }
 
-export class SupabaseAuthAdminAdapter implements Pick<AuthAdminAdapter, 'signInWithPassword' | 'signOut' | 'verifyCurrentPassword' | 'updatePassword'> {
+export class SupabaseAuthAdminAdapter implements AuthAdminAdapter {
   constructor(
     private readonly clients: SupabaseClientProvider,
     private readonly config: { url: string, key: string },
   ) {}
+
+  async createAuthUser(email: string, password: string): Promise<string> {
+    const { auth } = this.clients.getServiceRoleClient()
+    const { data, error } = await auth.admin.createUser({ email, password, email_confirm: true })
+    if (error?.code === 'email_exists' || error?.code === 'user_already_exists') {
+      throw new AppError('CONFLICT')
+    }
+    if (error || !data.user?.id) throw new AppError('INTERNAL_ERROR')
+    return data.user.id
+  }
+
+  async deleteAuthUser(userId: string): Promise<void> {
+    const { auth } = this.clients.getServiceRoleClient()
+    const { error } = await auth.admin.deleteUser(userId)
+    if (error && error.code !== 'user_not_found') throw new AppError('INTERNAL_ERROR')
+  }
 
   async signInWithPassword(event: H3Event, email: string, password: string): Promise<string> {
     const { auth } = await this.clients.getUserClient(event)

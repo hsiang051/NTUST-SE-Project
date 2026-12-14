@@ -20,6 +20,7 @@ const migrationNames = [
   '0009_after_sales_rpcs.sql',
   '0010_account_lifecycle.sql',
   '0011_cron_expiry.sql',
+  '0012_account_registration.sql',
 ]
 
 const businessTables = [
@@ -48,13 +49,14 @@ const writeAndPrivilegedRpcs = [
   'submit_review_atomic(uuid,uuid,smallint,timestamptz,text)',
   'consume_email_verification_token(text)',
   'rotate_email_verification_token(uuid,text)',
+  'register_user_with_verification_token(uuid,text,text,text,timestamptz)',
   'delete_user_account_data(uuid)',
   'set_user_active_status(uuid,uuid,boolean)',
   'grant_user_admin(uuid,uuid)',
   'process_expired_orders()',
 ]
 
-const db = databaseBaseline()
+const db = databaseBaseline(12)
 
 describe('[NFR-010][INT-INF-04] Migration 正式執行順序與資料庫資產', () => {
   it('[NFR-010][INT-INF-04] 逐一套用完整且唯一的正式檔案', () => {

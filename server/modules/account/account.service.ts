@@ -8,6 +8,7 @@ import type { DeadlineClock } from '../shared-infra/deadline-clock'
 import type { EmailGateway } from '../shared-infra/email.gateway'
 import type { AuthAdminAdapter } from './auth-admin.adapter'
 import { createHash, randomBytes } from 'node:crypto'
+import { ACCOUNT_VERIFICATION_MESSAGES } from '#shared/constants/account'
 import { AppError, ERROR_CODES } from '#shared/constants/error-codes'
 import { ChangePasswordSchema, LoginSchema, RegisterSchema, UpdateProfileSchema, VerifyEmailSchema } from '#shared/schemas/account.schema'
 import { AccountPolicy } from './account.policy'
@@ -40,10 +41,10 @@ function validationError(message: string) {
 }
 
 // Only forward the public conflict messages defined by Account SDS §4.3.
-const verificationConflicts = new Set([
-  '驗證連結無效或已過期，請重新寄送驗證信',
-  '此帳號已完成 Email 驗證',
-  '請於 60 秒後再重新寄送驗證信',
+const verificationConflicts = new Set<string>([
+  ACCOUNT_VERIFICATION_MESSAGES.invalidLink,
+  ACCOUNT_VERIFICATION_MESSAGES.alreadyVerified,
+  ACCOUNT_VERIFICATION_MESSAGES.resendCooldown,
 ])
 
 function verificationError(error: unknown) {
@@ -226,7 +227,7 @@ export class AccountService<Deps extends AccountDependencies> {
       return { sent: true }
     }
     catch {
-      throw new AppError('EXTERNAL_SERVICE_UNAVAILABLE', '寄信服務暫時無法使用，請稍後再試')
+      throw new AppError('EXTERNAL_SERVICE_UNAVAILABLE', ACCOUNT_VERIFICATION_MESSAGES.deliveryUnavailable)
     }
   }
 

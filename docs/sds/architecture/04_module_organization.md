@@ -224,5 +224,6 @@ flowchart LR
 | `0008_disputes_and_reviews.sql` → `0009_after_sales_rpcs.sql` | After-Sales 建表及公開評價投影，之後部署依賴 Order、Listing、Account、設定及稽核的 RPC。 |
 | `0010_account_lifecycle.sql` | Account 部署使用者生命週期 RPC，包括驗證 Token 消耗與重寄換發、刪帳及後台帳號管理。自助刪帳、停用／恢復與指定管理員沿用 Admin §6.3 的同一集合鎖。 |
 | `0011_cron_expiry.sql` | Shared Infra 在平台 `pg_cron` 擴充套件、刊登、訂單與期限設定就緒後部署並啟用排程。 |
+| `0012_account_registration.sql` | Account 部署註冊交易 RPC，在同一交易寫入會員列及首枚驗證 Token 摘要。 |
 
 全系統寫入 RPC 對每個實際簽章明確撤銷瀏覽器角色權限。共用期限列缺失視為初始化失敗。

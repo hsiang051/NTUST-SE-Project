@@ -78,8 +78,9 @@ pnpm db:status
 # 將 pnpm db:status 顯示的 API URL、Publishable/Anon Key、Secret/Service Role Key
 # 對應填入 .env 的 NUXT_PUBLIC_SUPABASE_URL、NUXT_PUBLIC_SUPABASE_KEY、NUXT_SUPABASE_SECRET_KEY
 
-# 4. 啟動 Nuxt 4 開發伺服器（預設 http://localhost:3000）
-pnpm dev
+# 4. 使用本機 Mailpit 並啟動 Nuxt 4 開發伺服器（預設 http://localhost:3000）
+NUXT_EMAIL_PROVIDER=nodemailer NUXT_SMTP_URL=smtp://127.0.0.1:54325 pnpm dev
+# 本機驗證信可在 http://127.0.0.1:54324 查看
 ```
 
 > **安全提醒（AGENTS.md §6）**：`.env` 已列入 `.gitignore`，嚴禁在程式碼、Commit、PR 或 AI 對話中提交任何真實密碼、API Key、憑證或真實個資。
@@ -119,7 +120,7 @@ pnpm dev
 - 本地環境組態位於 [`supabase/config.jsonc`](./supabase/config.jsonc)，已依 SDS 對齊：
   - `auth.email.enable_confirmations = false`（對齊 `DD-04`：允許未驗證帳號登入瀏覽，由應用層 `users.is_email_verified` 控管刊登與下單權限）
   - `storage` 單檔上限 `5MiB`（對齊 `NFR-007`），並宣告 `listing-photos`（公開讀）與 `dispute-evidence`（私有）兩個 Bucket
-- Migration 相依順序（`0000`～`0011`）與 RLS／`REVOKE EXECUTE` 安全規則請見 [`supabase/migrations/README.md`](./supabase/migrations/README.md) 與 [SDS §4.6](./docs/sds/architecture/04_module_organization.md#46-migration-相依順序)。
+- Migration 相依順序（`0000`～`0012`）與 RLS／`REVOKE EXECUTE` 安全規則請見 [`supabase/migrations/README.md`](./supabase/migrations/README.md) 與 [SDS §4.6](./docs/sds/architecture/04_module_organization.md#46-migration-相依順序)。
 
 ---
 

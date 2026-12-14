@@ -1,16 +1,13 @@
 import { ERROR_CODES } from '#shared/constants/error-codes'
 import { ISBN_NOT_FOUND_MESSAGE } from '#shared/constants/listing'
+import type { AdminListingDetail, AdminListingSummary, Page, PageQuery } from '#shared/types/admin'
+import type { AuthContext } from '#shared/types/auth'
 import type {
-  AdminListingDetail,
-  AdminListingSummary,
   CreateListingInput,
   EditListingInput,
   IsbnLookupDto,
   ListingActor,
-  ListingAuthContext,
   ListingDto,
-  ListingPage,
-  ListingPageQuery,
   RelistListingInput,
 } from '#shared/types/listing'
 import { createListingError } from './listing.errors'
@@ -186,7 +183,7 @@ export class ListingService {
     return this.toListingDto(updated, verifiedUrls)
   }
 
-  async countListingsBySeller(actor: ListingAuthContext, sellerId: string): Promise<number> {
+  async countListingsBySeller(actor: AuthContext, sellerId: string): Promise<number> {
     ListingPolicy.assertActorAccess(actor, { requireVerified: false })
 
     if (actor.userId !== sellerId && actor.role !== 'ADMIN') {
@@ -197,15 +194,15 @@ export class ListingService {
   }
 
   async listListingsForAdmin(
-    actor: ListingAuthContext,
-    page: ListingPageQuery,
-  ): Promise<ListingPage<AdminListingSummary>> {
+    actor: AuthContext,
+    page: PageQuery,
+  ): Promise<Page<AdminListingSummary>> {
     this.assertActiveAdmin(actor)
     return this.deps.repository.listListingsForAdmin(page)
   }
 
   async getListingForAdmin(
-    actor: ListingAuthContext,
+    actor: AuthContext,
     listingId: string,
   ): Promise<AdminListingDetail> {
     this.assertActiveAdmin(actor)
@@ -231,12 +228,12 @@ export class ListingService {
     }
   }
 
-  async forceDelistForAdmin(actor: ListingAuthContext, listingId: string): Promise<void> {
+  async forceDelistForAdmin(actor: AuthContext, listingId: string): Promise<void> {
     this.assertActiveAdmin(actor)
     await this.deps.repository.forceDelistForAdmin(actor.userId, listingId)
   }
 
-  private assertActiveAdmin(actor: ListingAuthContext): void {
+  private assertActiveAdmin(actor: AuthContext): void {
     ListingPolicy.assertActorAccess(actor, { requireVerified: false })
     if (actor.role !== 'ADMIN') {
       throw createListingError(403, ERROR_CODES.FORBIDDEN, '僅限管理員存取')
