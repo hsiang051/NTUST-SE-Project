@@ -9,9 +9,11 @@ export default defineEventHandler(async (event) => {
   setResponseHeader(event, 'Cache-Control', 'no-store')
   try {
     const actor = await requireAuth(event)
-    const input = await readBody(event).catch(() => {
+    const input = await readBody(event).catch(() => undefined)
+    const prototype = input !== null && typeof input === 'object' ? Object.getPrototypeOf(input) : undefined
+    if (prototype !== Object.prototype && prototype !== null) {
       throw new AppError('VALIDATION_ERROR', '請提供有效的請求內容')
-    })
+    }
     const { clients } = event.context.authSource
     const repo = new SupabaseAccountRepository(clients)
     const auth = new SupabaseAuthAdminAdapter(clients, useRuntimeConfig(event).public.supabase)

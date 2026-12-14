@@ -34,6 +34,7 @@ const logoutError = ref('')
 const showDeletionForm = ref(false)
 const deletionPassword = ref('')
 const deletionSubmitting = ref(false)
+const deletionCompleted = ref(false)
 const deletionError = ref('')
 
 function readApiError(err: unknown, fallback: string) {
@@ -158,24 +159,31 @@ function cancelDeletion() {
 }
 
 async function onDeleteAccount() {
-  if (deletionSubmitting.value) return
+  if (deletionSubmitting.value || deletionCompleted.value) return
   deletionError.value = ''
   deletionSubmitting.value = true
   try {
-    await $fetch('/api/auth/account/delete', {
-      method: 'POST',
-      body: { currentPassword: deletionPassword.value },
-    })
-  }
-  catch (error) {
-    deletionError.value = readApiError(error, '刪除帳號失敗，請稍後再試')
-    return
+    try {
+      await $fetch('/api/auth/account/delete', {
+        method: 'POST',
+        body: { currentPassword: deletionPassword.value },
+      })
+    }
+    catch (error) {
+      deletionError.value = readApiError(error, '刪除帳號失敗，請稍後再試')
+      return
+    }
+    finally {
+      deletionPassword.value = ''
+    }
+
+    deletionCompleted.value = true
+    // The completed state provides a sign-in link if client navigation fails.
+    await returnToLogin().catch(() => undefined)
   }
   finally {
-    deletionPassword.value = ''
     deletionSubmitting.value = false
   }
-  await returnToLogin()
 }
 </script>
 
@@ -404,8 +412,16 @@ async function onDeleteAccount() {
         <p class="text-sm text-muted">
           刪除後無法恢復登入，在售刊登會下架。歷史交易和評價仍會保留，公開署名將改為「已刪除使用者」。
         </p>
+        <div v-if="deletionCompleted && !deletionSubmitting" class="space-y-2">
+          <p role="status" class="text-sm">
+            帳號已刪除。
+          </p>
+          <NuxtLink to="/auth/login" class="inline-flex min-h-11 items-center text-sm text-primary hover:underline">
+            前往登入
+          </NuxtLink>
+        </div>
         <button
-          v-if="!showDeletionForm"
+          v-else-if="!showDeletionForm"
           type="button"
           class="min-h-11 rounded-md border border-error px-4 py-2 text-sm font-medium text-error hover:bg-elevated"
           @click="showDeletionForm = true"
