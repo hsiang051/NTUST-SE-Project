@@ -3,6 +3,7 @@ import type { H3Event } from 'h3'
 import type { SupabaseClientProvider } from '../shared-infra/supabase.client'
 import { createClient } from '@supabase/supabase-js'
 import { AppError } from '#shared/constants/error-codes'
+import { deleteAuthIdentity } from './account-auth-cleanup'
 
 export interface AuthAdminAdapter {
   /** Creates a confirmed Auth identity. The application separately verifies email ownership. */
@@ -41,9 +42,7 @@ export class SupabaseAuthAdminAdapter implements AuthAdminAdapter {
   }
 
   async deleteAuthUser(userId: string): Promise<void> {
-    const { auth } = this.clients.getServiceRoleClient()
-    const { error } = await auth.admin.deleteUser(userId)
-    if (error && error.code !== 'user_not_found') throw new AppError('INTERNAL_ERROR')
+    await deleteAuthIdentity(this.clients.getServiceRoleClient(), userId)
   }
 
   async signInWithPassword(event: H3Event, email: string, password: string): Promise<string> {

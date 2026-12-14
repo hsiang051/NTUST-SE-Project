@@ -44,3 +44,7 @@ export const ChangePasswordSchema = z.strictObject({
   currentPassword: z.string().min(1, '請輸入目前密碼'),
   newPassword: PasswordSchema,
 })
+
+export const DeleteAccountSchema = z.strictObject({
+  currentPassword: z.string().min(1, '請輸入目前密碼以確認刪除帳號'),
+})

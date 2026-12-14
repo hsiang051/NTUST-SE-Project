@@ -10,7 +10,8 @@ import type { AuthAdminAdapter } from './auth-admin.adapter'
 import { createHash, randomBytes } from 'node:crypto'
 import { ACCOUNT_VERIFICATION_MESSAGES } from '#shared/constants/account'
 import { AppError, ERROR_CODES } from '#shared/constants/error-codes'
-import { ChangePasswordSchema, LoginSchema, RegisterSchema, UpdateProfileSchema, VerifyEmailSchema } from '#shared/schemas/account.schema'
+import { ChangePasswordSchema, DeleteAccountSchema, LoginSchema, RegisterSchema, UpdateProfileSchema, VerifyEmailSchema } from '#shared/schemas/account.schema'
+import { retryDeletedAccountAuth } from './account-auth-cleanup'
 import { AccountPolicy } from './account.policy'
 
 type LoginInput = z.input<typeof LoginSchema>
@@ -81,6 +82,16 @@ type LoginDependencies = {
   repo: Pick<AccountRepository, 'findById'>
   auth: Pick<AuthAdminAdapter, 'signInWithPassword' | 'signOut'>
   listingService?: AccountDependencies['listingService']
+}
+
+type AccountDeletionDependencies = {
+  repo: Pick<AccountRepository, 'deleteAccountDataRpc'>
+  auth: Pick<AuthAdminAdapter, 'verifyCurrentPassword' | 'deleteAuthUser' | 'signOut'>
+}
+
+type AuthCleanupDependencies = {
+  repo: Pick<AccountRepository, 'isAccountDataDeleted'>
+  auth: Pick<AuthAdminAdapter, 'deleteAuthUser'>
 }
 
 export class AccountService<Deps extends AccountDependencies> {
@@ -176,6 +187,39 @@ export class AccountService<Deps extends AccountDependencies> {
     }
     await this.deps.auth.updatePassword(actor.userId, newPassword)
     return { updated: true }
+  }
+
+  async requestAccountDeletion(
+    this: AccountService<AccountDeletionDependencies>,
+    event: H3Event,
+    actor: AuthContext,
+    input: unknown,
+  ): Promise<{ deleted: true }> {
+    const result = DeleteAccountSchema.safeParse(input)
+    if (!result.success) throw validationError(result.error.issues[0]!.message)
+
+    const { auth, repo } = this.deps
+    if (!await auth.verifyCurrentPassword(actor.email, result.data.currentPassword)) {
+      throw new AppError('UNAUTHORIZED', 'Email 或密碼不正確')
+    }
+
+    await repo.deleteAccountDataRpc(actor.userId)
+
+    try {
+      await auth.deleteAuthUser(actor.userId)
+    }
+    catch {
+      console.error('[account] Auth cleanup required', { requestId: event.context.requestId, userId: actor.userId })
+      throw new AppError('INTERNAL_ERROR')
+    }
+
+    await this.logout(event)
+    return { deleted: true }
+  }
+
+  async retryAuthCleanup(this: AccountService<AuthCleanupDependencies>, userId: string): Promise<void> {
+    const { repo, auth } = this.deps
+    await retryDeletedAccountAuth(userId, repo, auth)
   }
 
   private async privateProfile(account: AccountRow, actor: AuthContext): Promise<UserProfileDto> {
