@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PublicUserProfileDto } from '#shared/types/account'
+import PublicReviewList from '~/components/after-sales/PublicReviewList.vue'
 
 const route = useRoute()
 const endpoint = computed(() => `/api/users/${encodeURIComponent(String(route.params.id))}/public`)
@@ -29,6 +30,7 @@ const { data: profile, error, status } = await useFetch<PublicUserProfileDto>(en
         </dt>
         <dd>{{ profile.averageRating === null ? '尚無評價' : `${profile.averageRating.toFixed(1)} / 5` }}</dd>
       </dl>
+      <PublicReviewList :user-id="profile.id" :show-summary="false" />
     </div>
   </section>
 </template>

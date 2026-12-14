@@ -2,7 +2,11 @@
 import type { PublicReviewListDto } from '#shared/types/after-sales'
 import { formatTaipeiDateTime } from '#shared/utils/date'
 
-const props = withDefaults(defineProps<{ userId: string, pageSize?: number }>(), { pageSize: 20 })
+const props = withDefaults(defineProps<{
+  userId: string
+  pageSize?: number
+  showSummary?: boolean
+}>(), { pageSize: 20, showSummary: true })
 const result = shallowRef<PublicReviewListDto>()
 const page = ref(1)
 const pending = ref(false)
@@ -41,7 +45,7 @@ onBeforeUnmount(() => { revision++ })
 
 <template>
   <section class="space-y-4">
-    <p v-if="result" class="text-sm">
+    <p v-if="result && props.showSummary" class="text-sm">
       <span v-if="result.averageRating !== null" class="font-semibold">平均 {{ result.averageRating.toFixed(1) }} 星</span>
       <span v-else class="text-muted">尚無評價</span>
     </p>
