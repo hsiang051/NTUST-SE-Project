@@ -248,21 +248,17 @@ export class OrderService implements IOrderService {
       throw new AppError(404, ERROR_CODES.NOT_FOUND, '找不到指定的刊登或訂單')
     }
 
-    const rawPii = await this.deps.repository.findRecipientPiiForAdmin(adminActor, orderId)
-    const note = context.context === 'DISPUTE' ? `DISPUTE:${context.disputeId}` : 'ORDER'
-
+    let rawPii: RecipientPiiDto
     try {
-      await this.deps.auditLog.record({
-        operatorId: adminActor.userId,
-        actionType: 'RECIPIENT_PII_VIEW',
-        targetEntity: 'ORDER',
-        targetId: orderId,
-        previousState: null,
-        newState: null,
-        note,
-      })
+      rawPii = await this.deps.repository.findRecipientPiiForAdmin(adminActor, orderId, context)
     }
-    catch {
+    catch (err) {
+      if (err instanceof AppError) {
+        if (err.httpStatus >= 500) {
+          throw new AppError(500, ERROR_CODES.INTERNAL_ERROR)
+        }
+        throw err
+      }
       throw new AppError(500, ERROR_CODES.INTERNAL_ERROR)
     }
 

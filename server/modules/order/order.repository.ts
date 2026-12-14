@@ -22,6 +22,7 @@ import type {
   RecipientPiiDto,
   ShipmentDto,
   ShipmentStatus,
+  VerifiedRecipientPiiContext,
 } from '#shared/types/order'
 import { OrderPolicy } from './order.policy'
 import type { OrderListingSummary, OrderRepository, OrderRow } from './order.ports'
@@ -165,11 +166,13 @@ interface DbAfterSalesContextRow {
   review_deadline: string | null
 }
 
-interface DbAdminUserCheckRow {
-  id: string
-  role: string
-  is_active: boolean
-  deleted_at: string | null
+interface DbAdminRecipientPiiRow {
+  delivery_type: unknown
+  recipient_name: unknown
+  recipient_phone: unknown
+  recipient_address: unknown
+  store_chain: unknown
+  store_name: unknown
 }
 
 interface RpcErrorLike {
@@ -320,6 +323,48 @@ function mapRecipientPiiRow(
     recipientAddress: row.delivery_type === 'HOME_DELIVERY' ? row.recipient_address : null,
     storeChain: row.delivery_type === 'CONVENIENCE_STORE' ? row.store_chain : null,
     storeName: row.delivery_type === 'CONVENIENCE_STORE' ? row.store_name : null,
+  }
+}
+
+function mapAdminRecipientPiiRow(raw: unknown): RecipientPiiDto {
+  const row = unwrapSingleRow<DbAdminRecipientPiiRow>(raw)
+  if (!row || typeof row !== 'object') {
+    throw new AppError(500, ERROR_CODES.INTERNAL_ERROR)
+  }
+
+  if (
+    (row.delivery_type !== 'HOME_DELIVERY' && row.delivery_type !== 'CONVENIENCE_STORE')
+    || !isNonEmptyString(row.recipient_name)
+    || !isNonEmptyString(row.recipient_phone)
+  ) {
+    throw new AppError(500, ERROR_CODES.INTERNAL_ERROR)
+  }
+
+  if (row.delivery_type === 'HOME_DELIVERY') {
+    if (!isNonEmptyString(row.recipient_address)) {
+      throw new AppError(500, ERROR_CODES.INTERNAL_ERROR)
+    }
+    return {
+      deliveryType: 'HOME_DELIVERY',
+      recipientName: row.recipient_name,
+      recipientPhone: row.recipient_phone,
+      recipientAddress: row.recipient_address,
+      storeChain: null,
+      storeName: null,
+    }
+  }
+
+  if (!isNonEmptyString(row.store_chain) || !isNonEmptyString(row.store_name)) {
+    throw new AppError(500, ERROR_CODES.INTERNAL_ERROR)
+  }
+
+  return {
+    deliveryType: 'CONVENIENCE_STORE',
+    recipientName: row.recipient_name,
+    recipientPhone: row.recipient_phone,
+    recipientAddress: null,
+    storeChain: row.store_chain,
+    storeName: row.store_name,
   }
 }
 
@@ -743,24 +788,33 @@ export class SupabaseOrderRepository implements OrderRepository {
     })
   }
 
-  async findRecipientPiiForAdmin(actor: AuthContext, orderId: string): Promise<RecipientPiiDto> {
-    await this.assertActiveAdminInDb(actor)
+  async findRecipientPiiForAdmin(
+    actor: AuthContext,
+    orderId: string,
+    context: VerifiedRecipientPiiContext,
+  ): Promise<RecipientPiiDto> {
+    const rpcArgs = context.context === 'DISPUTE'
+      ? {
+          p_actor_id: actor.userId,
+          p_order_id: orderId,
+          p_context: 'DISPUTE',
+          p_dispute_id: context.disputeId,
+        }
+      : {
+          p_actor_id: actor.userId,
+          p_order_id: orderId,
+          p_context: 'ORDER',
+        }
 
     const { data, error } = await this.clients
       .getServiceRoleClient()
-      .from('orders')
-      .select(PII_ORDER_COLUMNS)
-      .eq('id', orderId)
-      .maybeSingle()
+      .rpc('read_order_recipient_pii_for_admin', rpcArgs)
 
     if (error) {
-      throw new AppError(500, ERROR_CODES.INTERNAL_ERROR)
-    }
-    if (!data) {
-      throw new AppError(404, ERROR_CODES.NOT_FOUND, '找不到指定的刊登或訂單')
+      throw mapRpcError(error)
     }
 
-    return mapRecipientPiiRow(data as unknown as DbPiiOrderRow)
+    return mapAdminRecipientPiiRow(data)
   }
 
   async findOrderContextForAfterSales(orderId: string): Promise<OrderAfterSalesContext | null> {
@@ -814,30 +868,6 @@ export class SupabaseOrderRepository implements OrderRepository {
       throw new AppError(500, ERROR_CODES.INTERNAL_ERROR)
     }
     return this.clients.getUserClient(this.requestEvent)
-  }
-
-  private async assertActiveAdminInDb(actor: AuthContext): Promise<void> {
-    const { data, error } = await this.clients
-      .getServiceRoleClient()
-      .from('users')
-      .select('id, role, is_active, deleted_at')
-      .eq('id', actor.userId)
-      .maybeSingle()
-
-    if (error) {
-      throw new AppError(500, ERROR_CODES.INTERNAL_ERROR)
-    }
-    if (!data) {
-      throw new AppError(403, ERROR_CODES.FORBIDDEN, '您無權限對此訂單執行此操作')
-    }
-
-    const user = data as unknown as DbAdminUserCheckRow
-    if (!user.is_active || user.deleted_at !== null) {
-      throw new AppError(403, ERROR_CODES.ACCOUNT_SUSPENDED, '您的帳號已被停用，無法執行此操作')
-    }
-    if (user.role !== 'ADMIN') {
-      throw new AppError(403, ERROR_CODES.FORBIDDEN, '您無權限對此訂單執行此操作')
-    }
   }
 }
 
