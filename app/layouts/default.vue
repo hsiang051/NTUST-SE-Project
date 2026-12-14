@@ -31,7 +31,7 @@ const menuOpen = ref(false)
             關閉
           </UButton>
         </div>
-        <CommonSiteNav @select="menuOpen = false" />
+        <CommonSiteNav :read-session="false" @select="menuOpen = false" />
       </template>
     </UHeader>
 
