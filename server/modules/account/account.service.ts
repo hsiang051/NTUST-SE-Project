@@ -1,26 +1,27 @@
-import type { UserProfileDto } from '#shared/types/account'
+import type { H3Event } from 'h3'
+import type { AuthContext } from '#shared/types/auth'
+import type { PublicUserProfileDto, UserProfileDto } from '#shared/types/account'
 import type { z } from 'zod'
-import type { AccountRepository, VerificationMailTarget } from './account.repository'
+import type { AccountRepository, AccountRow, VerificationMailTarget } from './account.repository'
+import type { ListingService } from '../listing/listing.service'
+import type { DeadlineClock } from '../shared-infra/deadline-clock'
+import type { EmailGateway } from '../shared-infra/email.gateway'
 import type { AuthAdminAdapter } from './auth-admin.adapter'
 import { createHash, randomBytes } from 'node:crypto'
-import { ERROR_CODES } from '#shared/constants/error-codes'
-import { RegisterSchema, VerifyEmailSchema } from '#shared/schemas/account.schema'
+import { AppError, ERROR_CODES } from '#shared/constants/error-codes'
+import { ChangePasswordSchema, LoginSchema, RegisterSchema, UpdateProfileSchema, VerifyEmailSchema } from '#shared/schemas/account.schema'
 import { AccountPolicy } from './account.policy'
 
+type LoginInput = z.input<typeof LoginSchema>
+type RegistrationAuth = Pick<AuthAdminAdapter, 'createAuthUser' | 'deleteAuthUser'>
 type RegisterInput = z.input<typeof RegisterSchema>
 
 export interface RegistrationDependencies {
-  auth: AuthAdminAdapter
+  auth: RegistrationAuth
   repo: Pick<AccountRepository, 'createUserWithToken'>
   appBaseUrl: string
-  // Account only needs this subset of the Shared Infra SDS §4.2 contracts.
-  clock: {
-    nowUtc(): Date
-    addHours(base: Date, hours: number): Date
-  }
-  emailGateway: {
-    sendVerificationEmail(payload: VerificationMailTarget & { verificationUrl: string }): Promise<void>
-  }
+  clock: Pick<DeadlineClock, 'nowUtc' | 'addHours'>
+  emailGateway: EmailGateway
 }
 
 function verificationDigest(rawToken: string) {
@@ -35,7 +36,7 @@ function newVerificationLink(appBaseUrl: string) {
 }
 
 function validationError(message: string) {
-  return Object.assign(new Error(message), { code: ERROR_CODES.VALIDATION_ERROR, httpStatus: 400 })
+  return new AppError('VALIDATION_ERROR', message)
 }
 
 // Only forward the public conflict messages defined by Account SDS §4.3.
@@ -49,28 +50,144 @@ function verificationError(error: unknown) {
   if (error && typeof error === 'object' && 'code' in error && 'httpStatus' in error) {
     if (error.code === ERROR_CODES.CONFLICT && error.httpStatus === 409
       && 'message' in error && typeof error.message === 'string' && verificationConflicts.has(error.message)) {
-      return Object.assign(new Error(error.message), { code: error.code, httpStatus: 409 })
+      return new AppError(error.code, error.message)
     }
     if (error.code === ERROR_CODES.ACCOUNT_SUSPENDED && error.httpStatus === 403) {
-      return Object.assign(new Error('此帳號已被停用'), { code: error.code, httpStatus: 403 })
+      return new AppError(error.code, '此帳號已被停用')
     }
   }
-  return Object.assign(new Error('驗證服務暫時無法使用'), { code: ERROR_CODES.INTERNAL_ERROR, httpStatus: 500 })
+  return new AppError('INTERNAL_ERROR', '驗證服務暫時無法使用')
 }
 
 function registrationError(error?: unknown) {
   // Both adapters translate a duplicate email to the same domain code.
   if (error && typeof error === 'object' && 'code' in error && error.code === ERROR_CODES.CONFLICT) {
-    return Object.assign(new Error('此 Email 已被註冊'), { code: ERROR_CODES.CONFLICT, httpStatus: 409 })
+    return new AppError('CONFLICT', '此 Email 已被註冊')
   }
-  return Object.assign(new Error('註冊失敗，請稍後再試'), { code: ERROR_CODES.INTERNAL_ERROR, httpStatus: 500 })
+  return new AppError('INTERNAL_ERROR', '註冊失敗，請稍後再試')
 }
 
-// Registration alone needs only createUserWithToken. Verification requires the full repository.
-export class AccountService<Repo extends RegistrationDependencies['repo'] = AccountRepository> {
-  constructor(private readonly deps: RegistrationDependencies & { repo: Repo }) {}
+type AccountDependencies = {
+  repo?: Partial<AccountRepository>
+  auth?: Partial<AuthAdminAdapter>
+  listingService?: Pick<ListingService, 'countListingsBySeller'>
+  appBaseUrl?: string
+  clock?: RegistrationDependencies['clock']
+  emailGateway?: EmailGateway
+}
 
-  async verifyEmail(this: AccountService, rawToken: string): Promise<{ verified: true }> {
+type LoginDependencies = {
+  repo: Pick<AccountRepository, 'findById'>
+  auth: Pick<AuthAdminAdapter, 'signInWithPassword' | 'signOut'>
+  listingService?: AccountDependencies['listingService']
+}
+
+export class AccountService<Deps extends AccountDependencies> {
+  constructor(private readonly deps: Deps) {}
+
+  async login(this: AccountService<LoginDependencies>, event: H3Event, input: LoginInput): Promise<UserProfileDto> {
+    const parsed = LoginSchema.safeParse(input)
+    if (!parsed.success) throw new AppError('VALIDATION_ERROR', parsed.error.issues[0]!.message)
+
+    const { auth, repo } = this.deps
+    const invalidCredentials = () => new AppError('UNAUTHORIZED', 'Email 或密碼不正確')
+    const { email, password } = parsed.data
+
+    let userId: string
+    try {
+      userId = await auth.signInWithPassword(event, email, password)
+    }
+    catch (error) {
+      if (error instanceof AppError && error.code === 'UNAUTHORIZED') throw invalidCredentials()
+      throw new AppError('INTERNAL_ERROR')
+    }
+
+    // The request-scoped Auth session authorizes profile queries. Revoke it if those checks fail.
+    try {
+      const account = await repo.findById(event, userId)
+      if (!account || account.deletedAt !== null) throw invalidCredentials()
+      if (!account.isActive) throw new AppError('ACCOUNT_SUSPENDED', '此帳號已被停用，無法登入')
+
+      const actor: AuthContext = {
+        userId,
+        email: account.email,
+        role: account.role,
+        isEmailVerified: account.isEmailVerified,
+        isActive: account.isActive,
+      }
+      return await this.privateProfile(account, actor)
+    }
+    catch (error) {
+      await this.logout(event)
+      if (error instanceof AppError && (error.code === 'UNAUTHORIZED' || error.code === 'ACCOUNT_SUSPENDED')) throw error
+      throw new AppError('INTERNAL_ERROR')
+    }
+  }
+
+  async logout(this: AccountService<{ auth: Pick<AuthAdminAdapter, 'signOut'> }>, event: H3Event): Promise<void> {
+    try {
+      await this.deps.auth.signOut(event)
+    }
+    catch {
+      throw new AppError('INTERNAL_ERROR')
+    }
+  }
+
+  async getPublicProfile(
+    this: AccountService<{ repo: Pick<AccountRepository, 'findPublicById'> }>,
+    event: H3Event,
+    userId: string,
+  ): Promise<PublicUserProfileDto> {
+    const profile = await this.deps.repo.findPublicById(event, userId)
+    if (!profile) throw new AppError('NOT_FOUND', '查無此使用者')
+    return AccountPolicy.toPublicProfileDto(profile)
+  }
+
+  async getMyProfile(this: AccountService<{ repo: Pick<AccountRepository, 'findById'>, listingService?: AccountDependencies['listingService'] }>, event: H3Event, actor: AuthContext): Promise<UserProfileDto> {
+    const account = await this.deps.repo.findById(event, actor.userId)
+    if (!account || account.deletedAt !== null) throw new AppError('UNAUTHORIZED')
+    if (!account.isActive) throw new AppError('ACCOUNT_SUSPENDED')
+    return this.privateProfile(account, actor)
+  }
+
+  async updateNickname(
+    this: AccountService<{ repo: Pick<AccountRepository, 'updateNickname'>, listingService?: AccountDependencies['listingService'] }>,
+    actor: AuthContext,
+    input: z.input<typeof UpdateProfileSchema>,
+  ): Promise<UserProfileDto> {
+    const parsed = UpdateProfileSchema.safeParse(input)
+    if (!parsed.success) throw validationError(parsed.error.issues[0]!.message)
+    const listingCount = await this.listingCount(actor)
+    const profile = await this.deps.repo.updateNickname(actor.userId, parsed.data.nickname)
+    return AccountPolicy.toPrivateProfileDto(profile, listingCount)
+  }
+
+  async changePassword(
+    this: AccountService<{ auth: Pick<AuthAdminAdapter, 'verifyCurrentPassword' | 'updatePassword'> }>,
+    actor: AuthContext,
+    input: z.input<typeof ChangePasswordSchema>,
+  ): Promise<{ updated: true }> {
+    const parsed = ChangePasswordSchema.safeParse(input)
+    if (!parsed.success) throw validationError(parsed.error.issues[0]!.message)
+    const { currentPassword, newPassword } = parsed.data
+    if (!await this.deps.auth.verifyCurrentPassword(actor.email, currentPassword)) {
+      throw new AppError('UNAUTHORIZED', 'Email 或密碼不正確')
+    }
+    await this.deps.auth.updatePassword(actor.userId, newPassword)
+    return { updated: true }
+  }
+
+  private async privateProfile(account: AccountRow, actor: AuthContext): Promise<UserProfileDto> {
+    return AccountPolicy.toPrivateProfileDto(account, await this.listingCount(actor))
+  }
+
+  private async listingCount(actor: AuthContext): Promise<number> {
+    const { listingService } = this.deps
+    if (!listingService) throw new AppError('INTERNAL_ERROR')
+    return listingService.countListingsBySeller(actor, actor.userId)
+  }
+
+  async verifyEmail(this: AccountService<{ repo: Pick<AccountRepository, 'consumeVerificationTokenRpc'> }>, rawToken: string): Promise<{ verified: true }> {
     const result = VerifyEmailSchema.safeParse({ token: rawToken })
     if (!result.success) {
       throw validationError(result.error.issues[0]!.message)
@@ -85,7 +202,7 @@ export class AccountService<Repo extends RegistrationDependencies['repo'] = Acco
     }
   }
 
-  async resendVerification(this: AccountService, actor: { userId: string }): Promise<{ sent: true }> {
+  async resendVerification(this: AccountService<{ repo: Pick<AccountRepository, 'rotateVerificationTokenRpc'>, appBaseUrl: string, emailGateway: EmailGateway }>, actor: Pick<AuthContext, 'userId'>): Promise<{ sent: true }> {
     const { repo, emailGateway, appBaseUrl } = this.deps
     let target: VerificationMailTarget
     let verificationUrl: string
@@ -109,14 +226,11 @@ export class AccountService<Repo extends RegistrationDependencies['repo'] = Acco
       return { sent: true }
     }
     catch {
-      throw Object.assign(new Error('寄信服務暫時無法使用，請稍後再試'), {
-        code: ERROR_CODES.EXTERNAL_SERVICE_UNAVAILABLE,
-        httpStatus: 503,
-      })
+      throw new AppError('EXTERNAL_SERVICE_UNAVAILABLE', '寄信服務暫時無法使用，請稍後再試')
     }
   }
 
-  async register(input: RegisterInput): Promise<UserProfileDto> {
+  async register(this: AccountService<RegistrationDependencies>, input: RegisterInput): Promise<UserProfileDto> {
     const result = RegisterSchema.safeParse(input)
     if (!result.success) {
       throw validationError(result.error.issues[0]!.message)
@@ -140,7 +254,7 @@ export class AccountService<Repo extends RegistrationDependencies['repo'] = Acco
     return AccountPolicy.toPrivateProfileDto(profile, 0)
   }
 
-  private async createAccount({ email, password, nickname }: z.output<typeof RegisterSchema>) {
+  private async createAccount(this: AccountService<RegistrationDependencies>, { email, password, nickname }: z.output<typeof RegisterSchema>) {
     const { auth, repo, clock, appBaseUrl } = this.deps
     let authUserId: string | undefined
     try {
