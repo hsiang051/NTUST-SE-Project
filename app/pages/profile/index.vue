@@ -22,6 +22,10 @@ const passwordSubmitting = ref(false)
 const passwordMessage = ref('')
 const passwordError = ref('')
 
+const resendSubmitting = ref(false)
+const resendMessage = ref('')
+const resendError = ref('')
+
 const logoutSubmitting = ref(false)
 const logoutError = ref('')
 
@@ -84,6 +88,23 @@ async function onChangePassword() {
   }
   finally {
     passwordSubmitting.value = false
+  }
+}
+
+async function onResendVerification() {
+  if (resendSubmitting.value) return
+  resendMessage.value = ''
+  resendError.value = ''
+  resendSubmitting.value = true
+  try {
+    await $fetch('/api/auth/verification/resend', { method: 'POST' })
+    resendMessage.value = '驗證信已寄出，請查看註冊信箱。'
+  }
+  catch (error) {
+    resendError.value = readApiError(error, '暫時無法重新寄送驗證信，請稍後再試')
+  }
+  finally {
+    resendSubmitting.value = false
   }
 }
 
@@ -157,14 +178,27 @@ async function onLogout() {
 
       <div
         v-if="!profile.isEmailVerified"
-        role="status"
-        class="rounded-lg border border-warning bg-elevated p-4 text-sm"
+        class="space-y-2 rounded-lg border border-warning bg-elevated p-4 text-sm"
       >
         <p class="font-medium">
           Email 尚未驗證
         </p>
-        <p class="mt-1 text-muted">
+        <p class="text-muted">
           您目前可以登入並瀏覽商品，完成 Email 驗證後即可建立刊登與下單。
+        </p>
+        <button
+          type="button"
+          :disabled="resendSubmitting"
+          class="min-h-11 rounded-md border border-default px-4 py-2 font-medium hover:bg-accented disabled:opacity-50"
+          @click="onResendVerification"
+        >
+          {{ resendSubmitting ? '寄送中…' : '重新寄送驗證信' }}
+        </button>
+        <p v-if="resendMessage" role="status">
+          {{ resendMessage }}
+        </p>
+        <p v-if="resendError" role="alert" class="text-error">
+          {{ resendError }}
         </p>
       </div>
 

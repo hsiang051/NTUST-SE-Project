@@ -609,6 +609,8 @@ CREATE TRIGGER trg_auth_users_immutable_email
 
 ### 6.3 原子 RPC 函式（`service_role` 專用，`REVOKE EXECUTE` 封鎖前端直呼）
 
+`0012_account_registration.sql` 新增 `register_user_with_verification_token`。Repository 在 Auth 建立登入身分後，以單次 RPC 將 `public.users` 與首枚驗證 Token 摘要寫入同一筆交易。Email 唯一索引衝突回 `409`，其他寫入失敗回 `500`。兩種失敗都由 Account Service 嘗試撤銷本次新建的 Auth 身分。此為既有註冊交易契約的部署補充，接續已套用的 `0010`、`0011`。
+
 #### (1) 單次驗證 Token 原子消耗（`public.consume_email_verification_token`）
 
 ```sql

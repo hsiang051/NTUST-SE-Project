@@ -3,6 +3,7 @@ import type { H3Event } from 'h3'
 import type { SupabaseClientProvider } from '../shared-infra/supabase.client'
 import type { PublicUserProfileDto, UserProfileDto } from '#shared/types/account'
 import type { Database, Tables } from '#shared/types/database.types'
+import { ACCOUNT_VERIFICATION_MESSAGES } from '#shared/constants/account'
 import { AppError } from '#shared/constants/error-codes'
 
 export interface AccountRow extends Omit<UserProfileDto, 'listingCount'> {
@@ -56,8 +57,52 @@ function toAccountRow(row: Omit<Tables<'users'>, 'updated_at'>): AccountRow {
   }
 }
 
-export class SupabaseAccountRepository implements Pick<AccountRepository, 'findById' | 'findPublicById' | 'updateNickname'> {
+export class SupabaseAccountRepository implements AccountRepository {
   constructor(private readonly clients: SupabaseClientProvider) {}
+
+  async createUserWithToken(params: Parameters<AccountRepository['createUserWithToken']>[0]): Promise<Omit<UserProfileDto, 'listingCount'>> {
+    const { data, error } = await this.serviceClient().rpc('register_user_with_verification_token', {
+      p_user_id: params.authUserId,
+      p_email: params.email,
+      p_nickname: params.nickname,
+      p_token_hash: params.tokenHash,
+      p_expires_at: params.expiresAtIso,
+    }).single()
+    if (error?.code === 'P0001' && error.message === 'EMAIL_ALREADY_REGISTERED') {
+      throw new AppError('CONFLICT')
+    }
+    if (error || !data) throw new AppError('INTERNAL_ERROR')
+    return toAccountRow(data)
+  }
+
+  async consumeVerificationTokenRpc(tokenHash: string): Promise<string> {
+    const { data, error } = await this.serviceClient().rpc('consume_email_verification_token', {
+      p_token_hash: tokenHash,
+    })
+    if (error?.code === 'P0001' && error.message === 'INVALID_OR_EXPIRED_VERIFICATION_TOKEN') {
+      throw new AppError('CONFLICT', ACCOUNT_VERIFICATION_MESSAGES.invalidLink)
+    }
+    if (error || !data) throw new AppError('INTERNAL_ERROR')
+    return data
+  }
+
+  async rotateVerificationTokenRpc(userId: string, tokenHash: string): Promise<VerificationMailTarget> {
+    const { data, error } = await this.serviceClient().rpc('rotate_email_verification_token', {
+      p_user_id: userId,
+      p_token_hash: tokenHash,
+    }).single()
+    if (error?.code === 'P0001') {
+      if (error.message === 'ACCOUNT_SUSPENDED') throw new AppError('ACCOUNT_SUSPENDED')
+      if (error.message === 'EMAIL_ALREADY_VERIFIED') {
+        throw new AppError('CONFLICT', ACCOUNT_VERIFICATION_MESSAGES.alreadyVerified)
+      }
+      if (error.message === 'VERIFICATION_RESEND_COOLDOWN') {
+        throw new AppError('CONFLICT', ACCOUNT_VERIFICATION_MESSAGES.resendCooldown)
+      }
+    }
+    if (error || !data) throw new AppError('INTERNAL_ERROR')
+    return { toEmail: data.email, nickname: data.nickname, expiresAtIso: data.expires_at }
+  }
 
   async findById(event: H3Event, userId: string): Promise<AccountRow | null> {
     const client = await this.clients.getUserClient(event) as SupabaseClient<Database>
@@ -83,8 +128,7 @@ export class SupabaseAccountRepository implements Pick<AccountRepository, 'findB
   }
 
   async updateNickname(userId: string, nickname: string): Promise<AccountRow> {
-    const client = this.clients.getServiceRoleClient() as SupabaseClient<Database>
-    const { data, error } = await client.from('users')
+    const { data, error } = await this.serviceClient().from('users')
       .update({ nickname, updated_at: new Date().toISOString() })
       .eq('id', userId)
       .eq('is_active', true)
@@ -94,5 +138,9 @@ export class SupabaseAccountRepository implements Pick<AccountRepository, 'findB
     if (error) throw new AppError('INTERNAL_ERROR')
     if (!data) throw new AppError('ACCOUNT_SUSPENDED')
     return toAccountRow(data)
+  }
+
+  private serviceClient() {
+    return this.clients.getServiceRoleClient() as SupabaseClient<Database>
   }
 }
