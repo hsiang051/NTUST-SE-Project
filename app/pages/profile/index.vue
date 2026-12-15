@@ -4,6 +4,7 @@ import { ACCOUNT_VERIFICATION_MESSAGES } from '#shared/constants/account'
 import { ERROR_CODES } from '#shared/constants/error-codes'
 import { NicknameSchema } from '#shared/schemas/account.schema'
 import { formatTaipeiDateTime } from '#shared/utils/date'
+import { extractApiError } from '~/utils/api-error'
 
 definePageMeta({ middleware: ['auth'] })
 
@@ -37,10 +38,6 @@ const deletionSubmitting = ref(false)
 const deletionCompleted = ref(false)
 const deletionError = ref('')
 
-function readApiError(err: unknown, fallback: string) {
-  return (err as { data?: { error?: { message?: string } } })?.data?.error?.message ?? fallback
-}
-
 function hasHttpStatus(err: unknown, status: number) {
   const e = err as { statusCode?: number, status?: number, response?: { status?: number } }
   return e?.statusCode === status || e?.status === status || e?.response?.status === status
@@ -67,7 +64,7 @@ async function onUpdateNickname() {
     nicknameMessage.value = '暱稱已更新'
   }
   catch (err) {
-    nicknameError.value = readApiError(err, '更新暱稱失敗，請稍後再試')
+    nicknameError.value = extractApiError(err, '更新暱稱失敗，請稍後再試')
   }
   finally {
     nicknameSubmitting.value = false
@@ -92,7 +89,7 @@ async function onChangePassword() {
     passwordMessage.value = '密碼已更新，請使用新密碼重新登入'
   }
   catch (err) {
-    passwordError.value = readApiError(err, '修改密碼失敗，請稍後再試')
+    passwordError.value = extractApiError(err, '修改密碼失敗，請稍後再試')
   }
   finally {
     passwordSubmitting.value = false
@@ -110,7 +107,7 @@ async function onResendVerification() {
   }
   catch (error) {
     const { code } = (error as { data?: { error?: { code?: string } } })?.data?.error ?? {}
-    resendError.value = readApiError(error, '暫時無法重新寄送驗證信，請稍後再試')
+    resendError.value = extractApiError(error, '暫時無法重新寄送驗證信，請稍後再試')
     if (hasHttpStatus(error, 409) && code === ERROR_CODES.CONFLICT
       && resendError.value === ACCOUNT_VERIFICATION_MESSAGES.alreadyVerified) {
       await refresh()
@@ -131,7 +128,7 @@ async function onLogout() {
     }
     catch (err) {
       if (!hasHttpStatus(err, 401)) {
-        logoutError.value = readApiError(err, '登出失敗，請稍後再試')
+        logoutError.value = extractApiError(err, '登出失敗，請稍後再試')
         return
       }
     }
@@ -170,7 +167,7 @@ async function onDeleteAccount() {
       })
     }
     catch (error) {
-      deletionError.value = readApiError(error, '刪除帳號失敗，請稍後再試')
+      deletionError.value = extractApiError(error, '刪除帳號失敗，請稍後再試')
       return
     }
     finally {

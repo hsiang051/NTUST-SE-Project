@@ -1,7 +1,11 @@
-import { BOOK_CATEGORY_LABELS } from '#shared/constants/listing'
 import type { BookCategory } from '#shared/types/listing'
 import type { DeliveryType, OrderStatus, ShipmentStatus } from '#shared/types/order'
-import { formatTaipeiDateTime } from '#shared/utils/date'
+import { extractApiError } from './api-error'
+import {
+  bookCategoryLabel,
+  formatOptionalTaipeiTimestamp,
+  formatTwdPrice,
+} from './display-format'
 
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   PENDING_SHIPMENT: '待出貨',
@@ -44,27 +48,17 @@ export function orderShipmentStatusLabel(status: ShipmentStatus): string {
 }
 
 export function orderCategoryLabel(category: BookCategory): string {
-  return BOOK_CATEGORY_LABELS[category]
+  return bookCategoryLabel(category)
 }
 
 export function orderPrice(price: number): string {
-  return `NT$${price.toLocaleString('en-US')}`
+  return formatTwdPrice(price)
 }
 
 export function orderTimestamp(value: string | null): string {
-  return value ? formatTaipeiDateTime(value) : '—'
+  return formatOptionalTaipeiTimestamp(value)
 }
 
 export function extractOrderApiError(err: unknown, fallback = '操作失敗，請稍後再試'): string {
-  if (typeof err === 'object' && err !== null) {
-    const candidate = err as {
-      data?: { error?: { message?: unknown } }
-      response?: { _data?: { error?: { message?: unknown } } }
-    }
-    const rawMessage = candidate.data?.error?.message ?? candidate.response?._data?.error?.message
-    if (typeof rawMessage === 'string' && rawMessage.trim().length > 0) {
-      return rawMessage
-    }
-  }
-  return fallback
+  return extractApiError(err, fallback)
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { RegisterSchema } from '#shared/schemas/account.schema'
+import { extractApiError } from '~/utils/api-error'
 
 const fields = [
   { name: 'email', label: 'Email', type: 'email', autocomplete: 'email' },
@@ -33,8 +34,7 @@ async function onSubmit() {
     registered.value = true
   }
   catch (error) {
-    const message = (error as { data?: { error?: { message?: string } } })?.data?.error?.message
-    errorMessage.value = message ?? '註冊失敗，請稍後再試'
+    errorMessage.value = extractApiError(error, '註冊失敗，請稍後再試')
   }
   finally {
     submitting.value = false
