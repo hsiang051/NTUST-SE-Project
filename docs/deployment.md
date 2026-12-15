@@ -46,7 +46,7 @@ Browse 整合測試使用本地 PostgreSQL 與 PostgREST 驗證搜尋、篩選�
 
 | 變數 | 正式環境設定 |
 | --- | --- |
-| `APP_IMAGE` | 正式部署請填入 GHCR 完整映像名稱與 SHA Tag 或 Digest。Compose 的 `ntust-se-project:prod` 預設值供本地映像使用。 |
+| `APP_IMAGE` | 手動部署時填入 GHCR 完整映像名稱與 SHA Tag 或 Digest。GitOps 部署的映像版本由部署分支指定。Compose 的 `ntust-se-project:prod` 預設值供本地映像使用。 |
 | `PROXY_NETWORK` | BunkerWeb 與此 Stack 所在 Docker Engine 上的既有共用 network 名稱，必填。 |
 | `NUXT_PUBLIC_APP_BASE_URL` | 預設 `https://books.hsiang051.com`。應與 BunkerWeb 對外提供的 HTTPS 網址一致，供應用程式組合驗證連結。 |
 | `NUXT_PUBLIC_SUPABASE_URL` | Supabase Cloud 專案 HTTPS URL，必填。 |
@@ -62,7 +62,7 @@ Browse 整合測試使用本地 PostgreSQL 與 PostgREST 驗證搜尋、篩選�
 
 1. 從部署端確認 `PROXY_NETWORK` 已存在、BunkerWeb 已連上，且應用程式可透過該網路對外存取 Supabase 與 Resend。Stack 在該網路使用 `ntust-se-project` DNS 別名，請確認該別名可唯一解析到本應用程式。BunkerWeb 的 upstream 為 `http://ntust-se-project:3000`，對外保留原始 Host 與 HTTPS 轉送資訊。Compose 不將應用程式連接埠發布到主機。[Compose 共用既有網路](https://docs.docker.com/compose/how-tos/networking/#use-an-existing-external-network)
 2. 在 Portainer 選擇對應的 **Docker Standalone** 環境。首次部署時，將 `compose.prod.yml` 貼上或上傳到新 Stack，在 **Environment variables** 設定 `APP_IMAGE` 與上表變數，再按 **Deploy the stack**。私有套件需先在 Portainer 設定可讀取該套件的 GHCR Registry 憑證，並在 Stack 選擇該 Registry。[Portainer Stack](https://docs.portainer.io/user/docker/stacks/add)
-3. 更新時先記下目前穩定版本的 Digest。進入 **Stacks** → 應用程式 Stack，在 **Environment variables** 將 `APP_IMAGE` 改為新的 SHA Tag 或 Digest，開啟 **Re-pull image** 後執行 **Update the stack**。若 Stack 由 Git 建立，使用 **Pull and redeploy**。Portainer 會拉取 `APP_IMAGE` 指定的版本。[Portainer Stack 更新](https://docs.portainer.io/user/docker/stacks/edit)
+3. 手動更新時先記下目前穩定版本的 Digest。進入 **Stacks** → 應用程式 Stack，在 **Environment variables** 將 `APP_IMAGE` 改為新的 SHA Tag 或 Digest，開啟 **Re-pull image** 後執行 **Update the stack**。若 Stack 由 Git 建立且採用手動更新，使用 **Pull and redeploy**。Portainer 會拉取 `APP_IMAGE` 指定的版本。[Portainer Stack 更新](https://docs.portainer.io/user/docker/stacks/edit)
 
 使用 Compose CLI 時，先把 `APP_IMAGE` 設為所選 GHCR 版本。私有套件需先讓部署端 Docker CLI 完成 GHCR 登入。
 
@@ -74,6 +74,16 @@ docker compose --env-file .env.production -f compose.prod.yml ps
 ```
 
 更新執行環境變數後，重新執行 `up -d --wait` 或在 Portainer 更新 Stack，讓新容器載入設定。
+
+### GitOps 自動更新
+
+當 `main` 的 CI 驗證及 GHCR 發布成功後，**Publish Portainer Deployment Manifest** 會從同一個 Commit 產生 `compose.prod.yml`，把 `app` 的映像固定為該次發布的完整 SHA Tag，寫入 `deploy/production`。這個分支只存放產生後的 Compose 檔。較舊的 CI Run 在 `main` 已推進時會略過更新，重跑相同版本也不會產生新提交。Portainer 從內網主動輪詢 GitHub 並向 GHCR 拉取映像。[Portainer GitOps 更新機制](https://docs.portainer.io/faqs/troubleshooting/stacks-deployments-and-updates/how-do-automatic-updates-for-stacks-applications-work)
+
+1. 等第一個包含此流程的 `main` CI Run 完成，確認 `deploy/production` 已建立且其中的 `compose.prod.yml` 指向本次發布的 SHA。先記下目前正式環境的映像 Digest，並確認新版本需要的資料庫 Migration 已套用。
+2. 在原本由 Git 建立的 Stack 設定中，將 **Repository reference** 改為 `refs/heads/deploy/production`，並確認 **Compose path** 為 `compose.prod.yml`。移除舊的 `APP_IMAGE`，保留表列其餘執行設定及 GHCR Registry 讀取權限。
+3. 開啟 **GitOps updates**，選 **Polling**，將 **Fetch interval** 設為例如 5 分鐘，並關閉 **Force redeployment**。保存設定後可用 **Pull and redeploy** 立即套用，也可等第一次輪詢。部署後比對容器的 SHA，並執行下方的正式環境 Smoke Test。[Portainer GitOps 設定](https://docs.portainer.io/user/docker/stacks/add#gitops-updates)
+
+Actions 顯示 **Publish Portainer Deployment Manifest** 成功時，請從該 Job 日誌確認部署分支已更新，再到 Portainer 核對容器版本及健康狀態。若新版需要先更新正式資料庫，在合併前暫停 **GitOps updates**。完成既有的 **Deploy Database** 流程並確認 Schema 相容後，再恢復輪詢。
 
 ### 確認目前部署版本
 
@@ -99,6 +109,8 @@ curl -fsS --max-time 10 -w '\n%{http_code}\n' https://books.hsiang051.com/api/bo
 ```
 
 ### 手動回滾
+
+已啟用 GitOps 時，先暫停 **GitOps updates**。若 `deploy/production` 有通過正式環境 Smoke Test 的舊提交，先確認它的映像與目前資料庫 Schema 相容，從該提交建立暫時的回滾分支。將 Stack 的 **Repository reference** 切到回滾分支，執行 **Pull and redeploy** 後重跑正式環境 Smoke Test。修復版發布後，將引用切回 `refs/heads/deploy/production` 再恢復輪詢。若第一次切換 GitOps 後就需要回滾，可切回原本的 Git 引用，並依下列步驟使用切換前記下的 Digest。
 
 1. 在 GHCR 選擇上一次通過正式環境 Smoke Test 的版本，優先使用部署前記下的 Digest。若這次有執行 Migration，先確認舊版應用程式與目前資料庫 Schema 相容。
 2. 將 Stack 的 `APP_IMAGE` 改回該 Digest 或完整 SHA Tag，重新拉取並更新 Stack。使用 Compose CLI 時，更新 `.env.production` 後執行上面的 `pull app` 與 `up -d --wait`。
