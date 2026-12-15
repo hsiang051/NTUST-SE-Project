@@ -3,14 +3,12 @@
 // [BR-011][NFR-009][UT-ORD-04]
 
 import { describe, it, expect } from 'vitest';
-import { canViewRecipientPii } from '#server/modules/order/order.policy';
+import { canViewRecipientPii,assertWithinDeadline,maskRecipientPii } from '#server/modules/order/order.policy';
 import { ORDER_STATUSES } from '#shared/types/order';
 
-import {assertWithinDeadline} from '#server/modules/order/order.policy';
 import {SystemDeadlineClock} from '#server/modules/shared-infra/deadline-clock';
 import {AppError, ERROR_CODES} from '#shared/constants/error-codes';
 
-import {maskRecipientPii} from '#server/modules/order/order.policy';
 
 const buyerId = 'buyer123';
 const sellerId = 'seller456';
