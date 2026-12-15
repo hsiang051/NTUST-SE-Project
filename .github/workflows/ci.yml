@@ -63,13 +63,17 @@ jobs:
           - name: Unit Tests
             report: unit
             selector: --config vitest.unit.config.ts
-          - name: Integration Tests (1/2)
+          - name: Integration Tests (1/3)
             report: integration-1
-            selector: --project integration --shard 1/2
+            selector: --project integration --shard 1/3
             exclude-cron: true
-          - name: Integration Tests (2/2)
+          - name: Integration Tests (2/3)
             report: integration-2
-            selector: --project integration --shard 2/2
+            selector: --project integration --shard 2/3
+            exclude-cron: true
+          - name: Integration Tests (3/3)
+            report: integration-3
+            selector: --project integration --shard 3/3
             exclude-cron: true
           - name: Real Cron Test
             report: cron
