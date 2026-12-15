@@ -3,6 +3,7 @@
  */
 import type { AdminDisputeDetail, AdminDisputeSummary, Page } from '#shared/types/admin'
 import type { SignedUrlResult } from '#shared/types/upload'
+import { setTimeout as delay } from 'node:timers/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createAdminIntegrationStack, quote } from './admin-http-stack.fixture'
 
@@ -66,21 +67,33 @@ describe('[FR-018][FR-023][BR-007][BR-008][BR-012][NFR-002][NFR-005][NFR-006][IN
     expect(crossCase.data.error.code).toBe('FORBIDDEN')
     expect(stack.createSignedUrlSpy).toHaveBeenCalledTimes(2)
 
+    async function waitForAdjudicateLockWaiters(expectedCount: number) {
+      for (let attempt = 0; attempt < 250; attempt++) {
+        const waiting = Number(stack.sql(
+          "SELECT count(*) FROM pg_stat_activity WHERE state = 'active' AND wait_event_type = 'Lock' AND query ILIKE '%adjudicate_dispute_atomic%';",
+        ))
+        if (waiting >= expectedCount) return
+        await delay(20)
+      }
+      throw new Error(`Timed out waiting for ${expectedCount} adjudicate_dispute_atomic lock waiter(s)`)
+    }
+
     // Step 2: Concurrent opposing adjudications on Case 0 (BUYER_FAVORED wins) and Case 1 (SELLER_FAVORED wins).
     const holdOrder0 = await stack.spawnHeldPsql(`SELECT id FROM public.orders WHERE id = ${quote(cases[0]!.orderId)} FOR UPDATE;`)
     const req0Winner = stack.request('POST', `/api/admin/disputes/${cases[0]!.disputeId}/adjudicate`, {
       actor: admin1,
       body: { ruling: 'BUYER_FAVORED' },
     })
+    await waitForAdjudicateLockWaiters(1)
+    const req0Loser = stack.request<{ error?: { code: string } }>('POST', `/api/admin/disputes/${cases[0]!.disputeId}/adjudicate`, {
+      actor: admin2,
+      body: { ruling: 'SELLER_FAVORED' },
+    })
+    await waitForAdjudicateLockWaiters(2)
     await holdOrder0.release('COMMIT')
-    const [res0a, res0b] = await Promise.all([
-      req0Winner,
-      stack.request<{ error?: { code: string } }>('POST', `/api/admin/disputes/${cases[0]!.disputeId}/adjudicate`, {
-        actor: admin2,
-        body: { ruling: 'SELLER_FAVORED' },
-      }),
-    ])
-    expect([res0a.status, res0b.status].sort((a, b) => a - b)).toEqual([204, 409])
+    const [res0a, res0b] = await Promise.all([req0Winner, req0Loser])
+    expect(res0a.status).toBe(204)
+    expect(res0b.status).toBe(409)
     expect(stack.sql(`SELECT o.status || '|' || l.status || '|' || d.ruling
       FROM public.orders o
       JOIN public.listings l ON l.id = o.listing_id
@@ -93,15 +106,16 @@ describe('[FR-018][FR-023][BR-007][BR-008][BR-012][NFR-002][NFR-005][NFR-006][IN
       actor: admin2,
       body: { ruling: 'SELLER_FAVORED' },
     })
+    await waitForAdjudicateLockWaiters(1)
+    const req1Loser = stack.request<{ error?: { code: string } }>('POST', `/api/admin/disputes/${cases[1]!.disputeId}/adjudicate`, {
+      actor: admin1,
+      body: { ruling: 'BUYER_FAVORED' },
+    })
+    await waitForAdjudicateLockWaiters(2)
     await holdOrder1.release('COMMIT')
-    const [res1a, res1b] = await Promise.all([
-      req1Winner,
-      stack.request<{ error?: { code: string } }>('POST', `/api/admin/disputes/${cases[1]!.disputeId}/adjudicate`, {
-        actor: admin1,
-        body: { ruling: 'BUYER_FAVORED' },
-      }),
-    ])
-    expect([res1a.status, res1b.status].sort((a, b) => a - b)).toEqual([204, 409])
+    const [res1a, res1b] = await Promise.all([req1Winner, req1Loser])
+    expect(res1a.status).toBe(204)
+    expect(res1b.status).toBe(409)
     expect(stack.sql(`SELECT o.status || '|' || l.status || '|' || d.ruling || '|' || round(extract(epoch FROM o.review_deadline - d.ruled_at) / 3600)::integer
       FROM public.orders o
       JOIN public.listings l ON l.id = o.listing_id
