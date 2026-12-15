@@ -5,7 +5,7 @@ import { BOOK_CATEGORY_LABELS } from '#shared/constants/listing'
 
 const route = useRoute()
 const bookId = computed(() => String(route.params.id ?? ''))
-const [{ data, status, error, refresh }, { data: viewer, error: viewerError }] = await Promise.all([
+const [{ data, status, error, refresh }, { data: viewer, error: viewerError, refresh: refreshViewer }] = await Promise.all([
   useFetch<BookDetailDto>(() => `/api/books/${encodeURIComponent(bookId.value)}`),
   useFetch<UserProfileDto>('/api/auth/me', {
     key: 'browse-viewer',
@@ -13,6 +13,11 @@ const [{ data, status, error, refresh }, { data: viewer, error: viewerError }] =
     retry: 0,
   }),
 ])
+
+function retryDetail() {
+  const viewerRequest = viewerError.value?.statusCode === 500 ? refreshViewer() : undefined
+  return Promise.all([refresh(), viewerRequest])
+}
 </script>
 
 <template>
@@ -28,7 +33,7 @@ const [{ data, status, error, refresh }, { data: viewer, error: viewerError }] =
       <h1 class="text-xl font-semibold">
         {{ error.statusCode === 404 ? '找不到可瀏覽的書籍' : '無法載入書籍' }}
       </h1>
-      <UButton v-if="error.statusCode === 500" type="button" color="neutral" variant="outline" @click="refresh()">
+      <UButton v-if="error.statusCode === 500" type="button" color="neutral" variant="outline" @click="retryDetail()">
         重新載入
       </UButton>
     </div>
