@@ -209,6 +209,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       packages: write
+    outputs:
+      image-ref: ${{ env.IMAGE_REF }}
     env:
       IMAGE_REF: ghcr.io/hsiang051/ntust-se-project:${{ github.sha }}
 
@@ -257,3 +259,26 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
           docker image push "$IMAGE_REF"
+
+  portainer:
+    name: Publish Portainer Deployment Manifest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'hsiang051/NTUST-SE-Project'
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: portainer-production
+      queue: max
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Update deploy/production
+        env:
+          IMAGE_REF: ${{ needs.publish.outputs.image-ref }}
+        run: bash .github/scripts/update-production-branch.sh
