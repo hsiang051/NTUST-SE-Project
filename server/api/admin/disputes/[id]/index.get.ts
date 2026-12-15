@@ -1,3 +1,3 @@
-import { afterSalesAdminHandlers } from '../../../../modules/after-sales/after-sales.runtime'
+import { adminRouteHandlers } from '../../../../modules/admin/admin.runtime'
 
-export default defineEventHandler(afterSalesAdminHandlers.detail)
+export default defineEventHandler(adminRouteHandlers.getDispute)

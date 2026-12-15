@@ -18,7 +18,7 @@ function close() {
   failed.value = false
 }
 
-watch(() => [props.disputeId, ...props.paths], close, { flush: 'sync' })
+watch(() => JSON.stringify([props.disputeId, props.paths]), close, { flush: 'sync' })
 onBeforeUnmount(close)
 onDeactivated(close)
 

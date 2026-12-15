@@ -1,8 +1,10 @@
 import type { H3Event } from 'h3'
 import type { AuthContext } from '#shared/types/auth'
 import type { PublicUserProfileDto, UserProfileDto } from '#shared/types/account'
+import type { AdminUserDetail, AdminUserSummary, Page, PageQuery } from '#shared/types/admin'
 import type { z } from 'zod'
-import type { AccountRepository, AccountRow, VerificationMailTarget } from './account.repository'
+import type { AdminDependencies } from '../admin/admin.contracts'
+import type { AccountAdminRepository, AccountRepository, AccountRow, VerificationMailTarget } from './account.repository'
 import type { ListingService } from '../listing/listing.service'
 import type { DeadlineClock } from '../shared-infra/deadline-clock'
 import type { EmailGateway } from '../shared-infra/email.gateway'
@@ -13,6 +15,14 @@ import { AppError, ERROR_CODES } from '#shared/constants/error-codes'
 import { ChangePasswordSchema, DeleteAccountSchema, LoginSchema, RegisterSchema, UpdateProfileSchema, VerifyEmailSchema } from '#shared/schemas/account.schema'
 import { retryDeletedAccountAuth } from './account-auth-cleanup'
 import { AccountPolicy } from './account.policy'
+import { SupabaseAccountRepository } from './account.repository'
+import { createListingCountService } from '../listing/listing.repository'
+import { getInfra } from '../shared-infra/container'
+
+function assertActiveAdmin(actor: AuthContext) {
+  if (!actor.isActive) throw new AppError('ACCOUNT_SUSPENDED')
+  if (actor.role !== 'ADMIN') throw new AppError('FORBIDDEN')
+}
 
 type LoginInput = z.input<typeof LoginSchema>
 type RegistrationAuth = Pick<AuthAdminAdapter, 'createAuthUser' | 'deleteAuthUser'>
@@ -70,9 +80,10 @@ function registrationError(error?: unknown) {
 }
 
 type AccountDependencies = {
-  repo?: Partial<AccountRepository>
+  repo?: Partial<AccountRepository & AccountAdminRepository>
   auth?: Partial<AuthAdminAdapter>
   listingService?: Pick<ListingService, 'countListingsBySeller'>
+  event?: H3Event
   appBaseUrl?: string
   clock?: RegistrationDependencies['clock']
   emailGateway?: EmailGateway
@@ -222,6 +233,64 @@ export class AccountService<Deps extends AccountDependencies> {
     await retryDeletedAccountAuth(userId, repo, auth)
   }
 
+  async listUsersForAdmin(
+    this: AccountService<{ repo: Pick<AccountAdminRepository, 'listUsersForAdmin'>, event: H3Event }>,
+    actor: AuthContext,
+    page: PageQuery,
+  ): Promise<Page<AdminUserSummary>> {
+    assertActiveAdmin(actor)
+    return this.deps.repo.listUsersForAdmin(this.deps.event, page)
+  }
+
+  async getUserForAdmin(
+    this: AccountService<{ repo: Pick<AccountAdminRepository, 'findUserForAdmin'>, listingService: Pick<ListingService, 'countListingsBySeller'>, event: H3Event }>,
+    actor: AuthContext,
+    userId: string,
+  ): Promise<AdminUserDetail> {
+    assertActiveAdmin(actor)
+    const row = await this.deps.repo.findUserForAdmin(this.deps.event, userId)
+    if (!row) throw new AppError('NOT_FOUND', '查無此使用者')
+    const listingCount = await this.deps.listingService.countListingsBySeller(actor, userId)
+    return {
+      id: row.id,
+      nickname: row.nickname,
+      role: row.role,
+      isActive: row.isActive,
+      registeredAt: row.registeredAt,
+      deletedAt: row.deletedAt,
+      email: row.deletedAt === null ? row.email : null,
+      isEmailVerified: row.isEmailVerified,
+      averageRating: row.averageRating,
+      listingCount,
+    }
+  }
+
+  async setUserActiveStatus(
+    this: AccountService<{ repo: Pick<AccountAdminRepository, 'setUserActiveStatusRpc'>, listingService?: Pick<ListingService, 'countListingsBySeller'> }>,
+    operatorId: string,
+    targetUserId: string,
+    isActive: boolean,
+  ): Promise<UserProfileDto> {
+    const row = await this.deps.repo.setUserActiveStatusRpc(operatorId, targetUserId, isActive)
+    if (!row.email) throw new AppError('INTERNAL_ERROR')
+    const listingCount = this.deps.listingService
+      ? await this.deps.listingService.countListingsBySeller(
+          { userId: operatorId, email: '', role: 'ADMIN', isEmailVerified: true, isActive: true },
+          targetUserId,
+        )
+      : 0
+    return AccountPolicy.toPrivateProfileDto({ ...row, email: row.email }, listingCount)
+  }
+
+  async grantAdmin(
+    this: AccountService<{ repo: Pick<AccountAdminRepository, 'grantAdminRpc'> }>,
+    actor: AuthContext,
+    userId: string,
+  ): Promise<void> {
+    assertActiveAdmin(actor)
+    await this.deps.repo.grantAdminRpc(actor.userId, userId)
+  }
+
   private async privateProfile(account: AccountRow, actor: AuthContext): Promise<UserProfileDto> {
     return AccountPolicy.toPrivateProfileDto(account, await this.listingCount(actor))
   }
@@ -329,5 +398,18 @@ export class AccountService<Deps extends AccountDependencies> {
       }
       throw registrationError(error)
     }
+  }
+}
+
+export async function createAccountAdminServiceForEvent(event: H3Event): Promise<AdminDependencies['account']> {
+  const { clients } = await getInfra(event)
+  const repo = new SupabaseAccountRepository(clients)
+  const listingService = createListingCountService(event, clients)
+  const service = new AccountService({ repo, listingService, event })
+  return {
+    listUsersForAdmin: (actor, page) => service.listUsersForAdmin(actor, page),
+    getUserForAdmin: (actor, id) => service.getUserForAdmin(actor, id),
+    setUserActiveStatus: (operatorId, targetUserId, isActive) => service.setUserActiveStatus(operatorId, targetUserId, isActive),
+    grantAdmin: (actor, id) => service.grantAdmin(actor, id),
   }
 }
