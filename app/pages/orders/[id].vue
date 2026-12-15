@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { OrderIdParamSchema } from '#shared/schemas/order.schema'
 import type { UserProfileDto } from '#shared/types/account'
+import type { DisputeDetailDto, ReviewDto } from '#shared/types/after-sales'
 import type { CancelOrderInput, OrderDetailDto, OrderViewerRole, ShipOrderInput } from '#shared/types/order'
+import DisputeForm from '~/components/after-sales/DisputeForm.vue'
+import EvidenceViewer from '~/components/after-sales/EvidenceViewer.vue'
+import ReviewForm from '~/components/after-sales/ReviewForm.vue'
 import CancelOrderForm from '~/components/order/CancelOrderForm.vue'
 import OrderStatusBadge from '~/components/order/OrderStatusBadge.vue'
 import RecipientInfoCard from '~/components/order/RecipientInfoCard.vue'
 import ShipOrderForm from '~/components/order/ShipOrderForm.vue'
+import { afterSalesError } from '~/utils/after-sales-error'
+import { disputeRulingLabel, extractHttpStatus, isBeforeDeadline } from '~/utils/after-sales-order'
 import {
   extractOrderApiError,
   orderCategoryLabel,
@@ -32,6 +38,12 @@ const loadError = ref<string | null>(validOrderId ? null : '訂單編號格式�
 const actionError = ref<string | null>(null)
 const pendingAction = ref<'SHIP' | 'PICKUP' | 'CONFIRM' | 'CANCEL' | null>(null)
 const confirmingAction = ref<'PICKUP' | 'CONFIRM' | null>(null)
+const dispute = ref<DisputeDetailDto | null>(null)
+const disputeError = ref<string | null>(null)
+const orderReviews = ref<ReviewDto[]>([])
+const reviewsLoaded = ref(false)
+const reviewsError = ref<string | null>(null)
+let afterSalesGeneration = 0
 
 const viewerRole = computed<OrderViewerRole>(() => {
   if (!order.value || !viewerId.value) {
@@ -45,6 +57,104 @@ const viewerRole = computed<OrderViewerRole>(() => {
   }
   return 'OTHER'
 })
+
+const isParticipant = computed(() => viewerRole.value === 'BUYER' || viewerRole.value === 'SELLER')
+const isConfirmWindowOpen = computed(() =>
+  order.value?.status === 'PENDING_CONFIRMATION' && isBeforeDeadline(order.value.confirmDeadline),
+)
+const isConfirmExpired = computed(() =>
+  order.value?.status === 'PENDING_CONFIRMATION'
+  && order.value.confirmDeadline !== null
+  && !isBeforeDeadline(order.value.confirmDeadline),
+)
+const canBuyerRaiseDispute = computed(() =>
+  viewerRole.value === 'BUYER' && isConfirmWindowOpen.value && dispute.value === null,
+)
+const canSellerRespondDispute = computed(() =>
+  viewerRole.value === 'SELLER'
+  && order.value?.status === 'DISPUTED'
+  && dispute.value !== null
+  && dispute.value.ruling === 'PENDING',
+)
+const isReviewWindowOpen = computed(() =>
+  order.value?.status === 'COMPLETED' && isBeforeDeadline(order.value.reviewDeadline),
+)
+const isReviewExpired = computed(() =>
+  order.value?.status === 'COMPLETED'
+  && order.value.reviewDeadline !== null
+  && !isBeforeDeadline(order.value.reviewDeadline),
+)
+const myReview = computed(() =>
+  viewerId.value ? orderReviews.value.find(item => item.reviewerId === viewerId.value) ?? null : null,
+)
+const canSubmitReview = computed(() =>
+  order.value?.status === 'COMPLETED'
+  && isParticipant.value
+  && reviewsLoaded.value
+  && !reviewsError.value
+  && myReview.value === null
+  && isReviewWindowOpen.value,
+)
+
+async function loadAfterSales() {
+  const generation = ++afterSalesGeneration
+  dispute.value = null
+  disputeError.value = null
+  orderReviews.value = []
+  reviewsLoaded.value = false
+  reviewsError.value = null
+
+  if (!validOrderId || !order.value || !isParticipant.value) {
+    return
+  }
+
+  const shouldLoadDispute = ['DISPUTED', 'COMPLETED', 'CANCELLED'].includes(order.value.status)
+  const shouldLoadReviews = order.value.status === 'COMPLETED'
+  if (!shouldLoadDispute && !shouldLoadReviews) {
+    return
+  }
+
+  const [disputeResult, reviewsResult] = await Promise.all([
+    shouldLoadDispute
+      ? requestFetch<DisputeDetailDto>(`/api/disputes/by-order/${validOrderId}`).then(
+          value => ({ ok: true as const, value }),
+          reason => ({ ok: false as const, reason }),
+        )
+      : Promise.resolve(null),
+    shouldLoadReviews
+      ? requestFetch<{ items: ReviewDto[] }>(`/api/reviews?orderId=${validOrderId}`).then(
+          value => ({ ok: true as const, value }),
+          reason => ({ ok: false as const, reason }),
+        )
+      : Promise.resolve(null),
+  ])
+
+  if (generation !== afterSalesGeneration) {
+    return
+  }
+
+  if (disputeResult) {
+    if (disputeResult.ok) {
+      dispute.value = disputeResult.value
+    }
+    else if (extractHttpStatus(disputeResult.reason) === 404) {
+      dispute.value = null
+    }
+    else {
+      disputeError.value = afterSalesError(disputeResult.reason, '無法載入爭議紀錄')
+    }
+  }
+
+  if (reviewsResult) {
+    if (reviewsResult.ok) {
+      orderReviews.value = reviewsResult.value.items
+      reviewsLoaded.value = true
+    }
+    else {
+      reviewsError.value = afterSalesError(reviewsResult.reason, '無法載入評價紀錄')
+    }
+  }
+}
 
 async function loadDetail() {
   if (!validOrderId) {
@@ -68,6 +178,8 @@ async function loadDetail() {
     order.value = null
     loadError.value = extractOrderApiError(orderResult.reason, '無法載入訂單詳情')
   }
+
+  await loadAfterSales()
 }
 
 async function handleShip(payload: ShipOrderInput) {
@@ -103,6 +215,7 @@ async function handleCancel(payload: CancelOrderInput) {
       method: 'POST',
       body: payload,
     })
+    await loadAfterSales()
   }
   catch (err) {
     actionError.value = extractOrderApiError(err, '取消訂單失敗，請稍後再試')
@@ -145,6 +258,7 @@ async function handleConfirm() {
       method: 'POST',
     })
     confirmingAction.value = null
+    await loadAfterSales()
   }
   catch (err) {
     actionError.value = extractOrderApiError(err, '確認收貨失敗，請稍後再試')
@@ -152,6 +266,42 @@ async function handleConfirm() {
   finally {
     pendingAction.value = null
   }
+}
+
+async function handleDisputeRaised(created: DisputeDetailDto) {
+  const generation = ++afterSalesGeneration
+  dispute.value = created
+  disputeError.value = null
+  confirmingAction.value = null
+
+  if (!validOrderId) {
+    return
+  }
+
+  try {
+    const refreshed = await $fetch<OrderDetailDto>(`/api/orders/${validOrderId}`)
+    if (generation === afterSalesGeneration) {
+      order.value = refreshed
+    }
+  }
+  catch {
+    if (generation === afterSalesGeneration && order.value) {
+      order.value = { ...order.value, status: 'DISPUTED' }
+    }
+  }
+}
+
+function handleDisputeResponded(updated: DisputeDetailDto) {
+  dispute.value = updated
+  disputeError.value = null
+}
+
+function handleReviewSubmitted(created: ReviewDto) {
+  if (!orderReviews.value.some(item => item.id === created.id)) {
+    orderReviews.value = [created, ...orderReviews.value]
+  }
+  reviewsLoaded.value = true
+  reviewsError.value = null
 }
 
 await loadDetail()
@@ -364,7 +514,103 @@ await loadDetail()
             取消
           </UButton>
         </div>
+
+        <section v-if="canBuyerRaiseDispute" class="border-t border-default pt-4 space-y-3" aria-label="提出書況不符爭議">
+          <h2 class="text-base font-semibold text-highlighted">
+            提出書況不符爭議
+          </h2>
+          <DisputeForm mode="raise" :order-id="order.id" @submitted="handleDisputeRaised" />
+        </section>
+        <p v-else-if="isConfirmExpired" class="border-t border-default pt-3 text-sm text-muted">
+          已超過確認收貨期限，無法提出爭議。
+        </p>
       </div>
+
+      <section v-if="dispute || disputeError" class="rounded-lg border border-default p-4 space-y-4" aria-label="售後爭議紀錄">
+        <header class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-base font-semibold text-highlighted">
+            售後爭議紀錄
+          </h2>
+          <span v-if="dispute" class="text-xs font-medium text-muted">{{ disputeRulingLabel(dispute.ruling) }}</span>
+        </header>
+
+        <p v-if="disputeError && !dispute" role="alert" class="text-sm text-error">
+          {{ disputeError }}
+        </p>
+
+        <template v-else-if="dispute">
+          <div class="space-y-2 text-sm">
+            <p class="font-medium text-highlighted">
+              買家爭議說明
+            </p>
+            <p class="whitespace-pre-wrap wrap-anywhere">
+              {{ dispute.buyerDescription }}
+            </p>
+            <EvidenceViewer
+              v-if="dispute.buyerEvidence.length"
+              :dispute-id="dispute.id"
+              :paths="dispute.buyerEvidence.map(item => item.path)"
+            />
+          </div>
+
+          <div class="space-y-2 border-t border-default pt-3 text-sm">
+            <p class="font-medium text-highlighted">
+              賣家回應
+            </p>
+            <p v-if="dispute.sellerResponse" class="whitespace-pre-wrap wrap-anywhere">
+              {{ dispute.sellerResponse }}
+            </p>
+            <p v-else class="text-muted">
+              賣家尚未提出回應。
+            </p>
+            <EvidenceViewer
+              v-if="dispute.sellerEvidence.length"
+              :dispute-id="dispute.id"
+              :paths="dispute.sellerEvidence.map(item => item.path)"
+            />
+          </div>
+
+          <p v-if="dispute.ruledAt" class="border-t border-default pt-3 text-xs text-muted tabular-nums">
+            裁決時間：{{ orderTimestamp(dispute.ruledAt) }}
+          </p>
+
+          <div v-if="canSellerRespondDispute" class="border-t border-default pt-4">
+            <DisputeForm mode="respond" :dispute-id="dispute.id" @submitted="handleDisputeResponded" />
+          </div>
+        </template>
+      </section>
+
+      <section v-if="order.status === 'COMPLETED' && isParticipant" class="rounded-lg border border-default p-4 space-y-4" aria-label="交易評價">
+        <h2 class="text-base font-semibold text-highlighted">
+          交易評價
+        </h2>
+
+        <p v-if="reviewsError" role="alert" class="text-sm text-error">
+          {{ reviewsError }}
+        </p>
+
+        <template v-else-if="reviewsLoaded">
+          <ReviewForm v-if="canSubmitReview" :order-id="order.id" @submitted="handleReviewSubmitted" />
+          <p v-else-if="myReview" role="status" class="text-sm text-muted">
+            您已完成此筆訂單評價（評價送出後即公開，無法修改或刪除）。
+          </p>
+          <p v-else-if="isReviewExpired" class="text-sm text-muted">
+            已超過評價期限，無法提交評價。
+          </p>
+
+          <ul v-if="orderReviews.length" class="divide-y divide-default border-t border-default pt-2">
+            <li v-for="review in orderReviews" :key="review.id" class="space-y-1.5 py-3 text-sm">
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <span class="font-medium text-highlighted">{{ review.reviewerNickname }} · {{ review.rating }} 星</span>
+                <time :datetime="review.createdAt" class="text-xs text-muted tabular-nums">{{ orderTimestamp(review.createdAt) }}</time>
+              </div>
+              <p v-if="review.comment" class="whitespace-pre-wrap wrap-anywhere">
+                {{ review.comment }}
+              </p>
+            </li>
+          </ul>
+        </template>
+      </section>
     </template>
   </div>
 </template>

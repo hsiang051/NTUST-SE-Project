@@ -61,6 +61,26 @@ describe('[NFR-002][UT-ORD-02] OrderStateMachine', () => {
 
 可用 `pnpm test --maxWorkers=3` 執行專案測試。After-Sales 沿用原有 Migration 前置檢查。完成全序遷移後，確認 `INT-AFS-02` 的評價及 `INT-AFS-04` 的競爭組合都有實際執行。API、UI、郵件與私有 Storage 的步驟由各模組在接上正式資料庫後驗收。
 
+## After-sales 真實整合測試
+
+`review-immutable.ai.spec.ts` 與 `dispute-race.ai.spec.ts` 各自啟動獨立的 PostgreSQL 容器，按編號套用版本控制中的正式 migration。前者需要 `0000`～`0009`，後者需要 `0000`～`0011` 才能呼叫正式逾期函式。缺少任一檔案時，對應案例會標示為 skipped。
+
+`review-average.ai.spec.ts` 與 `dispute-evidence.ai.spec.ts` 需要可重設的本機 Supabase 與使用同一資料庫的 Nuxt 伺服器，以及正式的 Account、Browse、Order 與 After-sales API。透過本機測試環境提供以下設定。
+
+| 環境變數 | 用途 |
+| --- | --- |
+| `NTUST_AFS_APP_URL` | 隔離 Nuxt 伺服器的 loopback HTTP URL |
+| `NTUST_AFS_SUPABASE_URL` | 隔離 Supabase 的 loopback HTTP URL |
+| `NTUST_AFS_SUPABASE_KEY` | 該隔離環境的公開 Supabase 金鑰 |
+| `NTUST_AFS_SUPABASE_SECRET_KEY` | 該隔離環境的伺服器 Supabase 金鑰 |
+| `NTUST_AFS_SUPABASE_DB_CONTAINER` | 同一隔離環境的 PostgreSQL 容器名稱，例如 `supabase_db_<project_id>` |
+
+```bash
+NTUST_AFS_LIVE=1 pnpm test:integration tests/integration/after-sales
+```
+
+測試會建立合成帳號、書目、訂單、評價與私有圖片。書目與刊登透過 `docker exec` 在指定的 PostgreSQL 容器預置，讓正式 API 沿用 migration 的資料表權限。請在一輪測試後重建隔離環境，以清除含有不可刪除評價的測資。
+
 ## 常用測試指令
 
 ```bash
