@@ -142,19 +142,25 @@ describe('[FR-004][FR-011][NFR-005][INT-BRW-02] 真實資料庫與 PostgREST 公
     expect(byNickname.get('賣家一號')).toStrictEqual({ nickname: '賣家一號', averageRating: 4.8 })
     expect(byNickname.get('無評價賣家')).toStrictEqual({ nickname: '無評價賣家', averageRating: null })
 
+    const expectedSellers = new Map([
+      [activeListingOneId, sellerId],
+      [activeListingTwoId, sellerTwoId],
+    ])
+    expect(detailRes.body.listings).toHaveLength(expectedSellers.size)
     for (const listing of detailRes.body.listings) {
-      expect(Object.keys(listing).sort()).toStrictEqual(['conditionDescription', 'id', 'photoUrls', 'price', 'seller'])
+      expect(Object.keys(listing).sort()).toStrictEqual(['conditionDescription', 'id', 'photoUrls', 'price', 'seller', 'sellerId'])
+      expect(listing).toHaveProperty('sellerId', expectedSellers.get(listing.id))
       expect(Object.keys(listing.seller).sort()).toStrictEqual(['averageRating', 'nickname'])
     }
     const serialized = JSON.stringify(detailRes.body)
     expect(serialized).not.toContain('@example.invalid')
-    // Per SDS §5, photoUrls may carry sellerId as the storage path prefix; seller object & metadata must not.
-    const withoutPhotoUrls = JSON.stringify({
+    // The public profile link and storage path are the only permitted uses of the seller UUID.
+    const withoutPublicIdentifiers = JSON.stringify({
       book: detailRes.body.book,
-      listings: detailRes.body.listings.map(({ photoUrls: _ignored, ...rest }) => rest),
+      listings: detailRes.body.listings.map(({ photoUrls: _photos, sellerId: _profileId, ...rest }) => rest),
     })
-    expect(withoutPhotoUrls).not.toContain(sellerId)
-    expect(withoutPhotoUrls).not.toContain(sellerTwoId)
+    expect(withoutPublicIdentifiers).not.toContain(sellerId)
+    expect(withoutPublicIdentifiers).not.toContain(sellerTwoId)
 
     for (const actor of [undefined, unverifiedId, sellerId, otherMemberId, adminId]) {
       const publicProfiles = await db.restRequest(`/public_user_profiles?id=in.(${sellerId},${sellerTwoId})`, actor)

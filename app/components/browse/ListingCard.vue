@@ -1,7 +1,13 @@
 <script setup lang="ts">
+import type { UserProfileDto } from '#shared/types/account'
 import type { ActiveListingDto } from '#shared/types/browse'
 
-defineProps<{ listing: ActiveListingDto, bookTitle: string }>()
+defineProps<{
+  listing: ActiveListingDto
+  bookTitle: string
+  viewer: Pick<UserProfileDto, 'id' | 'isEmailVerified'> | null
+  isGuest: boolean
+}>()
 const priceFormat = new Intl.NumberFormat('zh-TW')
 const failedPhotos = ref(new Set<string>())
 </script>
@@ -11,7 +17,12 @@ const failedPhotos = ref(new Set<string>())
     <header class="flex flex-wrap items-start justify-between gap-2">
       <div class="min-w-0">
         <h3 class="font-semibold wrap-anywhere">
-          {{ listing.seller.nickname }}
+          <NuxtLink
+            :to="`/users/${listing.sellerId}`"
+            class="text-primary underline decoration-transparent underline-offset-4 hover:decoration-current focus-visible:decoration-current"
+          >
+            {{ listing.seller.nickname }}
+          </NuxtLink>
         </h3>
         <p class="text-sm text-muted">
           {{ listing.seller.averageRating === null ? '尚無評價' : `平均評價 ${listing.seller.averageRating.toFixed(1)}／5` }}
@@ -43,5 +54,15 @@ const failedPhotos = ref(new Set<string>())
     <p v-else class="text-sm text-muted">
       無實拍照片
     </p>
+
+    <UButton
+      v-if="viewer?.isEmailVerified && viewer.id !== listing.sellerId"
+      :to="{ path: '/orders/new', query: { listingId: listing.id } }"
+    >
+      購買
+    </UButton>
+    <UButton v-else-if="isGuest" to="/auth/login" variant="outline">
+      登入後購買
+    </UButton>
   </article>
 </template>

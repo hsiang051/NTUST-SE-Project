@@ -1,12 +1,18 @@
 <script setup lang="ts">
+import type { UserProfileDto } from '#shared/types/account'
 import type { BookDetailDto } from '#shared/types/browse'
 import { BOOK_CATEGORY_LABELS } from '#shared/constants/listing'
 
 const route = useRoute()
 const bookId = computed(() => String(route.params.id ?? ''))
-const { data, status, error, refresh } = await useFetch<BookDetailDto>(
-  () => `/api/books/${encodeURIComponent(bookId.value)}`,
-)
+const [{ data, status, error, refresh }, { data: viewer, error: viewerError }] = await Promise.all([
+  useFetch<BookDetailDto>(() => `/api/books/${encodeURIComponent(bookId.value)}`),
+  useFetch<UserProfileDto>('/api/auth/me', {
+    key: 'browse-viewer',
+    pick: ['id', 'isEmailVerified'],
+    retry: 0,
+  }),
+])
 </script>
 
 <template>
@@ -79,7 +85,12 @@ const { data, status, error, refresh } = await useFetch<BookDetailDto>(
         </h2>
         <ul class="grid items-start gap-4 lg:grid-cols-2">
           <li v-for="listing in data.listings" :key="listing.id" class="min-w-0">
-            <BrowseListingCard :listing="listing" :book-title="data.book.title" />
+            <BrowseListingCard
+              :listing="listing"
+              :book-title="data.book.title"
+              :viewer="viewer ?? null"
+              :is-guest="viewerError?.statusCode === 401"
+            />
           </li>
         </ul>
       </section>

@@ -57,6 +57,7 @@ describe('[FR-011][UT-BRW-10] 書籍頁保留選填空值與全部在售刊登',
       listings: [
         {
           id: '20000000-0000-4000-8000-000000000001',
+          sellerId: '30000000-0000-4000-8000-000000000001',
           price: 175,
           conditionDescription: '封面稍有折痕',
           photoUrls: ['https://browse.example.test/photos/front.jpg', 'https://browse.example.test/photos/back.jpg'],
@@ -64,6 +65,7 @@ describe('[FR-011][UT-BRW-10] 書籍頁保留選填空值與全部在售刊登',
         },
         {
           id: '20000000-0000-4000-8000-000000000002',
+          sellerId: '30000000-0000-4000-8000-000000000002',
           price: 230,
           conditionDescription: '內頁無筆記',
           photoUrls: ['https://browse.example.test/photos/inside.jpg'],

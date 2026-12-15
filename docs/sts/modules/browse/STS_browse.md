@@ -34,7 +34,7 @@
 | [INT-BRW-02](#int-brw-02) | 所有訪客只見公開在售資料 | P0 | `browse-public.{human,ai}.spec.ts` |
 | [INT-BRW-03](#int-brw-03) | 多批詳情與最後一筆下架 | P1 | `browse-detail.{human,ai}.spec.ts` |
 | [INT-BRW-04](#int-brw-04) | 停用與恢復對搜尋的影響 | P1 | `seller-visibility.{human,ai}.spec.ts` |
-| [UI-BRW-01](#ui-brw-01) | 手機與電腦瀏覽操作 | P1 | `browse-ui.{human,ai}.spec.ts` |
+| [UI-BRW-01](#ui-brw-01) | 手機與電腦瀏覽操作 | P1 | `browse-ui.{human,ai}.spec.ts`、`browse-navigation.ai.spec.ts` |
 
 單元測試放在 `tests/unit/browse/`，其餘放在 `tests/integration/browse/`。檔頭註解與 `describe`、`it` 標題均須標註 `[SRS-ID][Case-ID]`，同檔有多案時逐案列明。
 
@@ -44,12 +44,14 @@
 
 | SRS ID | 需求摘要 | 對應案例 |
 | --- | --- | --- |
-| FR-004 | 檔案與信箱唯讀 | [UT-BRW-07](#ut-brw-07)、[UT-BRW-08](#ut-brw-08)、[INT-BRW-02](#int-brw-02) |
+| FR-003 | Email 驗證與下單限制 | [UI-BRW-01](#ui-brw-01) |
+| FR-004 | 公開檔案與欄位最小化 | [UT-BRW-07](#ut-brw-07)、[UT-BRW-08](#ut-brw-08)、[INT-BRW-02](#int-brw-02)、[UI-BRW-01](#ui-brw-01) |
 | FR-005 | 刊登生命週期 | [INT-BRW-04](#int-brw-04) |
 | FR-006 | ISBN 帶入書目 | [INT-BRW-01](#int-brw-01) |
 | FR-009 | 包含搜尋 | [UT-BRW-01](#ut-brw-01)、[UT-BRW-03](#ut-brw-03)、[UT-BRW-05](#ut-brw-05)、[UT-BRW-06](#ut-brw-06)、[INT-BRW-01](#int-brw-01)、[INT-BRW-03](#int-brw-03)、[UI-BRW-01](#ui-brw-01) |
 | FR-010 | 分類與價格交集 | [UT-BRW-01](#ut-brw-01)、[UT-BRW-02](#ut-brw-02)、[UT-BRW-04](#ut-brw-04)、[INT-BRW-01](#int-brw-01)、[UI-BRW-01](#ui-brw-01) |
 | FR-011 | 書籍頁及在售刊登 | [UT-BRW-05](#ut-brw-05)、[UT-BRW-06](#ut-brw-06)、[UT-BRW-07](#ut-brw-07)、[UT-BRW-08](#ut-brw-08)、[UT-BRW-09](#ut-brw-09)、[UT-BRW-10](#ut-brw-10)、[INT-BRW-01](#int-brw-01)、[INT-BRW-02](#int-brw-02)、[INT-BRW-03](#int-brw-03)、[INT-BRW-04](#int-brw-04)、[UI-BRW-01](#ui-brw-01) |
+| FR-012 | 購買入口與下單條件 | [UI-BRW-01](#ui-brw-01) |
 | FR-020 | 使用者管理 | [INT-BRW-04](#int-brw-04) |
 | NFR-001 | 響應式介面 | [UI-BRW-01](#ui-brw-01) |
 | NFR-005 | 身分與角色授權 | [INT-BRW-02](#int-brw-02) |
@@ -214,7 +216,7 @@
 | 步驟 | 操作 | 預期結果與通過條件 | SRS ID |
 | --- | --- | --- | --- |
 | 1 | 分角色比對搜尋與詳情 | 結果一致，僅 ACTIVE，回應 no-store | FR-011、NFR-005 |
-| 2 | 比對 seller 與公開使用者檢視 | 無信箱、角色、註冊時間或收件資訊，seller 僅暱稱、平均評價 | FR-004、FR-011 |
+| 2 | 比對刊登、`seller` 與公開使用者檢視 | 刊登頂層的 `sellerId` 對應賣家公開檔案，`seller` 僅暱稱與平均評價，公開資料無信箱、角色、註冊時間或收件資訊 | FR-004、FR-011 |
 
 <a id="int-brw-03"></a>
 
@@ -246,7 +248,7 @@
 
 ### 4.15 UI-BRW-01　手機與電腦瀏覽操作
 
-- **測試項目**　`browse-ui` · Nuxt 元件互動及實機檢查 · P1
+- **測試項目**　`browse-ui`、`browse-navigation` · Nuxt 元件互動及實機檢查 · P1
 - **前置條件**　掛載首頁與書籍頁，另備展示裝置
 - **測試輸入**　跨頁結果、無結果、缺封面及無評價書目
 
@@ -254,3 +256,5 @@
 | --- | --- | --- | --- |
 | 1 | 操作關鍵字、分類、單側及雙側價格、翻頁、空結果 | 條件與結果同步，空結果可清除條件，欄位和按鈕可操作 | FR-009、FR-010、NFR-001 |
 | 2 | 開啟缺封面及無評價的詳情並逐一檢視刊登 | 不誤顯零分，文字及照片可讀，兩種裝置無阻擋操作的錯位或遮擋 | FR-011、NFR-001 |
+| 3 | 檢查公開檔案連結，切換訪客、已驗證買家、未驗證會員、刊登本人與停用帳號 | 暱稱連至正確的賣家檔案；訪客前往登入，已驗證買家對他人刊登可前往帶有正確刊登 ID 的結帳頁，其他情境呈現公開詳情 | FR-003、FR-004、FR-011、FR-012 |
+| 4 | 開啟已無在售刊登的書籍，模擬讀取失敗後重試 | 404 可返回搜尋；500 可重試，恢復後顯示書籍詳情 | FR-011 |
