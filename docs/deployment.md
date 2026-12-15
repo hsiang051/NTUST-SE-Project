@@ -16,7 +16,7 @@ docker image inspect ntust-se-project:prod \
 
 ## 查詢 GHCR 發布版本
 
-推送至 `main` 後，`CI` 會執行 lint、型別檢查、測試、Production Build 與 Docker Smoke Test。兩個驗證 Job 都成功後，發布 Job 會從同一個 Actions Run 載入通過 Smoke Test 的 `linux/amd64` 映像並推送至 GHCR。以 `main` 為目標的 PR 與手動執行的 CI 只做驗證。
+推送至 `main` 後，`CI` 會平行執行程式碼檢查與 Production Build、單元測試、整合測試、真實 pg_cron 測試及 Docker Smoke Test。`Lint, Typecheck, Test & Build` 統整各 Job 狀態，並將 Vitest 結果合併成一份 Coverage 與 JUnit Artifact。驗證成功後，發布 Job 會從同一個 Actions Run 載入通過 Smoke Test 的 `linux/amd64` 映像並推送至 GHCR。以 `main` 為目標的 PR 與手動執行的 CI 只做驗證。
 
 - 版本標籤使用完整的 40 字元 Git Commit SHA，格式為 `ghcr.io/hsiang051/ntust-se-project:<完整CommitSHA>`。也可指定 `ghcr.io/hsiang051/ntust-se-project@sha256:<映像Digest>`。CI 保留既有版本，正式部署請使用上述其中一種格式。
 - 從 GitHub Repository 側欄 **Packages** 開啟 `ntust-se-project`，在版本列表找到 SHA Tag 並查看對應的 Digest。若從 Repository 側欄找不到套件，可從有權限的帳號開啟 `hsiang051` 個人頁的 **Packages**。[GitHub Packages 查詢說明](https://docs.github.com/en/packages/learn-github-packages/viewing-packages)
