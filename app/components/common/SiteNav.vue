@@ -1,23 +1,27 @@
 <script setup lang="ts">
+type NavSessionState = 'ADMIN' | 'MEMBER' | false
+
 const { readSession = true } = defineProps<{ readSession?: boolean }>()
 const emit = defineEmits<{ select: [] }>()
 const sessionKey = 'site-nav-session'
-const { data: signedIn } = useNuxtData<boolean>(sessionKey)
+const { data: sessionState } = useNuxtData<NavSessionState>(sessionKey)
 
 if (readSession) {
   const nuxtApp = useNuxtApp()
   const requestFetch = useRequestFetch()
-  const session = useAsyncData(sessionKey, async (_, { signal }) => {
-    const response = await requestFetch.raw('/api/auth/me', {
+  const session = useAsyncData<NavSessionState>(sessionKey, async (_, { signal }) => {
+    const response = await requestFetch.raw<{ role?: string }>('/api/auth/me', {
       ignoreResponseError: true,
       retry: 0,
       signal,
     }).catch(() => null)
 
-    if (response?.status === 200) return true
+    if (response?.status === 200) {
+      return response._data?.role === 'ADMIN' ? 'ADMIN' : 'MEMBER'
+    }
     if (response?.status === 401 || response?.status === 403) return false
     // A failed request did not determine the account's session status.
-    return signedIn.value ?? false
+    return sessionState.value ?? false
   })
 
   if (import.meta.client) {
@@ -26,7 +30,7 @@ if (readSession) {
     })
     const { data: { subscription } } = useSupabaseClient().auth.onAuthStateChange((event, currentSession) => {
       if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'TOKEN_REFRESHED'
-        || (event === 'INITIAL_SESSION' && Boolean(currentSession) !== Boolean(signedIn.value))) {
+        || (event === 'INITIAL_SESSION' && Boolean(currentSession) !== Boolean(sessionState.value))) {
         void nuxtApp.runWithContext(() => refreshNuxtData(sessionKey))
       }
     })
@@ -42,11 +46,12 @@ const routes = new Set(useRouter().getRoutes().map(route => route.path))
 // Only link to pages provided by the modules installed in this build.
 const links = computed(() => [
   { to: '/', label: '首頁' },
-  ...signedIn.value
+  ...sessionState.value
     ? [
         { to: '/listings', label: '我的刊登' },
         { to: '/orders', label: '我的訂單' },
         { to: '/profile', label: '個人檔案' },
+        ...(sessionState.value === 'ADMIN' ? [{ to: '/admin', label: '管理後台' }] : []),
       ]
     : [
         { to: '/auth/login', label: '登入' },
