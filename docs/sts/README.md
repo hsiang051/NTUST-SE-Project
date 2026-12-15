@@ -168,11 +168,11 @@
 
 ### 附錄 A.1　#53 的 Account、Browse、After-Sales 驗收證據
 
-2026-12-15 以 `origin/main` 的 `12df0c9` 建立獨立 worktree。依鎖檔安裝，從空白本機 Supabase 套用並查驗 `0000`～`0012`，執行 `seed.sql`，建立公開照片桶與私有證據桶。正式 Nitro 由 `pnpm build` 的產物啟動，使用本機 GoTrue、PostgREST、Storage 與 Mailpit。真實服務測資均為合成資料，託管驗收待執行。
+2026-12-15 以 `origin/main` 的 `12df0c9` 建立獨立 worktree。依鎖檔安裝，從空白本機 Supabase 套用並查驗 `0000`～`0012`，執行 `seed.sql`，建立公開照片桶與私有證據桶。正式 Nitro 由 `pnpm build` 的產物啟動，使用本機 GoTrue、PostgREST、Storage 與 Mailpit。本機真實服務測資均為合成資料。託管 Auth 的人工核對另見下節。
 
 原始 `main` 的 lint、typecheck、build 及 `pnpm test --maxWorkers=3` 通過。預設測試共 117 檔、1,343 項通過，2 項 Live 跳過後另行實跑通過。兩個既有 Live 案例與三個新增跨模組案例同跑時為 5/5。新測試只補正式 HTTP、Cookie、Storage 與跨模組接線，併發、RLS、稽核回滾與期限組合沿用已核准的資料庫整合測試。
 
-本輪驗收分支的 lint、typecheck、build 及全套 Vitest 通過。由乾淨 Supabase 啟動正式 Nitro，啟用 5 項 Live 後共 121 檔、1,349 項通過，失敗及跳過皆為 0。依 JUnit 核對有通過證據的正式案例，Account 21/21、Browse 15/15、After-Sales 20/20。另見下表的託管與實機待驗收狀態。
+本輪驗收分支的 lint、typecheck、build 及全套 Vitest 通過。由乾淨 Supabase 啟動正式 Nitro，啟用 5 項 Live 後共 121 檔、1,349 項通過，失敗及跳過皆為 0。依 JUnit 核對有通過證據的正式案例，Account 21/21、Browse 15/15、After-Sales 20/20。託管與實機結果另列於具名人工驗收。
 
 | STS 案例 | 實際自動化證據與狀態 |
 | --- | --- |
@@ -181,14 +181,14 @@
 | Account UT-ACC-07～08、09～11、12～15 | 通過，`account.service-session.ai.spec.ts`、`account.policy.ai.spec.ts`、`account.schema.ai.spec.ts`、`account.service-profile.ai.spec.ts`、`account.service-deletion.ai.spec.ts`。 |
 | [INT-ACC-01](./modules/account/STS_account.md#int-acc-01) | 通過。`account-lifecycle.ai.spec.ts` 核對 60 秒冷卻、等鎖跨界、新 Token 24 小時與換發／消費雙鎖序。`verification-flow.ai.spec.ts` 以 Mailpit 核對並行只寄一封。 |
 | [INT-ACC-02](./modules/account/STS_account.md#int-acc-02) | 通過。`account-lifecycle.ai.spec.ts` 以兩條連線交換刪帳與停用順序，`admin-membership.ai.spec.ts` 核對互停與指定管理員競爭。另在隔離資料庫的回滾交易實測僅留一位有效管理員且放入停用／已刪除對照，RPC 回 `LAST_ACTIVE_ADMIN`，帳號、刊登、Token 與 Auth 列均保留。 |
-| [INT-ACC-03](./modules/account/STS_account.md#int-acc-03) | 本地 GoTrue 通過。`auth-contract.ai.spec.ts` 驗證直接修改 Auth 信箱被拒、Auth 與平台使用者列的信箱維持原值、註冊與改密碼的 bcrypt cost ≥ 10。`account-supabase-integration.ai.spec.ts` 驗證舊密碼失效、新密碼可登入及登出後 HTTP 401。隔離的託管 Supabase 待部署核對。 |
+| [INT-ACC-03](./modules/account/STS_account.md#int-acc-03) | 本地 GoTrue 通過。`auth-contract.ai.spec.ts` 驗證直接修改 Auth 信箱被拒、Auth 與平台使用者列的信箱維持原值、註冊與改密碼的 bcrypt cost ≥ 10。`account-supabase-integration.ai.spec.ts` 驗證舊密碼失效、新密碼可登入及登出後 HTTP 401。正式東京託管的人工核對見下節，STS 原訂的隔離託管測試專案尚未獨立驗證。 |
 | [INT-ACC-04](./modules/account/STS_account.md#int-acc-04) | 通過。`verification-flow.ai.spec.ts` 實跑註冊、郵件、驗證前後 Listing RPC／Order HTTP 與重用拒絕。沿用同一 Session 對正式 Listing 及 Order HTTP 由 403 轉 201 的合併前證據。[PR #73 驗收與 Review](https://github.com/hsiang051/NTUST-SE-Project/pull/73) |
 | [INT-ACC-05](./modules/account/STS_account.md#int-acc-05)、[INT-ACC-06](./modules/account/STS_account.md#int-acc-06) | 通過。`account-lifecycle.ai.spec.ts`、`account-supabase-integration.ai.spec.ts`、`profile-deletion.ai.spec.ts` 驗證 API/RLS 投影、未結訂單 409、結清後去識別化與歷史保留，以及 Auth 故障 500 後同 UUID 可重試。新增 Live 案確認真實提案後刪帳 409 且原 Session 可用，裁決後刪帳 200、Auth 憑證移除、交易及原評語保留且更新署名。 |
 | Browse UT-BRW-01～10 | 通過，`tests/unit/browse/browse.schema.ai.spec.ts`、`browse.repository.ai.spec.ts`、`browse.repository.detail.ai.spec.ts`、`browse.repository.sellers.ai.spec.ts`、`browse.service.ai.spec.ts`。 |
 | [INT-BRW-01](./modules/browse/STS_browse.md#int-brw-01) | 通過。`book-search.ai.spec.ts` 重驗搜尋、分頁、ISBN 路由、PostgREST 關聯與 `EXPLAIN`。沿用 PR #80 對 120 本合成書的暫時 `pg_trgm` 評估與既有 Listing／Order 刊登、下架、鎖定及售出聯調證據。[PR #80 的查詢計畫及整合驗收](https://github.com/hsiang051/NTUST-SE-Project/pull/80) |
 | [INT-BRW-02](./modules/browse/STS_browse.md#int-brw-02)、[INT-BRW-03](./modules/browse/STS_browse.md#int-brw-03) | 通過。`browse-public.ai.spec.ts`、`browse-public-database.ai.spec.ts`、`browse-detail.ai.spec.ts` 與 `listing-database.ai.spec.ts` 驗證各角色相同公開投影、`no-store`、多批詳情及最後一筆下架。 |
 | [INT-BRW-04](./modules/browse/STS_browse.md#int-brw-04) | 通過。`seller-visibility.ai.spec.ts` 保留 RPC 及 PostgREST 證據。新增 Live 案用正常登入 Cookie 呼叫正式 `grant-admin`、`suspend`、`restore`。停用時舊 Cookie 在 `auth/me` 與 Listing 寫入回 403，其他賣家仍可見，獨賣書由搜尋消失且詳情 404。恢復後需正式 Listing API 重上架才再次可見。 |
-| [UI-BRW-01](./modules/browse/STS_browse.md#ui-brw-01) | `browse-ui.ai.spec.ts`、`browse-navigation.ai.spec.ts` 與已核准的 `browse-retry-authorization.ai.spec.ts` 驗證篩選、空結果、404、賣家連結、買家結帳與身分限制、500 恢復。書籍與身分同時回 500 的案例在獨立 RED 提交 `11df868` 重現，`6b05620` 修正後同一測試通過，Browse 合計 108 項通過。#80 已有兩種 Chrome 視窗的操作證據，展示用實體電腦及手機待驗收。 |
+| [UI-BRW-01](./modules/browse/STS_browse.md#ui-brw-01) | `browse-ui.ai.spec.ts`、`browse-navigation.ai.spec.ts` 與已核准的 `browse-retry-authorization.ai.spec.ts` 驗證篩選、空結果、404、賣家連結、買家結帳與身分限制、500 恢復。書籍與身分同時回 500 的案例在獨立 RED 提交 `11df868` 重現，`6b05620` 修正後同一測試通過，Browse 合計 108 項通過。#80 的兩種 Chrome 視窗操作證據已沿用，展示用電腦及手機的人工結果見下節。 |
 | After-Sales UT-AFS-01～16 | 通過，`tests/unit/after-sales/dispute.service.ai.spec.ts`、`after-sales.schema.ai.spec.ts`、`review.service.ai.spec.ts`，含截止邊界、證據精確授權、裁決映射、評價限制及刪帳署名。 |
 | [INT-AFS-01](./modules/after-sales/STS_after_sales.md#int-afs-01) | 通過。`review-average.ai.spec.ts` 由真實 RPC 寫入 4／5／5／5 星，確認資料庫與三個公開 API 為 4.8，無評價為 null。新增 Live 案另以正式 Listing、Order 與 `POST /api/reviews` 從上架履約至買賣互評，確認儲存的 4 星同步出現在公開評價、Account 及 Browse。 |
 | [INT-AFS-02](./modules/after-sales/STS_after_sales.md#int-afs-02)、[INT-AFS-04](./modules/after-sales/STS_after_sales.md#int-afs-04) | 通過。`review-immutable.ai.spec.ts` 實跑雙向互評、並行限評與不可變性，`dispute-race.ai.spec.ts` 重驗確認／提案兩種鎖序及排程不自動完成爭議訂單。 |
@@ -217,12 +217,37 @@ NTUST_AFS_LIVE=1 pnpm test:integration \
   tests/integration/shared-infra/module-acceptance-live.ai.spec.ts
 ```
 
-[新增 Live 案例](../../tests/integration/shared-infra/module-acceptance-live.ai.spec.ts) 可重用為 #53 的 [E2E-INF-01](./modules/shared-infra/STS_shared_infra.md#e2e-inf-01) 與 [E2E-INF-02](./modules/shared-infra/STS_shared_infra.md#e2e-inf-02) HTTP／資料終態證據。兩案的完整跨頁自動化與實體裝置驗收仍待 #53 補齊。部署核對與實機操作可沿用具名組員的既有實測。記錄案例與結果，實機另記是否有遮擋或妨礙操作。本輪 hsiang051 回報已有自行試測，對應案例與結果待確認。
+[新增 Live 案例](../../tests/integration/shared-infra/module-acceptance-live.ai.spec.ts) 可重用為 #53 的 [E2E-INF-01](./modules/shared-infra/STS_shared_infra.md#e2e-inf-01) 與 [E2E-INF-02](./modules/shared-infra/STS_shared_infra.md#e2e-inf-02) HTTP／資料終態證據。#53 可引用下節的爭議實機結果，完整跨頁 E2E、其餘模組追溯及展示驗收繼續由 #53 追蹤。
 
-1. **#47 Account 的部署核對**　[INT-ACC-03 §4.18](./modules/account/STS_account.md#int-acc-03) 要求在隔離的託管測試 Supabase 另驗 Auth 契約。註冊合成帳號後，以有效 Session 透過 `PUT /auth/v1/user` 嘗試改用另一個合成信箱。確認請求被拒，並透過 `GET /auth/v1/user` 及平台本人檔案核對信箱原值。註冊後及經平台改密碼後，在資料庫只記錄 bcrypt 與 cost ≥ 10 的布林判定。核對舊密碼失敗、新密碼成功、登出 204、同一用戶端 `GET /api/auth/me` 401。Account 的註冊、驗證／重寄、改密碼及刪帳頁面可一併在展示裝置確認。
-2. **#50 Browse 的實機驗收**　[UI-BRW-01 §4.15](./modules/browse/STS_browse.md#ui-brw-01) 要求使用展示用手機與電腦。操作關鍵字、分類、單側／雙側價格、翻頁及空結果清除，檢查缺封面、無評價、404 返回與 500 重試。依身分核對賣家連結與購買入口，確認版面無操作遮擋。
-3. **#52 After-Sales 的實機交接**　依 [PR #63 的交接](https://github.com/hsiang051/NTUST-SE-Project/pull/63) 與 [#53 的 E2E-INF-02](./modules/shared-infra/STS_shared_infra.md#e2e-inf-02)，爭議實機可在 #53 的同一場展示完成並回填一次。手機及電腦各用買家、賣家與 Admin Session 走提案、回應、雙方附件、後台顯式查閱與裁決，重讀核對結果與遮擋。上架至互評的實機步驟由 [E2E-INF-01](./modules/shared-infra/STS_shared_infra.md#e2e-inf-01) 追蹤。
-4. **關閉判定**　#47 待確認託管 `INT-ACC-03`。#50 待確認 `UI-BRW-01` 手機與電腦結果及本輪修正人工審查。#52 的自動化整合已通過，待確認可沿用的爭議實機紀錄。本輪交付由具名組員審查及合併。
+#### 具名人工驗收（2026-12-15，hsiang051）
+
+以下為 hsiang051 實際操作與回報的結果，和本機 1,349 項自動化測試分開記錄。[PR #84 人工驗收與已知限制](https://github.com/hsiang051/NTUST-SE-Project/pull/84)
+
+**#47 Account｜INT-ACC-03 託管 Auth 核對**
+
+- 正式東京 Supabase 使用專用測試帳號。STS §4.18 原訂以隔離的託管測試專案另驗，該環境尚未獨立執行。
+- 以有效 Session 直接呼叫 `PUT /auth/v1/user` 修改 Email，回 HTTP 500（`P0001`），由 Q-010 trigger 拒絕。透過 `GET /auth/v1/user` 及平台本人檔案確認信箱原值。SQL 核對未留下待變更的信箱及新舊信箱的變更 Token。
+- 改密碼前及經平台 API 改密碼後的 bcrypt 格式與 cost ≥ 10 均通過。舊密碼登入回 401，新密碼登入回 200，登出回 204，同一用戶端再查 `/api/auth/me` 回 401。
+- 資料庫拒絕更新且未留下變更 Token，測試帳號仍收到 Email 變更確認信。人工未測試信件連結，有效性待驗。Email 不可變更的資料庫要求通過，寄信副作用列為已知限制。
+
+**#50 Browse｜UI-BRW-01**
+
+- 人工 **22/22 通過**。電腦 9/9、手機 7/7、身分及購買入口 6/6。
+- 搜尋、分類、單側及雙側價格、分頁、空結果清除、書籍詳情、實拍照片、無評價顯示及賣家公開檔案均正常。兩種裝置未見妨礙操作的錯位或遮擋，手機無異常水平溢位。
+- 訪客登入、已驗證買家結帳、未驗證會員與刊登本人限制、停用帳號無法購買，以及無在售刊登時的 404 和返回搜尋均通過。
+- 正式環境未刻意觸發 500。重試及購買入口恢復沿用本 PR 的自動化回歸證據。
+
+**#52 After-Sales｜爭議實機交接**
+
+- 人工 **8/9 通過、1 項未測、零失敗**。買家提案與上傳照片、賣家回應與上傳證據、Admin 查看雙方證據與顯式查閱收件資訊、買家有理後取消訂單及下架刊登、雙方查看裁決結果，以及電腦與手機版面均通過。
+- 賣家有理後的訂單完成、刊登售出及可評價尚未人工操作。自動化證據沿用 PR #81 的 `INT-ADM-05`，人工結果維持未測。已完成的爭議實機可供 [E2E-INF-02](./modules/shared-infra/STS_shared_infra.md#e2e-inf-02) 共用。
+
+#### 剩餘驗收與合併條件
+
+- **#47**　本地與正式東京託管 Auth 的核對通過。隔離託管環境差異由團隊確認接受，或在 STS 原訂環境補驗。
+- **#50**　人工驗收已回報通過。#84 經具名組員審查及合併後，可核對關閉條件。
+- **#52**　自動化整合與主要實機流程通過。賣家有理尚未人工驗收，由團隊確認是否採用 #81 自動化證據。
+- **#84**　由具名組員審查實際 diff、確認最新 CI，再由人類合併。
 
 <a id="changes"></a>
 
