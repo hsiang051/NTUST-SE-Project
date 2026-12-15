@@ -22,6 +22,7 @@ async function loadSettings() {
 }
 
 async function saveDeadline(kind: DeadlineKind, hours: number) {
+  if (pending.value) return
   pending.value = true
   feedback.value = null
   errorMessage.value = null

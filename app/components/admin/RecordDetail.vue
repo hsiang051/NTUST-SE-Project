@@ -82,6 +82,14 @@ const actions = computed<Action[]>(() => {
 const selected = ref<Action>()
 watch(actions, () => { selected.value = undefined }, { flush: 'sync' })
 
+function chooseAction(action: Action) {
+  if (!props.pending) selected.value = action
+}
+
+function cancelAction() {
+  if (!props.pending) selected.value = undefined
+}
+
 function confirmAction() {
   if (props.pending || !selected.value) return
   selected.value.run()
@@ -114,17 +122,17 @@ function confirmAction() {
     <slot v-if="'ruling' in item" name="evidence" :dispute="item" />
     <slot v-if="'ruling' in item || 'bookSnapshot' in item" name="recipient" :item="item" />
 
-    <div v-if="selected" class="space-y-3 border-t border-default pt-4" @keydown.esc="selected = undefined">
+    <div v-if="selected" class="space-y-3 border-t border-default pt-4" @keydown.esc="cancelAction">
       <p role="alert">{{ selected.effect }}此操作將留下稽核紀錄。</p>
       <div class="flex flex-wrap gap-3">
-        <UButton color="neutral" variant="outline" @click="selected = undefined">取消</UButton>
+        <UButton color="neutral" variant="outline" :disabled="pending" @click="cancelAction">取消</UButton>
         <UButton color="error" :disabled="pending" @click="confirmAction">確認{{ selected.label }}</UButton>
       </div>
     </div>
     <div v-else-if="actions.length" class="flex flex-wrap gap-3 border-t border-default pt-4">
       <UButton
         v-for="action in actions" :key="action.label" :disabled="pending" color="neutral"
-        variant="outline" @click="selected = action"
+        variant="outline" @click="chooseAction(action)"
       >{{ action.label }}</UButton>
     </div>
   </article>

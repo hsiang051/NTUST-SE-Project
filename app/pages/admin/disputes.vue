@@ -10,12 +10,15 @@ import RecordTable from '~/components/admin/RecordTable.vue'
 definePageMeta({ layout: 'admin', middleware: 'admin' })
 
 const PAGE_SIZE = 20
+const RELOAD_ERROR_MESSAGE = '爭議裁決已完成，但重新載入最新資料失敗，請重新整理頁面確認，請勿重複提交。'
 const requestFetch = useRequestFetch()
 
 const items = ref<AdminDisputeSummary[]>([])
 const total = ref(0)
 const page = ref(1)
 const loading = ref(false)
+const detailLoading = ref(false)
+const activeTargetId = ref<string | null>(null)
 const selected = ref<AdminDisputeDetail | null>(null)
 const actionPending = ref(false)
 const feedback = ref<string | null>(null)
@@ -24,10 +27,10 @@ const errorMessage = ref<string | null>(null)
 let listRequestSeq = 0
 let detailRequestSeq = 0
 
-async function loadDisputes() {
+async function loadDisputes(options?: { preserveFeedback?: boolean }) {
   const seq = ++listRequestSeq
   loading.value = true
-  errorMessage.value = null
+  if (!options?.preserveFeedback) errorMessage.value = null
   try {
     const result = await requestFetch<Page<AdminDisputeSummary>>('/api/admin/disputes', {
       query: { page: page.value, pageSize: PAGE_SIZE },
@@ -38,18 +41,24 @@ async function loadDisputes() {
   }
   catch {
     if (seq !== listRequestSeq) return
-    errorMessage.value = '無法載入爭議列表，請稍後重試。'
+    errorMessage.value = options?.preserveFeedback
+      ? RELOAD_ERROR_MESSAGE
+      : '無法載入爭議列表，請稍後重試。'
   }
   finally {
     if (seq === listRequestSeq) loading.value = false
   }
 }
 
-async function openDispute(disputeId: string) {
+async function fetchDisputeDetail(disputeId: string, options?: { preserveFeedback?: boolean }) {
   const seq = ++detailRequestSeq
+  activeTargetId.value = disputeId
   selected.value = null
-  errorMessage.value = null
-  feedback.value = null
+  detailLoading.value = true
+  if (!options?.preserveFeedback) {
+    errorMessage.value = null
+    feedback.value = null
+  }
   try {
     const detail = await requestFetch<AdminDisputeDetail>(`/api/admin/disputes/${disputeId}`)
     if (seq !== detailRequestSeq) return
@@ -57,34 +66,45 @@ async function openDispute(disputeId: string) {
   }
   catch {
     if (seq !== detailRequestSeq) return
-    errorMessage.value = '無法載入爭議詳情，請稍後重試。'
+    errorMessage.value = options?.preserveFeedback
+      ? RELOAD_ERROR_MESSAGE
+      : '無法載入爭議詳情，請稍後重試。'
+  }
+  finally {
+    if (seq === detailRequestSeq) detailLoading.value = false
   }
 }
 
+async function openDispute(disputeId: string) {
+  if (actionPending.value) return
+  await fetchDisputeDetail(disputeId)
+}
+
 async function adjudicate(disputeId: string, ruling: Ruling) {
+  if (actionPending.value || detailLoading.value || selected.value?.id !== disputeId) return
   actionPending.value = true
   errorMessage.value = null
   feedback.value = null
   try {
-    await $fetch(`/api/admin/disputes/${disputeId}/adjudicate`, {
+    await requestFetch(`/api/admin/disputes/${disputeId}/adjudicate`, {
       method: 'POST',
       body: { ruling },
     })
-    const [listResult, detailResult] = await Promise.all([
-      $fetch<Page<AdminDisputeSummary>>('/api/admin/disputes', { query: { page: page.value, pageSize: PAGE_SIZE } }),
-      $fetch<AdminDisputeDetail>(`/api/admin/disputes/${disputeId}`),
-    ])
-    items.value = listResult.items
-    total.value = listResult.total
-    selected.value = detailResult
-    feedback.value = '爭議裁決已提交並留存稽核紀錄。'
   }
   catch {
     errorMessage.value = '裁決提交失敗，此爭議可能已被裁決或狀態已變更。'
-  }
-  finally {
     actionPending.value = false
+    return
   }
+
+  feedback.value = '爭議裁決已提交並留存稽核紀錄。'
+  const shouldReloadDetail = activeTargetId.value === disputeId
+  actionPending.value = false
+
+  await Promise.all([
+    loadDisputes({ preserveFeedback: true }),
+    shouldReloadDetail ? fetchDisputeDetail(disputeId, { preserveFeedback: true }) : Promise.resolve(),
+  ])
 }
 
 function loadEvidence(disputeId: string, path: string) {
@@ -101,6 +121,12 @@ function loadDisputeRecipientPii(orderId: string, context: RecipientPiiContext) 
 }
 
 function changePage(nextPage: number) {
+  if (actionPending.value || loading.value) return
+  detailRequestSeq++
+  activeTargetId.value = null
+  selected.value = null
+  detailLoading.value = false
+  feedback.value = null
   page.value = nextPage
   void loadDisputes()
 }
@@ -130,9 +156,14 @@ await loadDisputes()
       :page-size="PAGE_SIZE"
       :total="total"
       :pending="loading"
+      :disabled="actionPending"
       @select="openDispute"
       @page="changePage"
     />
+
+    <p v-if="detailLoading" class="py-6 text-center text-sm text-muted">
+      詳情載入中…
+    </p>
 
     <div v-if="selected" class="space-y-6">
       <RecordDetail

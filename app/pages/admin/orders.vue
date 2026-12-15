@@ -14,6 +14,7 @@ const items = ref<AdminOrderSummary[]>([])
 const total = ref(0)
 const page = ref(1)
 const loading = ref(false)
+const detailLoading = ref(false)
 const selected = ref<MaskedOrderDetail | null>(null)
 const errorMessage = ref<string | null>(null)
 
@@ -44,6 +45,7 @@ async function loadOrders() {
 async function openOrder(orderId: string) {
   const seq = ++detailRequestSeq
   selected.value = null
+  detailLoading.value = true
   errorMessage.value = null
   try {
     const detail = await requestFetch<MaskedOrderDetail>(`/api/admin/orders/${orderId}`)
@@ -53,6 +55,9 @@ async function openOrder(orderId: string) {
   catch {
     if (seq !== detailRequestSeq) return
     errorMessage.value = '無法載入訂單詳情，請稍後重試。'
+  }
+  finally {
+    if (seq === detailRequestSeq) detailLoading.value = false
   }
 }
 
@@ -64,6 +69,10 @@ function loadOrderRecipientPii(orderId: string, context: RecipientPiiContext) {
 }
 
 function changePage(nextPage: number) {
+  if (loading.value) return
+  detailRequestSeq++
+  selected.value = null
+  detailLoading.value = false
   page.value = nextPage
   void loadOrders()
 }
@@ -93,6 +102,10 @@ await loadOrders()
       @select="openOrder"
       @page="changePage"
     />
+
+    <p v-if="detailLoading" class="py-6 text-center text-sm text-muted">
+      詳情載入中…
+    </p>
 
     <div v-if="selected" class="space-y-4">
       <RecordDetail :item="selected" current-admin-id="" />

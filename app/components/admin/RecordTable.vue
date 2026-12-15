@@ -8,14 +8,25 @@ const props = defineProps<{
   pageSize: number
   total: number
   pending?: boolean
+  disabled?: boolean
 }>()
 const emit = defineEmits<{ select: [id: string], page: [page: number] }>()
 const pages = computed(() => Math.max(1, Math.ceil(props.total / props.pageSize)))
 const isAudit = computed(() => props.items[0] && 'actionType' in props.items[0])
+
+function selectRow(id: string) {
+  if (!props.pending && !props.disabled) emit('select', id)
+}
+
+function selectPage(nextPage: number) {
+  if (!props.pending && !props.disabled && nextPage >= 1 && nextPage <= pages.value) {
+    emit('page', nextPage)
+  }
+}
 </script>
 
 <template>
-  <section class="space-y-4" :aria-busy="pending">
+  <section class="space-y-4" :aria-busy="pending || disabled">
     <p v-if="pending" class="py-8 text-center text-muted" role="status">資料載入中…</p>
     <p v-else-if="!items.length" class="py-8 text-center text-muted" role="status">目前沒有資料</p>
     <div v-else class="overflow-x-auto rounded-lg border border-default" tabindex="0" role="region" aria-label="管理資料">
@@ -60,7 +71,7 @@ const isAudit = computed(() => props.items[0] && 'actionType' in props.items[0])
               </td>
               <td class="whitespace-nowrap"><UBadge color="neutral" variant="subtle">{{ adminStatus(row) }}</UBadge></td>
               <td class="whitespace-nowrap tabular-nums max-sm:text-xs max-sm:text-muted">{{ adminTimestamp('registeredAt' in row ? row.registeredAt : row.createdAt) }}</td>
-              <td class="max-sm:text-right"><UButton variant="outline" class="whitespace-nowrap" @click="emit('select', row.id)">查看詳情</UButton></td>
+              <td class="max-sm:text-right"><UButton variant="outline" class="whitespace-nowrap" :disabled="pending || disabled" @click="selectRow(row.id)">查看詳情</UButton></td>
             </template>
           </tr>
         </tbody>
@@ -69,8 +80,8 @@ const isAudit = computed(() => props.items[0] && 'actionType' in props.items[0])
     <nav class="flex flex-wrap items-center justify-between gap-3 text-sm" aria-label="分頁">
       <span class="text-muted" aria-live="polite">共 {{ total }} 筆 · 第 {{ page }} 頁</span>
       <div class="flex gap-2">
-        <UButton color="neutral" variant="outline" :disabled="pending || page <= 1" @click="emit('page', page - 1)">上一頁</UButton>
-        <UButton color="neutral" variant="outline" :disabled="pending || page >= pages" @click="emit('page', page + 1)">下一頁</UButton>
+        <UButton color="neutral" variant="outline" :disabled="pending || disabled || page <= 1" @click="selectPage(page - 1)">上一頁</UButton>
+        <UButton color="neutral" variant="outline" :disabled="pending || disabled || page >= pages" @click="selectPage(page + 1)">下一頁</UButton>
       </div>
     </nav>
   </section>

@@ -38,6 +38,7 @@ async function loadAuditLogs() {
 }
 
 function changePage(nextPage: number) {
+  if (loading.value) return
   page.value = nextPage
   void loadAuditLogs()
 }
