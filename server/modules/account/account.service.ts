@@ -15,6 +15,14 @@ import { AppError, ERROR_CODES } from '#shared/constants/error-codes'
 import { ChangePasswordSchema, DeleteAccountSchema, LoginSchema, RegisterSchema, UpdateProfileSchema, VerifyEmailSchema } from '#shared/schemas/account.schema'
 import { retryDeletedAccountAuth } from './account-auth-cleanup'
 import { AccountPolicy } from './account.policy'
+import { SupabaseAccountRepository } from './account.repository'
+import { createListingCountService } from '../listing/listing.repository'
+import { getInfra } from '../shared-infra/container'
+
+function assertActiveAdmin(actor: AuthContext) {
+  if (!actor.isActive) throw new AppError('ACCOUNT_SUSPENDED')
+  if (actor.role !== 'ADMIN') throw new AppError('FORBIDDEN')
+}
 
 type LoginInput = z.input<typeof LoginSchema>
 type RegistrationAuth = Pick<AuthAdminAdapter, 'createAuthUser' | 'deleteAuthUser'>
@@ -227,35 +235,60 @@ export class AccountService<Deps extends AccountDependencies> {
 
   async listUsersForAdmin(
     this: AccountService<{ repo: Pick<AccountAdminRepository, 'listUsersForAdmin'>, event: H3Event }>,
-    _actor: AuthContext,
-    _page: PageQuery,
+    actor: AuthContext,
+    page: PageQuery,
   ): Promise<Page<AdminUserSummary>> {
-    throw new Error('Not implemented: AccountService.listUsersForAdmin')
+    assertActiveAdmin(actor)
+    return this.deps.repo.listUsersForAdmin(this.deps.event, page)
   }
 
   async getUserForAdmin(
     this: AccountService<{ repo: Pick<AccountAdminRepository, 'findUserForAdmin'>, listingService: Pick<ListingService, 'countListingsBySeller'>, event: H3Event }>,
-    _actor: AuthContext,
-    _userId: string,
+    actor: AuthContext,
+    userId: string,
   ): Promise<AdminUserDetail> {
-    throw new Error('Not implemented: AccountService.getUserForAdmin')
+    assertActiveAdmin(actor)
+    const row = await this.deps.repo.findUserForAdmin(this.deps.event, userId)
+    if (!row) throw new AppError('NOT_FOUND', '查無此使用者')
+    const listingCount = await this.deps.listingService.countListingsBySeller(actor, userId)
+    return {
+      id: row.id,
+      nickname: row.nickname,
+      role: row.role,
+      isActive: row.isActive,
+      registeredAt: row.registeredAt,
+      deletedAt: row.deletedAt,
+      email: row.deletedAt === null ? row.email : null,
+      isEmailVerified: row.isEmailVerified,
+      averageRating: row.averageRating,
+      listingCount,
+    }
   }
 
   async setUserActiveStatus(
     this: AccountService<{ repo: Pick<AccountAdminRepository, 'setUserActiveStatusRpc'>, listingService?: Pick<ListingService, 'countListingsBySeller'> }>,
-    _operatorId: string,
-    _targetUserId: string,
-    _isActive: boolean,
+    operatorId: string,
+    targetUserId: string,
+    isActive: boolean,
   ): Promise<UserProfileDto> {
-    throw new Error('Not implemented: AccountService.setUserActiveStatus')
+    const row = await this.deps.repo.setUserActiveStatusRpc(operatorId, targetUserId, isActive)
+    if (!row.email) throw new AppError('INTERNAL_ERROR')
+    const listingCount = this.deps.listingService
+      ? await this.deps.listingService.countListingsBySeller(
+          { userId: operatorId, email: '', role: 'ADMIN', isEmailVerified: true, isActive: true },
+          targetUserId,
+        )
+      : 0
+    return AccountPolicy.toPrivateProfileDto({ ...row, email: row.email }, listingCount)
   }
 
   async grantAdmin(
     this: AccountService<{ repo: Pick<AccountAdminRepository, 'grantAdminRpc'> }>,
-    _actor: AuthContext,
-    _userId: string,
+    actor: AuthContext,
+    userId: string,
   ): Promise<void> {
-    throw new Error('Not implemented: AccountService.grantAdmin')
+    assertActiveAdmin(actor)
+    await this.deps.repo.grantAdminRpc(actor.userId, userId)
   }
 
   private async privateProfile(account: AccountRow, actor: AuthContext): Promise<UserProfileDto> {
@@ -368,6 +401,15 @@ export class AccountService<Deps extends AccountDependencies> {
   }
 }
 
-export async function createAccountAdminServiceForEvent(_event: H3Event): Promise<AdminDependencies['account']> {
-  throw new Error('Not implemented: createAccountAdminServiceForEvent')
+export async function createAccountAdminServiceForEvent(event: H3Event): Promise<AdminDependencies['account']> {
+  const { clients } = await getInfra(event)
+  const repo = new SupabaseAccountRepository(clients)
+  const listingService = createListingCountService(event, clients)
+  const service = new AccountService({ repo, listingService, event })
+  return {
+    listUsersForAdmin: (actor, page) => service.listUsersForAdmin(actor, page),
+    getUserForAdmin: (actor, id) => service.getUserForAdmin(actor, id),
+    setUserActiveStatus: (operatorId, targetUserId, isActive) => service.setUserActiveStatus(operatorId, targetUserId, isActive),
+    grantAdmin: (actor, id) => service.grantAdmin(actor, id),
+  }
 }

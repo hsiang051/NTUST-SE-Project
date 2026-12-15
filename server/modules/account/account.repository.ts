@@ -80,6 +80,30 @@ function toAccountRow(row: Omit<Tables<'users'>, 'updated_at'>): AccountRow {
   }
 }
 
+function toAdminAccountRow(row: Omit<Tables<'users'>, 'updated_at'>): AdminAccountRow {
+  if (row.role !== 'MEMBER' && row.role !== 'ADMIN') throw new AppError('INTERNAL_ERROR')
+  return {
+    id: row.id,
+    email: row.deleted_at === null ? row.email : null,
+    role: row.role,
+    nickname: row.nickname,
+    registeredAt: row.registered_at,
+    averageRating: row.average_rating === null ? null : Number(row.average_rating),
+    isEmailVerified: row.is_email_verified,
+    isActive: row.is_active,
+    deletedAt: row.deleted_at,
+  }
+}
+
+function mapAccountAdminRpcError(error: { message?: unknown }): never {
+  const message = typeof error.message === 'string' ? error.message : ''
+  if (message.startsWith('FORBIDDEN:')) throw new AppError('FORBIDDEN')
+  if (message.startsWith('NOT_FOUND:')) throw new AppError('NOT_FOUND', '查無此使用者')
+  if (message.startsWith('CONFLICT:')) throw new AppError('CONFLICT')
+  if (message.startsWith('VALIDATION_ERROR:')) throw new AppError('VALIDATION_ERROR')
+  throw new AppError('INTERNAL_ERROR')
+}
+
 export class SupabaseAccountRepository implements AccountRepository, AccountAdminRepository {
   constructor(private readonly clients: SupabaseClientProvider) {}
 
@@ -181,20 +205,73 @@ export class SupabaseAccountRepository implements AccountRepository, AccountAdmi
     return isAccountDataDeleted(this.serviceClient(), userId)
   }
 
-  async listUsersForAdmin(_event: H3Event, _page: PageQuery): Promise<Page<AdminUserSummary>> {
-    throw new Error('Not implemented: SupabaseAccountRepository.listUsersForAdmin')
+  async listUsersForAdmin(event: H3Event, page: PageQuery): Promise<Page<AdminUserSummary>> {
+    const client = await this.clients.getUserClient(event) as SupabaseClient<Database>
+    const from = (page.page - 1) * page.pageSize
+    const to = from + page.pageSize - 1
+    const { data, count, error } = await client
+      .from('users')
+      .select('id, nickname, role, is_active, registered_at, deleted_at', { count: 'exact' })
+      .order('registered_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(from, to)
+
+    if (error?.code === 'PGRST103') {
+      const fallback = await client.from('users').select('id', { head: true, count: 'exact' })
+      if (fallback.error || fallback.count === null) throw new AppError('INTERNAL_ERROR')
+      return { items: [], total: fallback.count }
+    }
+    if (error || !data || count === null) throw new AppError('INTERNAL_ERROR')
+
+    return {
+      items: data.map((row) => {
+        if (row.role !== 'MEMBER' && row.role !== 'ADMIN') throw new AppError('INTERNAL_ERROR')
+        return {
+          id: row.id,
+          nickname: row.nickname,
+          role: row.role,
+          isActive: row.is_active,
+          registeredAt: row.registered_at,
+          deletedAt: row.deleted_at,
+        }
+      }),
+      total: count,
+    }
   }
 
-  async findUserForAdmin(_event: H3Event, _userId: string): Promise<AdminAccountRow | null> {
-    throw new Error('Not implemented: SupabaseAccountRepository.findUserForAdmin')
+  async findUserForAdmin(event: H3Event, userId: string): Promise<AdminAccountRow | null> {
+    const client = await this.clients.getUserClient(event) as SupabaseClient<Database>
+    const { data, error } = await client
+      .from('users')
+      .select(profileColumns)
+      .eq('id', userId)
+      .maybeSingle()
+
+    if (error) throw new AppError('INTERNAL_ERROR')
+    if (!data) return null
+    return toAdminAccountRow(data)
   }
 
-  async setUserActiveStatusRpc(_operatorId: string, _targetUserId: string, _isActive: boolean): Promise<AdminAccountRow> {
-    throw new Error('Not implemented: SupabaseAccountRepository.setUserActiveStatusRpc')
+  async setUserActiveStatusRpc(operatorId: string, targetUserId: string, isActive: boolean): Promise<AdminAccountRow> {
+    const { data, error } = await this.serviceClient().rpc('set_user_active_status', {
+      p_actor_id: operatorId,
+      p_target_user_id: targetUserId,
+      p_is_active: isActive,
+    })
+
+    if (error) mapAccountAdminRpcError(error)
+    const row = Array.isArray(data) ? data[0] : data
+    if (!row) throw new AppError('INTERNAL_ERROR')
+    return toAdminAccountRow(row)
   }
 
-  async grantAdminRpc(_operatorId: string, _targetUserId: string): Promise<void> {
-    throw new Error('Not implemented: SupabaseAccountRepository.grantAdminRpc')
+  async grantAdminRpc(operatorId: string, targetUserId: string): Promise<void> {
+    const { error } = await this.serviceClient().rpc('grant_user_admin', {
+      p_actor_id: operatorId,
+      p_target_user_id: targetUserId,
+    })
+
+    if (error) mapAccountAdminRpcError(error)
   }
 
   private serviceClient() {
