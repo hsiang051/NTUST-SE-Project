@@ -5,7 +5,7 @@
 | 專案與發布範圍 | NTUST-SE-Project · 二手書交易平台 MVP |
 | 版本與日期 | v0.2 · 2026-12-12 |
 | 依據 | [SRS v1.0](../SRS.md) 與 [SDS v1.1](../sds/README.md)，已同步 `main` 基準 `5d0322e`（含 #36 測試環境與 ADR-0001） |
-| 狀態 | 正式測試基線候選版，待具名組員簽核。尚未執行 STS 案例。追蹤於 [Issue #35](https://github.com/hsiang051/NTUST-SE-Project/issues/35) |
+| 狀態 | 規格審查追蹤於 [Issue #35](https://github.com/hsiang051/NTUST-SE-Project/issues/35)。本輪執行結果見 [#53 驗收證據](#issue-53-module-acceptance)。 |
 
 **目錄**　[簡介](#intro) · [案例摘要](#summary) · [需求追溯](#trace) · [執行與判定](#execution) · [比較方法](#comparison) · [附錄 A 全案矩陣](#matrix) · [修訂](#changes) · [詞彙](#terms) · [參考文件](#references) · [簽核](#approvals)
 
@@ -163,6 +163,66 @@
 | NFR-008 | 最少必要個資 | [UT-ACC-01](./modules/account/STS_account.md#ut-acc-01)、[UT-ACC-14](./modules/account/STS_account.md#ut-acc-14)、[INT-ACC-04](./modules/account/STS_account.md#int-acc-04)、[INT-ACC-05](./modules/account/STS_account.md#int-acc-05)、[UT-ORD-06](./modules/order/STS_order.md#ut-ord-06)、[INT-ORD-03](./modules/order/STS_order.md#int-ord-03) |
 | NFR-009 | 收件資訊存取 | [UT-ORD-04](./modules/order/STS_order.md#ut-ord-04)、[UT-ORD-05](./modules/order/STS_order.md#ut-ord-05)、[UT-ORD-16](./modules/order/STS_order.md#ut-ord-16)、[UT-ORD-17](./modules/order/STS_order.md#ut-ord-17)、[UT-ORD-19](./modules/order/STS_order.md#ut-ord-19)、[UT-ORD-20](./modules/order/STS_order.md#ut-ord-20)、[INT-ORD-04](./modules/order/STS_order.md#int-ord-04)、[UT-ADM-06](./modules/admin/STS_admin.md#ut-adm-06)、[UT-ADM-07](./modules/admin/STS_admin.md#ut-adm-07)、[INT-ADM-04](./modules/admin/STS_admin.md#int-adm-04) |
 | NFR-010 | TypeScript、Nuxt 與 Supabase | [UT-INF-14](./modules/shared-infra/STS_shared_infra.md#ut-inf-14)、[INT-INF-04](./modules/shared-infra/STS_shared_infra.md#int-inf-04) |
+
+<a id="issue-53-module-acceptance"></a>
+
+### 附錄 A.1　#53 的 Account、Browse、After-Sales 驗收證據
+
+2026-12-15 以 `origin/main` 的 `12df0c9` 建立獨立 worktree。依鎖檔安裝，從空白本機 Supabase 套用並查驗 `0000`～`0012`，執行 `seed.sql`，建立公開照片桶與私有證據桶。正式 Nitro 由 `pnpm build` 的產物啟動，使用本機 GoTrue、PostgREST、Storage 與 Mailpit。真實服務測資均為合成資料，託管驗收待執行。
+
+原始 `main` 的 lint、typecheck、build 及 `pnpm test --maxWorkers=3` 通過。預設測試共 117 檔、1,343 項通過，2 項 Live 跳過後另行實跑通過。兩個既有 Live 案例與三個新增跨模組案例同跑時為 5/5。新測試只補正式 HTTP、Cookie、Storage 與跨模組接線，併發、RLS、稽核回滾與期限組合沿用已核准的資料庫整合測試。
+
+本輪驗收分支的 lint、typecheck、build 及全套 Vitest 通過。由乾淨 Supabase 啟動正式 Nitro，啟用 5 項 Live 後共 121 檔、1,349 項通過，失敗及跳過皆為 0。依 JUnit 核對有通過證據的正式案例，Account 21/21、Browse 15/15、After-Sales 20/20。另見下表的託管與實機待驗收狀態。
+
+| STS 案例 | 實際自動化證據與狀態 |
+| --- | --- |
+| Account UT-ACC-01～02 | 通過，`tests/unit/account/account.policy*.ai.spec.ts`、`account.password-bytes.ai.spec.ts`。 |
+| Account UT-ACC-03～04、05～06 | 通過，`account.service.ai.spec.ts`、`account.service-verification.ai.spec.ts`。 |
+| Account UT-ACC-07～08、09～11、12～15 | 通過，`account.service-session.ai.spec.ts`、`account.policy.ai.spec.ts`、`account.schema.ai.spec.ts`、`account.service-profile.ai.spec.ts`、`account.service-deletion.ai.spec.ts`。 |
+| [INT-ACC-01](./modules/account/STS_account.md#int-acc-01) | 通過。`account-lifecycle.ai.spec.ts` 核對 60 秒冷卻、等鎖跨界、新 Token 24 小時與換發／消費雙鎖序。`verification-flow.ai.spec.ts` 以 Mailpit 核對並行只寄一封。 |
+| [INT-ACC-02](./modules/account/STS_account.md#int-acc-02) | 通過。`account-lifecycle.ai.spec.ts` 以兩條連線交換刪帳與停用順序，`admin-membership.ai.spec.ts` 核對互停與指定管理員競爭。另在隔離資料庫的回滾交易實測僅留一位有效管理員且放入停用／已刪除對照，RPC 回 `LAST_ACTIVE_ADMIN`，帳號、刊登、Token 與 Auth 列均保留。 |
+| [INT-ACC-03](./modules/account/STS_account.md#int-acc-03) | 本地 GoTrue 通過。`auth-contract.ai.spec.ts` 驗證直接修改 Auth 信箱被拒、Auth 與平台使用者列的信箱維持原值、註冊與改密碼的 bcrypt cost ≥ 10。`account-supabase-integration.ai.spec.ts` 驗證舊密碼失效、新密碼可登入及登出後 HTTP 401。隔離的託管 Supabase 待部署核對。 |
+| [INT-ACC-04](./modules/account/STS_account.md#int-acc-04) | 通過。`verification-flow.ai.spec.ts` 實跑註冊、郵件、驗證前後 Listing RPC／Order HTTP 與重用拒絕。沿用同一 Session 對正式 Listing 及 Order HTTP 由 403 轉 201 的合併前證據。[PR #73 驗收與 Review](https://github.com/hsiang051/NTUST-SE-Project/pull/73) |
+| [INT-ACC-05](./modules/account/STS_account.md#int-acc-05)、[INT-ACC-06](./modules/account/STS_account.md#int-acc-06) | 通過。`account-lifecycle.ai.spec.ts`、`account-supabase-integration.ai.spec.ts`、`profile-deletion.ai.spec.ts` 驗證 API/RLS 投影、未結訂單 409、結清後去識別化與歷史保留，以及 Auth 故障 500 後同 UUID 可重試。新增 Live 案確認真實提案後刪帳 409 且原 Session 可用，裁決後刪帳 200、Auth 憑證移除、交易及原評語保留且更新署名。 |
+| Browse UT-BRW-01～10 | 通過，`tests/unit/browse/browse.schema.ai.spec.ts`、`browse.repository.ai.spec.ts`、`browse.repository.detail.ai.spec.ts`、`browse.repository.sellers.ai.spec.ts`、`browse.service.ai.spec.ts`。 |
+| [INT-BRW-01](./modules/browse/STS_browse.md#int-brw-01) | 通過。`book-search.ai.spec.ts` 重驗搜尋、分頁、ISBN 路由、PostgREST 關聯與 `EXPLAIN`。沿用 PR #80 對 120 本合成書的暫時 `pg_trgm` 評估與既有 Listing／Order 刊登、下架、鎖定及售出聯調證據。[PR #80 的查詢計畫及整合驗收](https://github.com/hsiang051/NTUST-SE-Project/pull/80) |
+| [INT-BRW-02](./modules/browse/STS_browse.md#int-brw-02)、[INT-BRW-03](./modules/browse/STS_browse.md#int-brw-03) | 通過。`browse-public.ai.spec.ts`、`browse-public-database.ai.spec.ts`、`browse-detail.ai.spec.ts` 與 `listing-database.ai.spec.ts` 驗證各角色相同公開投影、`no-store`、多批詳情及最後一筆下架。 |
+| [INT-BRW-04](./modules/browse/STS_browse.md#int-brw-04) | 通過。`seller-visibility.ai.spec.ts` 保留 RPC 及 PostgREST 證據。新增 Live 案用正常登入 Cookie 呼叫正式 `grant-admin`、`suspend`、`restore`。停用時舊 Cookie 在 `auth/me` 與 Listing 寫入回 403，其他賣家仍可見，獨賣書由搜尋消失且詳情 404。恢復後需正式 Listing API 重上架才再次可見。 |
+| [UI-BRW-01](./modules/browse/STS_browse.md#ui-brw-01) | `browse-ui.ai.spec.ts`、`browse-navigation.ai.spec.ts` 與已核准的 `browse-retry-authorization.ai.spec.ts` 驗證篩選、空結果、404、賣家連結、買家結帳與身分限制、500 恢復。書籍與身分同時回 500 的案例在獨立 RED 提交 `11df868` 重現，`6b05620` 修正後同一測試通過，Browse 合計 108 項通過。#80 已有兩種 Chrome 視窗的操作證據，展示用實體電腦及手機待驗收。 |
+| After-Sales UT-AFS-01～16 | 通過，`tests/unit/after-sales/dispute.service.ai.spec.ts`、`after-sales.schema.ai.spec.ts`、`review.service.ai.spec.ts`，含截止邊界、證據精確授權、裁決映射、評價限制及刪帳署名。 |
+| [INT-AFS-01](./modules/after-sales/STS_after_sales.md#int-afs-01) | 通過。`review-average.ai.spec.ts` 由真實 RPC 寫入 4／5／5／5 星，確認資料庫與三個公開 API 為 4.8，無評價為 null。新增 Live 案另以正式 Listing、Order 與 `POST /api/reviews` 從上架履約至買賣互評，確認儲存的 4 星同步出現在公開評價、Account 及 Browse。 |
+| [INT-AFS-02](./modules/after-sales/STS_after_sales.md#int-afs-02)、[INT-AFS-04](./modules/after-sales/STS_after_sales.md#int-afs-04) | 通過。`review-immutable.ai.spec.ts` 實跑雙向互評、並行限評與不可變性，`dispute-race.ai.spec.ts` 重驗確認／提案兩種鎖序及排程不自動完成爭議訂單。 |
+| [INT-AFS-03](./modules/after-sales/STS_after_sales.md#int-afs-03) | 通過。`dispute-evidence.ai.spec.ts` 實跑提案、回應、角色授權、匿名與第三人拒絕、賣家收件遮罩、300 秒正式簽章與短效測試網址過期／重簽。新增 Live 案以正式 Admin Cookie 讀取雙方私有物件。 |
+
+#### 沿用 #81 的 Admin 證據
+
+| Admin STS | 下游引用與已通過的證據 |
+| --- | --- |
+| [INT-ADM-02](./modules/admin/STS_admin.md#int-adm-02) | #47 的停用、恢復、指定、重送、集合鎖及失敗回滾沿用 `admin-membership.ai.spec.ts`。稽核核對 `USER_SUSPEND`、`USER_RESTORE`、`USER_ADMIN_GRANT`。 |
+| [INT-ADM-03](./modules/admin/STS_admin.md#int-adm-03) | #47／#50 的在售下架、`LOCKED`／`SOLD` 保留、下單競爭、公開可見性、稽核回滾沿用 `admin-listing-race.ai.spec.ts`。 |
+| [INT-ADM-04](./modules/admin/STS_admin.md#int-adm-04) | #52 的 `admin-pii.ai.spec.ts` 驗證正常讀取固定遮罩，`ORDER` 與 `DISPUTE` 顯式查閱各次回 `private, no-store` 且留一筆無個資稽核。錯案 404、稽核失敗 500 均不交付個資。 |
+| [INT-ADM-05](./modules/admin/STS_admin.md#int-adm-05) | #52 的 `admin-adjudication.ai.spec.ts`、`adjudication-database.ai.spec.ts` 驗證本案雙邊證據、別案拒絕、並行 204／409、每案一筆裁決稽核、買家有理取消下架、賣家有理完成售出與評價期限。稽核失敗時案件、訂單、刊登一併回滾。 |
+| [INT-ADM-06](./modules/admin/STS_admin.md#int-adm-06) | #52 的 `admin-deadlines-http.ai.spec.ts`、`admin-deadlines.ai.spec.ts` 驗證期限異動稽核與回滾，以及人工完成、排程自動完成、賣家有理裁決三條路徑的評價期限快照，舊資料維持原期限。 |
+
+本輪引用的合併 PR 都在對應 head 查到 CI 成功，涵蓋 lint、typecheck、測試、build、Docker Build & Smoke Test。#63 為 Achang0611 核准，#80 為 nash-101010 逐檔審查與核准，#81 為 hsiang051 提出兩項問題後複審核准。合併版 `12df0c9` 的 CI 與映像發布亦成功。[#63 Review](https://github.com/hsiang051/NTUST-SE-Project/pull/63#pullrequestreview-6341552479) · [#63 CI](https://github.com/hsiang051/NTUST-SE-Project/actions/runs/49304205091) · [#80 Review](https://github.com/hsiang051/NTUST-SE-Project/pull/80#pullrequestreview-6345528318) · [#80 CI](https://github.com/hsiang051/NTUST-SE-Project/actions/runs/49371980242) · [#81 Review](https://github.com/hsiang051/NTUST-SE-Project/pull/81#pullrequestreview-6346390487) · [#81 CI](https://github.com/hsiang051/NTUST-SE-Project/actions/runs/49486925847) · [main CI](https://github.com/hsiang051/NTUST-SE-Project/actions/runs/49488617969)
+
+#47 另核對 PR #56、#57、#61、#73、#75 的合併內容與綠色 CI。#61 的三項回歸曾在實作後才人工確認與拆出測試提交，PR 已記載此流程差異並有後續複審紀錄。[#56](https://github.com/hsiang051/NTUST-SE-Project/pull/56) · [#57](https://github.com/hsiang051/NTUST-SE-Project/pull/57) · [#61 流程紀錄](https://github.com/hsiang051/NTUST-SE-Project/pull/61#issuecomment-7689500323) · [#73](https://github.com/hsiang051/NTUST-SE-Project/pull/73) · [#75](https://github.com/hsiang051/NTUST-SE-Project/pull/75)
+
+使用 [既有 Live 設定](../../tests/README.md#after-sales-真實整合測試) 將 `NTUST_AFS_*` 指向可重設的本機 Supabase 與同一資料庫的正式 Nitro。Nitro 的 `NUXT_*` runtime 設定只提供給 Nitro 程序。
+
+```sh
+NTUST_AFS_LIVE=1 pnpm test:integration \
+  tests/integration/after-sales/review-average.ai.spec.ts \
+  tests/integration/after-sales/dispute-evidence.ai.spec.ts \
+  tests/integration/shared-infra/module-acceptance-live.ai.spec.ts
+```
+
+[新增 Live 案例](../../tests/integration/shared-infra/module-acceptance-live.ai.spec.ts) 可重用為 #53 的 [E2E-INF-01](./modules/shared-infra/STS_shared_infra.md#e2e-inf-01) 與 [E2E-INF-02](./modules/shared-infra/STS_shared_infra.md#e2e-inf-02) HTTP／資料終態證據。兩案的完整跨頁自動化與實體裝置驗收仍待 #53 補齊。部署核對與實機操作按下列順序記錄。
+
+1. **#47 Account**　用獨立的託管測試 Supabase 依 `INT-ACC-03` 註冊合成帳號，以有效 Session 對 `PUT /auth/v1/user` 傳入另一個合成信箱，確認拒絕後以 `GET /auth/v1/user` 及平台本人檔案核對原值。註冊後及透過平台修改密碼後，在資料庫只記錄 bcrypt 與 cost ≥ 10 的布林判定，接續核對舊密碼失敗、新密碼成功、登出 204、同一用戶端 `GET /api/auth/me` 401。在展示用實體電腦與手機各走註冊收信、驗證／重寄、登入、暱稱／密碼修改及刪帳。用合成帳號保留截圖或錄影，記錄結果與裝置。
+2. **#50 Browse**　在展示用實體電腦與手機各用隔離部署走 `UI-BRW-01`，操作關鍵字、分類、單側／雙側價格、翻頁及空結果清除。檢查缺封面、無評價、404 返回與 500 重試。逐一切換訪客、已驗證買家、未驗證會員、刊登本人及停用帳號，確認賣家連結與購買入口符合各身分，版面無操作遮擋。
+3. **#52 After-Sales 與 #53**　在兩種實體裝置各以獨立的買家、賣家與 Admin Session 走上架至互評，以及提案、賣家回應、雙方證據、後台顯式收件查閱、裁決與重讀。用不同測資觀察買家有理的取消下架及賣家有理的完成售出與評價入口，並核對角色切換、遮罩、頁面版面及稽核。展示或錄影只使用合成資料。
+4. **關閉判定**　#47 等待託管 `INT-ACC-03` 與實機操作，#50 等待實機及本輪修正人工審查，#52 等待實機。三案的本輪驗收證據一併提交 #53 審查。
 
 <a id="changes"></a>
 
