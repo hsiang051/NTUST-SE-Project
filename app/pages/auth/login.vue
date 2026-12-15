@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { UserProfileDto } from '#shared/types/account'
+import { extractApiError } from '~/utils/api-error'
 
 const email = ref('')
 const password = ref('')
@@ -24,8 +25,7 @@ async function onSubmit() {
     await navigateTo('/profile')
   }
   catch (error) {
-    const message = (error as { data?: { error?: { message?: string } } })?.data?.error?.message
-    errorMessage.value = message ?? '登入失敗，請稍後再試'
+    errorMessage.value = extractApiError(error, '登入失敗，請稍後再試')
   }
   finally {
     submitting.value = false

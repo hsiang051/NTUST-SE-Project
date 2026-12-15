@@ -1,6 +1,10 @@
-import { BOOK_CATEGORY_LABELS } from '#shared/constants/listing'
 import type { BookCategory, ListingStatus } from '#shared/types/listing'
-import { formatTaipeiDateTime } from '#shared/utils/date'
+import { extractApiError } from './api-error'
+import {
+  bookCategoryLabel,
+  formatOptionalTaipeiTimestamp,
+  formatTwdPrice,
+} from './display-format'
 
 export const LISTING_STATUS_LABELS: Record<ListingStatus, string> = {
   ACTIVE: '上架中',
@@ -29,30 +33,20 @@ export function listingStatusLabel(status: ListingStatus): string {
 
 /** Map book category enum to Traditional Chinese label. */
 export function listingCategoryLabel(category: BookCategory): string {
-  return BOOK_CATEGORY_LABELS[category]
+  return bookCategoryLabel(category)
 }
 
 /** Format TWD listing price consistently across seller views. */
 export function listingPrice(price: number): string {
-  return `NT$${price.toLocaleString('en-US')}`
+  return formatTwdPrice(price)
 }
 
 /** Format ISO timestamp in Asia/Taipei time or return placeholder when absent. */
 export function listingTimestamp(value: string | null): string {
-  return value ? formatTaipeiDateTime(value) : '—'
+  return formatOptionalTaipeiTimestamp(value)
 }
 
 /** Extract standardized API error message from FetchError payloads. */
 export function extractListingApiError(err: unknown, fallback = '操作失敗，請稍後再試'): string {
-  if (typeof err === 'object' && err !== null) {
-    const candidate = err as {
-      data?: { error?: { message?: unknown } }
-      response?: { _data?: { error?: { message?: unknown } } }
-    }
-    const rawMessage = candidate.data?.error?.message ?? candidate.response?._data?.error?.message
-    if (typeof rawMessage === 'string' && rawMessage.trim().length > 0) {
-      return rawMessage
-    }
-  }
-  return fallback
+  return extractApiError(err, fallback)
 }

@@ -10,10 +10,9 @@ import CancelOrderForm from '~/components/order/CancelOrderForm.vue'
 import OrderStatusBadge from '~/components/order/OrderStatusBadge.vue'
 import RecipientInfoCard from '~/components/order/RecipientInfoCard.vue'
 import ShipOrderForm from '~/components/order/ShipOrderForm.vue'
-import { afterSalesError } from '~/utils/after-sales-error'
 import { disputeRulingLabel, extractHttpStatus, isBeforeDeadline } from '~/utils/after-sales-order'
+import { extractApiError } from '~/utils/api-error'
 import {
-  extractOrderApiError,
   orderCategoryLabel,
   orderPrice,
   orderShipmentStatusLabel,
@@ -141,7 +140,7 @@ async function loadAfterSales() {
       dispute.value = null
     }
     else {
-      disputeError.value = afterSalesError(disputeResult.reason, '無法載入爭議紀錄')
+      disputeError.value = extractApiError(disputeResult.reason, '無法載入爭議紀錄')
     }
   }
 
@@ -151,7 +150,7 @@ async function loadAfterSales() {
       reviewsLoaded.value = true
     }
     else {
-      reviewsError.value = afterSalesError(reviewsResult.reason, '無法載入評價紀錄')
+      reviewsError.value = extractApiError(reviewsResult.reason, '無法載入評價紀錄')
     }
   }
 }
@@ -176,7 +175,7 @@ async function loadDetail() {
   }
   else {
     order.value = null
-    loadError.value = extractOrderApiError(orderResult.reason, '無法載入訂單詳情')
+    loadError.value = extractApiError(orderResult.reason, '無法載入訂單詳情')
   }
 
   await loadAfterSales()
@@ -196,7 +195,7 @@ async function handleShip(payload: ShipOrderInput) {
     })
   }
   catch (err) {
-    actionError.value = extractOrderApiError(err, '標記出貨失敗，請稍後再試')
+    actionError.value = extractApiError(err, '標記出貨失敗，請稍後再試')
   }
   finally {
     pendingAction.value = null
@@ -218,7 +217,7 @@ async function handleCancel(payload: CancelOrderInput) {
     await loadAfterSales()
   }
   catch (err) {
-    actionError.value = extractOrderApiError(err, '取消訂單失敗，請稍後再試')
+    actionError.value = extractApiError(err, '取消訂單失敗，請稍後再試')
   }
   finally {
     pendingAction.value = null
@@ -239,7 +238,7 @@ async function handlePickup() {
     confirmingAction.value = null
   }
   catch (err) {
-    actionError.value = extractOrderApiError(err, '標記已取貨失敗，請稍後再試')
+    actionError.value = extractApiError(err, '標記已取貨失敗，請稍後再試')
   }
   finally {
     pendingAction.value = null
@@ -261,7 +260,7 @@ async function handleConfirm() {
     await loadAfterSales()
   }
   catch (err) {
-    actionError.value = extractOrderApiError(err, '確認收貨失敗，請稍後再試')
+    actionError.value = extractApiError(err, '確認收貨失敗，請稍後再試')
   }
   finally {
     pendingAction.value = null

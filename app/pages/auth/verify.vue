@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ACCOUNT_VERIFICATION_MESSAGES } from '#shared/constants/account'
 import { VerifyEmailSchema } from '#shared/schemas/account.schema'
+import { extractApiError } from '~/utils/api-error'
 
 const route = useRoute()
 const router = useRouter()
@@ -34,8 +35,7 @@ onMounted(async () => {
     result.value = 'success'
   }
   catch (error) {
-    const apiMessage = (error as { data?: { error?: { message?: string } } })?.data?.error?.message
-    message.value = apiMessage ?? '暫時無法驗證 Email，請稍後再試。'
+    message.value = extractApiError(error, '暫時無法驗證 Email，請稍後再試。')
     result.value = 'error'
   }
 })
