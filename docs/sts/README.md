@@ -217,12 +217,12 @@ NTUST_AFS_LIVE=1 pnpm test:integration \
   tests/integration/shared-infra/module-acceptance-live.ai.spec.ts
 ```
 
-[新增 Live 案例](../../tests/integration/shared-infra/module-acceptance-live.ai.spec.ts) 可重用為 #53 的 [E2E-INF-01](./modules/shared-infra/STS_shared_infra.md#e2e-inf-01) 與 [E2E-INF-02](./modules/shared-infra/STS_shared_infra.md#e2e-inf-02) HTTP／資料終態證據。兩案的完整跨頁自動化與實體裝置驗收仍待 #53 補齊。部署核對與實機操作按下列順序記錄。
+[新增 Live 案例](../../tests/integration/shared-infra/module-acceptance-live.ai.spec.ts) 可重用為 #53 的 [E2E-INF-01](./modules/shared-infra/STS_shared_infra.md#e2e-inf-01) 與 [E2E-INF-02](./modules/shared-infra/STS_shared_infra.md#e2e-inf-02) HTTP／資料終態證據。兩案的完整跨頁自動化與實體裝置驗收仍待 #53 補齊。部署核對與實機操作可沿用具名組員的既有實測。記錄案例與結果，實機另記是否有遮擋或妨礙操作。本輪 hsiang051 回報已有自行試測，對應案例與結果待確認。
 
-1. **#47 Account**　用獨立的託管測試 Supabase 依 `INT-ACC-03` 註冊合成帳號，以有效 Session 對 `PUT /auth/v1/user` 傳入另一個合成信箱，確認拒絕後以 `GET /auth/v1/user` 及平台本人檔案核對原值。註冊後及透過平台修改密碼後，在資料庫只記錄 bcrypt 與 cost ≥ 10 的布林判定，接續核對舊密碼失敗、新密碼成功、登出 204、同一用戶端 `GET /api/auth/me` 401。在展示用實體電腦與手機各走註冊收信、驗證／重寄、登入、暱稱／密碼修改及刪帳。用合成帳號保留截圖或錄影，記錄結果與裝置。
-2. **#50 Browse**　在展示用實體電腦與手機各用隔離部署走 `UI-BRW-01`，操作關鍵字、分類、單側／雙側價格、翻頁及空結果清除。檢查缺封面、無評價、404 返回與 500 重試。逐一切換訪客、已驗證買家、未驗證會員、刊登本人及停用帳號，確認賣家連結與購買入口符合各身分，版面無操作遮擋。
-3. **#52 After-Sales 與 #53**　在兩種實體裝置各以獨立的買家、賣家與 Admin Session 走上架至互評，以及提案、賣家回應、雙方證據、後台顯式收件查閱、裁決與重讀。用不同測資觀察買家有理的取消下架及賣家有理的完成售出與評價入口，並核對角色切換、遮罩、頁面版面及稽核。展示或錄影只使用合成資料。
-4. **關閉判定**　#47 等待託管 `INT-ACC-03` 與實機操作，#50 等待實機及本輪修正人工審查，#52 等待實機。三案的本輪驗收證據一併提交 #53 審查。
+1. **#47 Account 的部署核對**　[INT-ACC-03 §4.18](./modules/account/STS_account.md#int-acc-03) 要求在隔離的託管測試 Supabase 另驗 Auth 契約。註冊合成帳號後，以有效 Session 透過 `PUT /auth/v1/user` 嘗試改用另一個合成信箱。確認請求被拒，並透過 `GET /auth/v1/user` 及平台本人檔案核對信箱原值。註冊後及經平台改密碼後，在資料庫只記錄 bcrypt 與 cost ≥ 10 的布林判定。核對舊密碼失敗、新密碼成功、登出 204、同一用戶端 `GET /api/auth/me` 401。Account 的註冊、驗證／重寄、改密碼及刪帳頁面可一併在展示裝置確認。
+2. **#50 Browse 的實機驗收**　[UI-BRW-01 §4.15](./modules/browse/STS_browse.md#ui-brw-01) 要求使用展示用手機與電腦。操作關鍵字、分類、單側／雙側價格、翻頁及空結果清除，檢查缺封面、無評價、404 返回與 500 重試。依身分核對賣家連結與購買入口，確認版面無操作遮擋。
+3. **#52 After-Sales 的實機交接**　依 [PR #63 的交接](https://github.com/hsiang051/NTUST-SE-Project/pull/63) 與 [#53 的 E2E-INF-02](./modules/shared-infra/STS_shared_infra.md#e2e-inf-02)，爭議實機可在 #53 的同一場展示完成並回填一次。手機及電腦各用買家、賣家與 Admin Session 走提案、回應、雙方附件、後台顯式查閱與裁決，重讀核對結果與遮擋。上架至互評的實機步驟由 [E2E-INF-01](./modules/shared-infra/STS_shared_infra.md#e2e-inf-01) 追蹤。
+4. **關閉判定**　#47 待確認託管 `INT-ACC-03`。#50 待確認 `UI-BRW-01` 手機與電腦結果及本輪修正人工審查。#52 的自動化整合已通過，待確認可沿用的爭議實機紀錄。本輪交付由具名組員審查及合併。
 
 <a id="changes"></a>
 
