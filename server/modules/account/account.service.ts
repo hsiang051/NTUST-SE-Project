@@ -1,8 +1,10 @@
 import type { H3Event } from 'h3'
 import type { AuthContext } from '#shared/types/auth'
 import type { PublicUserProfileDto, UserProfileDto } from '#shared/types/account'
+import type { AdminUserDetail, AdminUserSummary, Page, PageQuery } from '#shared/types/admin'
 import type { z } from 'zod'
-import type { AccountRepository, AccountRow, VerificationMailTarget } from './account.repository'
+import type { AdminDependencies } from '../admin/admin.contracts'
+import type { AccountAdminRepository, AccountRepository, AccountRow, VerificationMailTarget } from './account.repository'
 import type { ListingService } from '../listing/listing.service'
 import type { DeadlineClock } from '../shared-infra/deadline-clock'
 import type { EmailGateway } from '../shared-infra/email.gateway'
@@ -70,9 +72,10 @@ function registrationError(error?: unknown) {
 }
 
 type AccountDependencies = {
-  repo?: Partial<AccountRepository>
+  repo?: Partial<AccountRepository & AccountAdminRepository>
   auth?: Partial<AuthAdminAdapter>
   listingService?: Pick<ListingService, 'countListingsBySeller'>
+  event?: H3Event
   appBaseUrl?: string
   clock?: RegistrationDependencies['clock']
   emailGateway?: EmailGateway
@@ -222,6 +225,39 @@ export class AccountService<Deps extends AccountDependencies> {
     await retryDeletedAccountAuth(userId, repo, auth)
   }
 
+  async listUsersForAdmin(
+    this: AccountService<{ repo: Pick<AccountAdminRepository, 'listUsersForAdmin'>, event: H3Event }>,
+    _actor: AuthContext,
+    _page: PageQuery,
+  ): Promise<Page<AdminUserSummary>> {
+    throw new Error('Not implemented: AccountService.listUsersForAdmin')
+  }
+
+  async getUserForAdmin(
+    this: AccountService<{ repo: Pick<AccountAdminRepository, 'findUserForAdmin'>, listingService: Pick<ListingService, 'countListingsBySeller'>, event: H3Event }>,
+    _actor: AuthContext,
+    _userId: string,
+  ): Promise<AdminUserDetail> {
+    throw new Error('Not implemented: AccountService.getUserForAdmin')
+  }
+
+  async setUserActiveStatus(
+    this: AccountService<{ repo: Pick<AccountAdminRepository, 'setUserActiveStatusRpc'>, listingService?: Pick<ListingService, 'countListingsBySeller'> }>,
+    _operatorId: string,
+    _targetUserId: string,
+    _isActive: boolean,
+  ): Promise<UserProfileDto> {
+    throw new Error('Not implemented: AccountService.setUserActiveStatus')
+  }
+
+  async grantAdmin(
+    this: AccountService<{ repo: Pick<AccountAdminRepository, 'grantAdminRpc'> }>,
+    _actor: AuthContext,
+    _userId: string,
+  ): Promise<void> {
+    throw new Error('Not implemented: AccountService.grantAdmin')
+  }
+
   private async privateProfile(account: AccountRow, actor: AuthContext): Promise<UserProfileDto> {
     return AccountPolicy.toPrivateProfileDto(account, await this.listingCount(actor))
   }
@@ -330,4 +366,8 @@ export class AccountService<Deps extends AccountDependencies> {
       throw registrationError(error)
     }
   }
+}
+
+export async function createAccountAdminServiceForEvent(_event: H3Event): Promise<AdminDependencies['account']> {
+  throw new Error('Not implemented: createAccountAdminServiceForEvent')
 }

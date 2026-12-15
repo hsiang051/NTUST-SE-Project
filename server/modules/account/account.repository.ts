@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { H3Event } from 'h3'
 import type { SupabaseClientProvider } from '../shared-infra/supabase.client'
 import type { PublicUserProfileDto, UserProfileDto } from '#shared/types/account'
+import type { AdminUserSummary, Page, PageQuery } from '#shared/types/admin'
 import type { Database, Tables } from '#shared/types/database.types'
 import { ACCOUNT_VERIFICATION_MESSAGES } from '#shared/constants/account'
 import { AppError } from '#shared/constants/error-codes'
@@ -10,6 +11,25 @@ import { isAccountDataDeleted } from './account-auth-cleanup'
 export interface AccountRow extends Omit<UserProfileDto, 'listingCount'> {
   isActive: boolean
   deletedAt: string | null
+}
+
+export interface AdminAccountRow {
+  id: string
+  email: string | null
+  nickname: string
+  role: 'MEMBER' | 'ADMIN'
+  registeredAt: string
+  averageRating: number | null
+  isEmailVerified: boolean
+  isActive: boolean
+  deletedAt: string | null
+}
+
+export interface AccountAdminRepository {
+  listUsersForAdmin(event: H3Event, page: PageQuery): Promise<Page<AdminUserSummary>>
+  findUserForAdmin(event: H3Event, userId: string): Promise<AdminAccountRow | null>
+  setUserActiveStatusRpc(operatorId: string, targetUserId: string, isActive: boolean): Promise<AdminAccountRow>
+  grantAdminRpc(operatorId: string, targetUserId: string): Promise<void>
 }
 
 export interface VerificationMailTarget {
@@ -60,7 +80,7 @@ function toAccountRow(row: Omit<Tables<'users'>, 'updated_at'>): AccountRow {
   }
 }
 
-export class SupabaseAccountRepository implements AccountRepository {
+export class SupabaseAccountRepository implements AccountRepository, AccountAdminRepository {
   constructor(private readonly clients: SupabaseClientProvider) {}
 
   async createUserWithToken(params: Parameters<AccountRepository['createUserWithToken']>[0]): Promise<Omit<UserProfileDto, 'listingCount'>> {
@@ -159,6 +179,22 @@ export class SupabaseAccountRepository implements AccountRepository {
 
   async isAccountDataDeleted(userId: string): Promise<boolean> {
     return isAccountDataDeleted(this.serviceClient(), userId)
+  }
+
+  async listUsersForAdmin(_event: H3Event, _page: PageQuery): Promise<Page<AdminUserSummary>> {
+    throw new Error('Not implemented: SupabaseAccountRepository.listUsersForAdmin')
+  }
+
+  async findUserForAdmin(_event: H3Event, _userId: string): Promise<AdminAccountRow | null> {
+    throw new Error('Not implemented: SupabaseAccountRepository.findUserForAdmin')
+  }
+
+  async setUserActiveStatusRpc(_operatorId: string, _targetUserId: string, _isActive: boolean): Promise<AdminAccountRow> {
+    throw new Error('Not implemented: SupabaseAccountRepository.setUserActiveStatusRpc')
+  }
+
+  async grantAdminRpc(_operatorId: string, _targetUserId: string): Promise<void> {
+    throw new Error('Not implemented: SupabaseAccountRepository.grantAdminRpc')
   }
 
   private serviceClient() {
