@@ -147,7 +147,7 @@ jobs:
           CONTAINER_RESULT: ${{ needs.container.result }}
         run: |
           printf 'Build=%s Tests=%s Container=%s\n' "$BUILD_RESULT" "$TEST_RESULT" "$CONTAINER_RESULT"
-          [[ "$BUILD_RESULT" == success && "$TEST_RESULT" == success && "$CONTAINER_RESULT" == success ]]
+          [[ "$BUILD_RESULT" == success && "$TEST_RESULT" == success && "$CONTAINER_RESULT" == success ]] || exit 1
           test -s reports/junit/vitest.xml
           test -s coverage/coverage-summary.json
           test -s coverage/index.html
