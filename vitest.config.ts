@@ -9,6 +9,10 @@ import {
 } from './vitest.unit.config.ts'
 
 const author = resolveTestAuthor()
+const integrationExclude = ['validation/**', 'node_modules/**', '.nuxt/**']
+// CI runs this suite on its own runner. Set the exclusion on the project.
+const dedicatedCronSuite = process.env.VITEST_DEDICATED_CRON_SUITE
+if (dedicatedCronSuite) integrationExclude.push(dedicatedCronSuite)
 
 export default defineConfig({
   test: {
@@ -30,7 +34,7 @@ export default defineConfig({
         test: {
           name: 'integration',
           include: getIntegrationInclude(author),
-          exclude: ['validation/**', 'node_modules/**', '.nuxt/**'],
+          exclude: integrationExclude,
           environment: 'nuxt',
           environmentOptions: {
             nuxt: {

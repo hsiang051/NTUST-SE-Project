@@ -15,28 +15,32 @@ permissions:
   contents: read
 
 jobs:
-  verify:
-    name: Lint, Typecheck, Test & Build
+  build:
+    name: Lint, Typecheck & Production Build
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
     steps:
-      - name: Checkout repository
+      - &checkout
+        name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Setup pnpm
+      - &setup-pnpm
+        name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
 
-      - name: Setup Node.js
+      - &setup-node
+        name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: 'pnpm'
 
-      - name: Install dependencies
+      - &install
+        name: Install dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Lint
@@ -45,11 +49,84 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      - name: Test with coverage and JUnit report
-        run: pnpm test --coverage --reporter=default --reporter=junit --outputFile.junit=reports/junit/vitest.xml
-
       - name: Production build
         run: pnpm build
+
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Unit Tests
+            report: unit
+            selector: --config vitest.unit.config.ts
+          - name: Integration Tests (1/2)
+            report: integration-1
+            selector: --project integration --shard 1/2
+            exclude-cron: true
+          - name: Integration Tests (2/2)
+            report: integration-2
+            selector: --project integration --shard 2/2
+            exclude-cron: true
+          - name: Real Cron Test
+            report: cron
+            selector: --project integration "$CRON_SUITE"
+    env:
+      CRON_SUITE: tests/integration/shared-infra/cron-database.ai.spec.ts
+
+    steps:
+      - *checkout
+      - *setup-pnpm
+      - *setup-node
+      - *install
+
+      - name: Test with coverage
+        env:
+          VITEST_DEDICATED_CRON_SUITE: ${{ matrix.exclude-cron && env.CRON_SUITE || '' }}
+        run: >-
+          pnpm test ${{ matrix.selector }} --coverage --reporter=default --reporter=blob
+          --outputFile.blob=reports/vitest-blob/${{ matrix.report }}.json
+
+      - name: Upload Vitest results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          # Keep successful shards available when only failed jobs are rerun.
+          name: ci-vitest-${{ matrix.report }}
+          path: reports/vitest-blob/${{ matrix.report }}.json
+          overwrite: true
+          retention-days: 14
+          if-no-files-found: error
+
+  verify:
+    # Preserve the existing check name for branch protection.
+    name: Lint, Typecheck, Test & Build
+    needs: [build, test, container]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - *checkout
+      - *setup-pnpm
+      - *setup-node
+      - *install
+
+      - name: Download Vitest results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: ci-vitest-*
+          merge-multiple: true
+          path: reports/vitest-blob
+          digest-mismatch: error
+
+      - name: Merge coverage and JUnit reports
+        run: >-
+          pnpm test --merge-reports=reports/vitest-blob --coverage
+          --reporter=default --reporter=junit --outputFile.junit=reports/junit/vitest.xml
 
       - name: Upload test and coverage artifacts
         if: always()
@@ -62,6 +139,20 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+      - name: Require all verification jobs and reports
+        if: ${{ always() }}
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+          CONTAINER_RESULT: ${{ needs.container.result }}
+        run: |
+          printf 'Build=%s Tests=%s Container=%s\n' "$BUILD_RESULT" "$TEST_RESULT" "$CONTAINER_RESULT"
+          [[ "$BUILD_RESULT" == success && "$TEST_RESULT" == success && "$CONTAINER_RESULT" == success ]]
+          test -s reports/junit/vitest.xml
+          test -s coverage/coverage-summary.json
+          test -s coverage/index.html
+          test -s coverage/lcov.info
+
   container:
     name: Docker Build & Smoke Test
     runs-on: ubuntu-latest
@@ -73,11 +164,7 @@ jobs:
       image-id: ${{ steps.build.outputs.image-id }}
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
+      - *checkout
 
       - name: Build production image
         id: build
