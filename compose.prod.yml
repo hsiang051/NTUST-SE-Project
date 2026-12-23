@@ -1,6 +1,6 @@
 services:
   app:
-    image: "ghcr.io/hsiang051/ntust-se-project:1bcc30e258cccd5b583c91405febd8cdf2ce515b"
+    image: "ghcr.io/hsiang051/ntust-se-project:7408bf857115aae04222fed2fd3c57b5f5149366"
     platform: linux/amd64
     init: true
     restart: unless-stopped
